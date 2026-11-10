@@ -1,0 +1,57 @@
+/* gov-ui 样式（P5 收口：从运行时注入迁入静态样式表） */
+.gv-ov{position:fixed;inset:0;z-index:120;background:rgba(4,6,12,.62);display:flex;
+align-items:center;justify-content:center;font-family:inherit}
+.gv-card{width:min(560px,92vw);max-height:86vh;overflow:auto;background:var(--lx-bg-2,#0E1119);
+border:1px solid var(--lx-line-2);border-radius:14px;padding:18px 20px;color:var(--lx-text-1,#EDEFF7);
+box-shadow:0 24px 80px rgba(0,0,0,.6);font-size:12.5px}
+.gv-card h4{margin:0 0 10px;font-size:13.5px}
+.gv-q{margin:7px 0;padding:6px 9px;border:1px solid var(--lx-line-1);border-radius:8px;
+display:flex;gap:8px;align-items:flex-start;cursor:default}
+.gv-q.on{border-color:var(--lx-accent,#8B96F8);background:rgba(139,150,248,.08)}
+.gv-q input{margin-top:2px}
+.gv-sec{margin:12px 0 4px;color:var(--lx-text-3,#6E7689);font-weight:600}
+.gv-card input[type=text],.gv-card textarea{width:100%;box-sizing:border-box;margin:4px 0;
+background:rgba(255,255,255,.04);border:1px solid var(--lx-line-1);border-radius:7px;
+color:inherit;padding:6px 8px;font:inherit}
+.gv-btns{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+.gv-btns button{padding:6px 14px;border-radius:8px;border:1px solid var(--lx-line-2);
+background:transparent;color:inherit;font:inherit;cursor:default}
+.gv-btns .ok{background:var(--lx-accent,#8B96F8);border-color:transparent;color:#0B0E16;font-weight:600}
+.gv-type{display:flex;gap:6px;margin:8px 0}
+.gv-type span{flex:1;text-align:center;padding:5px 0;border:1px solid var(--lx-line-1);
+border-radius:7px;cursor:default}
+.gv-type span.on{border-color:var(--lx-accent,#8B96F8);background:rgba(139,150,248,.12);font-weight:700}
+.gv-badge{display:inline;padding:0;border:0;background:none;
+font:600 9.5px/1 Consolas,"Cascadia Mono","Courier New","Microsoft YaHei",monospace;
+letter-spacing:.02em;white-space:nowrap;vertical-align:middle;margin-left:5px;cursor:default;opacity:.92}
+.gv-badge::before{content:"[";opacity:.5}
+.gv-badge::after{content:"]";opacity:.5}
+.gv-t1{color:#C9A86A}
+.gv-t2{color:#9FB4E8}
+.gv-t3{color:#B9A6F0}
+.gv-t4{color:#E5A16F}
+.gv-lock{color:#E8B25A}
+.gv-probe{color:#C9A0E8}
+.gv-closed{color:#7A8296;text-decoration:line-through}
+.gv-tbl{width:100%;border-collapse:collapse;margin:6px 0;font-size:11px}
+.gv-tbl td,.gv-tbl th{border:1px solid var(--lx-line-1);padding:4px 6px;text-align:left;vertical-align:top}
+.gv-bar{display:flex;flex-wrap:wrap;gap:6px;padding:8px 4px;border-bottom:1px solid var(--lx-line-1)}
+.gv-act{padding:3px 10px;border:1px solid var(--lx-line-2);border-radius:7px;cursor:default;
+font-size:11px;color:var(--lx-text-1,#EDEFF7);background:transparent}
+.gv-act:hover{border-color:var(--lx-accent,#8B96F8)}
+.gv-ctx{position:fixed;z-index:140;min-width:196px;border:0;border-radius:8px;padding:11px 10px;
+font-family:Consolas,"Cascadia Mono","Courier New","Microsoft YaHei",monospace;font-size:11px;
+background-color:rgba(10,14,22,.94);
+box-shadow:0 16px 48px rgba(0,0,0,.7),0 0 0 1px rgba(159,180,232,.12)}
+.gv-ctx .gv-mos{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;
+z-index:0;border-radius:inherit;
+-webkit-mask-image:radial-gradient(160% 160% at 50% 50%,#000 60%,transparent 100%);
+mask-image:radial-gradient(160% 160% at 50% 50%,#000 60%,transparent 100%)}
+.gv-ctx-i{position:relative;z-index:2;padding:4px 10px;border-radius:5px;cursor:default;color:#C9D2E4;
+display:flex;align-items:baseline;gap:8px}
+.gv-ctx-i:hover{background:rgba(139,150,248,.16);color:#FFF}
+.gv-ctx-i small{color:var(--lx-text-3,#6E7689);font-size:9.5px;margin-left:auto;white-space:nowrap}
+.gv-list{max-height:260px;overflow:auto;border:1px solid var(--lx-line-1);border-radius:8px}
+.gv-item{padding:5px 9px;cursor:default;border-bottom:1px solid var(--lx-line-1)}
+.gv-item.on{background:rgba(139,150,248,.14)}
+.gv-note{color:var(--lx-text-3,#6E7689);font-size:11px;margin-top:6px;line-height:1.5}

@@ -63,6 +63,13 @@
   --bd-r-node:10px;
   --bd-r-zone:12px;
   --bd-shadow-float:0 12px 32px rgba(0,0,0,.45);
+  /* —— 滚动条（自绘悬浮；原生 overlay 环境见 scrollbars.js） —— */
+  --lx-sb-size:6px;           /* thumb 可见宽度 */
+  --lx-sb-hit:10px;           /* 轨道命中区宽度（透明） */
+  --lx-sb-thumb:rgba(255,255,255,.10);
+  --lx-sb-thumb-hover:rgba(255,255,255,.18);
+  --lx-sb-thumb-active:rgba(255,255,255,.26);
+  --lx-sb-fade:900ms;         /* 停止滚动后停留时长 */
   /* —— 圆角 / 层级 —— */
   --lx-r-sm:6px; --lx-r-md:8px; --lx-r-lg:12px;
   --lx-shadow-pop:0 12px 40px rgba(0,0,0,.55);

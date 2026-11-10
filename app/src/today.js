@@ -1,16 +1,20 @@
 import THREE from './three.js';
 import {clamp,escHtml} from './utils.js';
-import {markRendered as viewsMark,showView} from './views.js';
+import {markRendered as viewsMark,showView} from './router.js';
 import {pickMeshes} from './state.js';
 import {scene} from './scene.js';
 import {data} from './state.js';
-import {updateTask,updateTemp,touch,addTemp,removeTemp,bulkMakeup} from './mutations.js';
+import {updateTask,updateTemp,touch,addTemp,removeTemp,bulkMakeup,setCloseNote,completeOf,resolveExtWait} from './mutations.js';
+import {govSettle,govBadge,bindGovBadges} from './gov-ui.js';
+import {probeNeedsJudgment,probeUnsettled,completionBlockers,isDue} from './governance.js';
 import {notify} from './notify.js';
-import {today,dayLabel,weekKeyOf,weekDays,addDays,parse,dstr,dayCapOf,effD,effW} from './calendar.js';
-import {setWeek,ensureWeekCSS} from './weekview.js';
+import {today,dayLabel,weekKeyOf,weekDays,addDays,parse,dstr,dayCapOf,effTimeline} from './calendar.js';
+import {setWeek,viewDay,setTodayMounted,todayMounted} from './period.js';
+import {buildWeekVTree} from './week-vtree.js';
 import {flyWeekBubbles} from './transition.js';
 import {frameToday} from './camera.js';
 import {getIslands,getWorldIsland,treeColorOf} from './world.js';
+import {allTreeRoots,nodeInWorld} from './world-api.js';
 import {islandRadiusOf} from './slots.js';
 import {derive} from './data.js';
 import {rebuild} from './tree.js';
@@ -18,6 +22,7 @@ import {store} from './store.js';
 import {STAGE} from './demo/stage.js';
 import {setEnvFocus} from './demo/env.js';
 import * as q from './queries.js';
+import {projectWeek} from './week-projection.js';
 
 /* ================= 今日视角 v2 =================
    左：3D 周计划树舞台（落果=本周超时 / 落叶堆=本周前欠账 → 点击选补点）
@@ -294,18 +299,9 @@ function updateTrailNav(){
 }
 
 /* ---------- 日视角（05.4：周泡泡点击进入，导航入口永远回真今天） ---------- */
-var _viewDay=null;      /* null = 真今天 */
-export function setDay(dk){_viewDay=dk||null}
 
 function allLeaves(){
-  var isles=getIslands(),roots=[];
-  isles.forEach(function(i){i.trees.forEach(function(r){roots.push(r)})});
-  return q.allLeaves(roots);
-}
-function treeRoots(){
-  var roots=[];
-  getIslands().forEach(function(i){i.trees.forEach(function(r){roots.push(r)})});
-  return roots;
+  return q.allLeaves(allTreeRoots());
 }
 function treeName(n){
   var isles=getIslands();
@@ -318,326 +314,21 @@ function treeColorCss(n){
   var tr=q.treeOf(n);
   return tr?treeColorOf(tr):'#5E667C';
 }
+/* 今日周树高度：节点越多，树越大，给枝/叶更多空间。
+   计数包含目标组/任务/容器，排除虚拟根；H 由 tree.js buildVirtualTree 读取。 */
+function countTreeNodes(n){
+  var c=1;
+  (n.children||[]).forEach(function(k){c+=countTreeNodes(k)});
+  return c;
+}
+function weekTreeHeight(vr){
+  var n=Math.max(0,countTreeNodes(vr)-1);
+  return Math.round(clamp(120+n*2.6,160,320));
+}
 
 function injectCSS(){
   if(_cssDone)return;_cssDone=true;
-  var css=document.createElement('style');css.textContent=`
-/* ===== 今日面板（HUD · 右侧） ===== */
-.tp{position:fixed;right:12px;top:64px;bottom:12px;width:400px;z-index:11;
-  background:rgba(10,12,18,.78);border:1px solid var(--lx-line-1,rgba(255,255,255,.06));
-  border-radius:var(--lx-r-lg,12px);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
-  display:flex;flex-direction:column;overflow:hidden;
-  font-family:var(--lx-font,-apple-system,'Segoe UI','Microsoft YaHei',sans-serif);
-  color:var(--lx-text-2,#9BA3B8);box-shadow:inset 0 1px 0 rgba(255,255,255,.03),0 20px 60px rgba(0,0,0,.35)}
-.tp-head{flex:none;padding:16px 18px 12px;border-bottom:1px solid var(--lx-line-1);
-  display:flex;align-items:center;gap:14px}
-.tp-date{font-size:16px;font-weight:600;color:var(--lx-text-1,#EDEFF7);letter-spacing:-.01em;
-  display:flex;align-items:center;gap:9px}
-.tp-chip-today{display:inline-block;font-size:9.5px;font-weight:600;color:#4CC38A;
-  border:1px solid rgba(76,195,138,.4);background:rgba(76,195,138,.08);
-  border-radius:999px;padding:2px 8px;letter-spacing:.06em}
-.tp-chip-m{display:inline-block;font-size:9.5px;font-weight:500;color:var(--lx-text-3);
-  border:1px solid var(--lx-line-1);border-radius:999px;padding:2px 8px}
-.tp-sub{font-size:10px;color:var(--lx-text-4,#3B4256);margin-top:2px;letter-spacing:.04em}
-.tp-body{flex:1;overflow-y:auto;padding:10px 12px 14px;scrollbar-width:thin}
-.tp-body.hist .td-task{cursor:default}
-.tp-body.hist .ring{cursor:default;opacity:.7}
-.tp-sec{font-size:10px;font-weight:600;letter-spacing:.1em;color:var(--lx-text-4);
-  margin:10px 8px 6px;padding-top:8px;border-top:1px solid var(--lx-line-1);
-  display:flex;align-items:center;gap:6px}
-/* ===== 总进度环（05.5：工时加权） ===== */
-.ring-big{width:44px;height:44px;border-radius:50%;position:relative;flex:none;margin-left:auto;
-  background:conic-gradient(var(--lx-ph-ripe,#D97618) var(--p,0%),rgba(255,255,255,.09) 0);
-  transition:--p .6s var(--lx-m-out,cubic-bezier(.22,1,.36,1))}
-.ring-big::after{content:'';position:absolute;inset:5px;border-radius:50%;
-  background:rgba(10,12,18,.95);box-shadow:inset 0 1px 0 rgba(255,255,255,.03)}
-.ring-big .rt{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
-  font-size:11px;font-weight:600;color:var(--lx-text-1);z-index:1;font-variant-numeric:tabular-nums}
-/* ===== 任务环（完成=绿色填充，05.2 v2） ===== */
-.ring{width:20px;height:20px;border-radius:50%;flex:none;position:relative;
-  background:conic-gradient(var(--lx-ok,#4CC38A) var(--p,0%),rgba(255,255,255,.09) 0);
-  transition:--p .42s var(--lx-m-out,cubic-bezier(.22,1,.36,1))}
-.ring::after{content:'';position:absolute;inset:3px;border-radius:50%;background:var(--lx-bg-2,#0E1119);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.03)}
-.ring.zero{background:rgba(255,255,255,.09)}
-.ring.done{background:var(--lx-ok,#4CC38A)}
-.ring.done::after{background:transparent}
-.ring.done::before{content:'\\2713';position:absolute;inset:0;display:flex;align-items:center;
-  justify-content:center;font-size:10px;color:#fff;z-index:1}
-/* ===== 清单卡（模块拼接式） ===== */
-.td-task{display:flex;align-items:center;gap:11px;padding:10px 13px;margin-bottom:6px;
-  background:linear-gradient(180deg,rgba(255,255,255,.02),transparent 50%),var(--lx-bg-2,#0E1119);
-  border:1px solid var(--lx-line-1,rgba(255,255,255,.06));border-radius:var(--lx-r-md,8px);
-  cursor:grab;user-select:none;touch-action:none;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.028);
-  transition:border-color .16s,transform .16s}
-.td-task:hover{border-color:var(--lx-line-3);transform:translateY(-1px)}
-/* —— 熟柿仪式（T16：环充能→划线→脉冲→果粒迸发） —— */
-.td-task.completing{animation:lx-ripe .62s var(--lx-m-out,cubic-bezier(.22,1,.36,1));
-  pointer-events:none}
-.td-task.completing .td-name{position:relative}
-.td-task.completing .td-name::after{content:'';position:absolute;left:0;top:55%;height:1.5px;
-  width:100%;background:var(--lx-text-3);transform:scaleX(0);transform-origin:left center;
-  animation:lx-strike .34s ease-out .16s forwards}
-@keyframes lx-strike{to{transform:scaleX(1)}}
-.td-task.done{opacity:.5}
-.td-task.done .td-name{text-decoration:line-through;color:var(--lx-text-4)}
-.td-task .td-name{flex:1;min-width:0;font-size:12px;font-weight:500;color:var(--lx-text-1);
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.005em}
-.td-task .td-sub{display:block;font-size:9.5px;color:var(--lx-text-4);margin-top:1px;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.td-task .hrs{font-size:10.5px;color:var(--lx-text-3);font-variant-numeric:tabular-nums}
-.td-task .tag{font-size:9px;color:var(--lx-dom-1,#5B9BE6);border:1px solid rgba(91,155,230,.22);
-  background:rgba(91,155,230,.06);border-radius:999px;padding:1.5px 9px;letter-spacing:.03em}
-.td-task .mk-tag{font-size:9px;color:var(--lx-ok,#4CC38A);border:1px solid rgba(76,195,138,.25);
-  background:rgba(76,195,138,.06);border-radius:4px;padding:1px 6px;letter-spacing:.04em}
-/* ===== 子项行内胶囊（卡内第二行，紧凑） ===== */
-.sub-chips{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px;margin-left:31px}
-.sub-chip{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 3px 0 2px;
-  border-radius:999px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);
-  font-size:10px;color:var(--lx-text-3);cursor:default;transition:all .12s;max-width:160px}
-.sub-chip:hover{border-color:rgba(122,200,120,.3)}
-.sub-chip .sub-cn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px;cursor:default}
-.sub-chip.done{opacity:.5;border-color:rgba(255,217,112,.35)}
-.sub-chip.done .sub-cn{text-decoration:line-through}
-.sub-ck{appearance:none;flex:none;width:16px;height:16px;border-radius:50%;cursor:pointer;
-  display:inline-flex;align-items:center;justify-content:center;padding:0;line-height:1;
-  border:1.5px solid rgba(122,200,120,.4);background:transparent;
-  font-size:8px;font-weight:700;color:transparent;transition:all .12s}
-.sub-ck:hover{border-color:#7AC878}
-.sub-ck.on{border-color:#4CC38A;background:#4CC38A;color:#fff}
-.sub-plus{display:inline-flex;align-items:center;justify-content:center;height:22px;width:22px;
-  border-radius:50%;border:1px dashed rgba(122,200,120,.35);color:rgba(122,200,120,.6);
-  cursor:pointer;font-size:12px;transition:all .12s;user-select:none}
-.sub-plus:hover{color:#7AC878;border-color:#7AC878;background:rgba(122,200,120,.06)}
-/* 任务卡 hover 删除 × */
-.td-del{flex:none;font-size:12px;color:rgba(140,160,180,.4);cursor:pointer;min-width:18px;height:18px;
-  display:inline-flex;align-items:center;justify-content:center;border-radius:5px;
-  opacity:0;transition:all .12s;user-select:none}
-.td-task:hover .td-del{opacity:.6}
-.td-del:hover{opacity:1!important;color:#E66A6A;background:rgba(230,106,106,.1)}
-/* 子项胶囊 hover 删除 × */
-.sub-dl{flex:none;font-size:10px;color:rgba(140,160,180,.4);cursor:pointer;
-  min-width:14px;height:14px;display:inline-flex;align-items:center;justify-content:center;
-  border-radius:4px;opacity:0;transition:all .12s;user-select:none}
-.sub-chip:hover .sub-dl{opacity:.5}
-.sub-dl:hover{opacity:1!important;color:#E66A6A}
-/* 子项原位编辑输入框 */
-.sub-edit{width:120px;height:20px;background:var(--lx-bg-3,#080A10);
-  border:1px solid var(--lx-line-2);border-radius:5px;color:var(--lx-text-1);
-  padding:0 6px;font-size:10.5px;font-family:inherit;outline:none}
-.sub-edit:focus{border-color:rgba(122,200,120,.5)}
-/* 分解占位（无子项时＋按钮旁的提示） */
-.sub-hint{font-size:9.5px;color:var(--lx-text-4);margin-left:4px}
-/* ===== 空态（精修：图标 + 标题 + 说明 + 行动按钮） ===== */
-.tp-empty{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;
-  padding:26px 16px;margin-top:10px;border:1px dashed rgba(255,255,255,.08);
-  border-radius:var(--lx-r-lg,12px);background:rgba(255,255,255,.012)}
-.te-ico{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;
-  font-size:15px;color:#4CC38A;background:rgba(76,195,138,.07);
-  border:1px solid rgba(76,195,138,.22);box-shadow:0 0 18px rgba(76,195,138,.1)}
-.te-t{font-size:12.5px;font-weight:600;color:var(--lx-text-2);margin-top:3px;letter-spacing:.01em}
-.te-s{font-size:10.5px;color:var(--lx-text-3);line-height:1.7;max-width:232px}
-.te-btn{margin-top:7px;height:26px;padding:0 15px;font-size:11px;border-radius:999px;
-  color:#4CC38A;border:1px solid rgba(76,195,138,.3);background:rgba(76,195,138,.06);
-  cursor:pointer;font-family:inherit;transition:all .16s ease}
-.te-btn:hover{background:rgba(76,195,138,.12);border-color:rgba(76,195,138,.45);
-  box-shadow:0 0 14px rgba(76,195,138,.14)}
-/* ===== ＋临时按钮（R26：工时可空/0） ===== */
-.tp-temp{flex:none;align-self:center;font-size:11px;font-weight:500;color:var(--lx-temp,#38BDF8);cursor:pointer;
-  border:1px solid rgba(56,189,248,.25);background:rgba(56,189,248,.06);
-  border-radius:999px;padding:4px 13px;margin-left:12px;user-select:none;transition:all .16s ease}
-.tp-temp:hover{background:rgba(56,189,248,.13);border-color:rgba(56,189,248,.4)}
-/* ===== 底部日条（05.4：与周规划同源泡泡陈列） ===== */
-.tp-days{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:11;
-  display:flex;gap:14px;pointer-events:auto;padding-top:14px}   /* dock 改隐藏式后复位（悬停浮现时临时覆盖可接受） */
-.tp-days::before{content:'点当前日回周规划';position:absolute;top:-4px;left:50%;
-  transform:translateX(-50%);font-size:9.5px;color:var(--lx-text-3,#5E667C);
-  letter-spacing:.06em;white-space:nowrap}
-.tp-days .bubble{cursor:pointer;transition:border-color .16s,box-shadow .16s,transform .18s var(--lx-m-out,cubic-bezier(.22,1,.36,1))}
-.tp-days .bubble:hover{transform:translateY(-3px);border-color:var(--lx-line-3,rgba(255,255,255,.18))}
-.tp-days .bubble:hover{transform:translateY(-2px)}
-.tp-days .bubble.sel{border-color:rgba(139,150,248,.65);          /* 选中日描边高亮（05.4） */
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.05),inset 0 -12px 20px rgba(0,0,0,.22),
-    0 0 0 3px rgba(122,134,248,.15),0 12px 30px rgba(0,0,0,.4)}
-/* ===== 补点选择器（05.3：未来 14 天 / 满日灰显 / 今日高亮 / 可清除） ===== */
-.mkp-overlay{position:fixed;inset:0;z-index:60;background:rgba(3,4,8,.62);
-  backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center}
-.mkp-overlay.open{display:flex}
-.mkp{width:280px;background:var(--lx-bg-2,#0E1119);border:1px solid var(--lx-line-2);
-  border-radius:var(--lx-r-lg,12px);padding:14px;
-  box-shadow:0 24px 80px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.05)}
-.mkp .mk-t{font-size:12px;font-weight:600;display:flex;align-items:center;gap:8px;
-  margin-bottom:4px}
-.mkp .mk-t i{width:7px;height:7px;border-radius:50%;background:var(--lx-ph-rotten);
-  box-shadow:0 0 8px rgba(138,90,43,.5);flex:none}
-.mkp .mk-s{font-size:9.5px;color:var(--lx-text-4);margin-bottom:12px}
-.mk-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
-.mk-d{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0 5px;
-  border-radius:6px;border:1px solid transparent;cursor:pointer;transition:all .15s;position:relative}
-.mk-d:hover{border-color:rgba(139,150,248,.45);background:rgba(122,134,248,.08)}
-.mk-d span{font-size:8px;color:var(--lx-text-4)}
-.mk-d b{font-size:11px;font-weight:600;color:var(--lx-text-2)}
-.mk-d.full b{color:var(--lx-warn,#D9A13E)}
-.mk-d.today{border-color:rgba(217,196,106,.5);background:rgba(217,196,106,.08)}
-.mk-d.today b{color:var(--lx-ph-yellow,#D9C46A)}
-.mk-clear{grid-column:1/-1;font-size:10.5px;color:var(--lx-warn,#D9A13E);cursor:pointer;
-  text-align:center;padding:5px 0;border:1px dashed rgba(217,161,62,.35);border-radius:6px;margin-top:4px}
-.mk-clear:hover{background:rgba(217,161,62,.1)}
-/* 补点弹层底部动作：完成 / 放弃（临时=删除）/ 全部补到今天 */
-.mk-acts{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
-.mk-act{height:28px;border-radius:7px;border:1px solid var(--lx-line-2);cursor:pointer;
-  font:500 10.5px/1 inherit;color:var(--lx-text-2);background:var(--lx-bg-3,#080A10);
-  transition:all .15s;padding:0 6px;white-space:nowrap}
-.mk-act:hover{color:var(--lx-text-1);border-color:var(--lx-line-3)}
-.mk-act.ok{color:#4CC38A;border-color:rgba(76,195,138,.32);background:rgba(76,195,138,.07)}
-.mk-act.ok:hover{background:rgba(76,195,138,.13);border-color:rgba(76,195,138,.5)}
-.mk-act.abandon{color:#D9A13E;border-color:rgba(217,161,62,.32);background:rgba(217,161,62,.06)}
-.mk-act.abandon:hover{background:rgba(217,161,62,.13);border-color:rgba(217,161,62,.5)}
-.mk-act.del{color:#E5696F;border-color:rgba(229,105,111,.32);background:rgba(229,105,111,.06)}
-.mk-act.del:hover{background:rgba(229,105,111,.13);border-color:rgba(229,105,111,.5)}
-.mk-act.all{grid-column:1/-1;color:#5B9BE6;border-color:rgba(91,155,230,.32);background:rgba(91,155,230,.06)}
-.mk-act.all:hover{background:rgba(91,155,230,.13);border-color:rgba(91,155,230,.5)}
-/* ===== 落叶堆欠账面板 ===== */
-#backlogPanel{position:fixed;z-index:60;width:250px;max-height:60vh;overflow-y:auto;
-  background:rgba(14,17,25,.94);backdrop-filter:blur(14px);border:1px solid var(--lx-line-2);
-  border-radius:14px;box-shadow:0 18px 46px rgba(0,0,0,.6);padding:10px}
-#backlogPanel .bl-head{font-size:11px;font-weight:600;color:var(--lx-text-2,#9BA3B8);
-  padding:2px 6px 8px;border-bottom:1px solid var(--lx-line-1);margin-bottom:6px}
-#backlogPanel .bl-it{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:7px;
-  cursor:pointer;font-size:11.5px;color:var(--lx-text-3)}
-#backlogPanel .bl-it:hover{background:rgba(255,255,255,.04);color:var(--lx-text-1)}
-#backlogPanel .bl-it .num{font-size:10px;color:var(--lx-text-4);width:46px;flex:none}
-#backlogPanel .bl-it .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#backlogPanel .bl-it .h{font-size:10px;color:var(--lx-text-4)}
-#backlogPanel .bl-empty{font-size:11px;color:var(--lx-text-4);text-align:center;padding:10px 0}
-.pt-np input{margin-bottom:6px;width:100%;background:var(--lx-bg-3,#080A10);
-  border:1px solid var(--lx-line-1);border-radius:6px;color:var(--lx-text-1);
-  padding:6px 10px;font-size:12px;font-family:inherit;outline:none}
-/* ===== 执行区 v11（玻璃翡翠 · 主卡+右侧两排卫星） ===== */
-#execZone{position:fixed;top:64px;left:16px;z-index:45;width:auto;max-width:44vw;pointer-events:auto;
-  max-height:calc(100vh - 200px);overflow-y:auto;scrollbar-width:thin;
-  transition:opacity .3s ease;
-  --acc:#8de88d;--accMid:rgba(141,232,141,.55);--accDim:rgba(141,232,141,.35);
-  --accFaint:rgba(141,232,141,.12);--accText:#a9f0c0;--glow:rgba(141,232,141,.28);
-  --glowSoft:rgba(141,232,141,.1);--segGrad:linear-gradient(180deg,#b2f7c6,#5fce85);
-  --nameTx:#e8f0fa;--subTx:#d5deed;--mutedTx:#8b9bb5;--cardBg:rgba(18,26,24,.66);
-  --cardBorder:rgba(141,232,141,.32);--doneBorder:rgba(255,217,112,.42);
-  --ckOnTx:#06231a;--danger:#ff8f95;
-  --btnBg:linear-gradient(180deg,rgba(141,232,141,.14),rgba(141,232,141,.06));
-  --btnPrimary:linear-gradient(180deg,rgba(141,232,141,.28),rgba(141,232,141,.14))}
-#execZone.collapsed{width:auto}
-.ez-title{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;
-  letter-spacing:.1em;margin-bottom:12px;padding-bottom:6px;color:var(--acc);
-  border-bottom:1px solid rgba(255,255,255,.08)}
-.ez-title::after{content:'';flex:1;height:1px;opacity:.25}
-.ez-toggle{margin-left:auto;cursor:pointer;padding:0 5px;font-weight:400;opacity:.6;user-select:none}
-.ez-toggle:hover{opacity:1}
-.ez-pill{display:inline-flex;align-items:center;gap:8px;font-size:11px;padding:7px 14px;
-  border-radius:999px;border:1px solid var(--accDim);color:var(--accText);
-  background:rgba(255,255,255,.04);animation:ez-pill-float 3s ease-in-out infinite;user-select:none}
-@keyframes ez-pill-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
-@keyframes ez-pop{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-/* —— 组：主卡（含分解钮）+ 右侧两排卫星网格 —— */
-.ez-pair{display:flex;gap:8px;align-items:stretch;margin-bottom:12px;animation:ez-pop .2s ease-out}
-.ez-main{flex:none;width:176px;display:flex;flex-direction:column;gap:6px;
-  border:1px solid var(--cardBorder);background:var(--cardBg);backdrop-filter:blur(12px);
-  border-radius:14px;padding:10px 12px;position:relative;
-  animation:ez-card-glow 2.4s ease-in-out infinite}
-@keyframes ez-card-glow{0%,100%{box-shadow:0 6px 20px rgba(0,0,0,.3),0 0 4px var(--glowSoft)}
-  50%{box-shadow:0 6px 20px rgba(0,0,0,.3),0 0 12px var(--glow)}}
-.ez-main-top{display:flex;align-items:center;gap:8px;flex:1;min-height:0}
-.ez-name{flex:1;min-width:0;color:var(--nameTx);font-weight:600;font-size:12.5px;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ez-close,.ez-sub-del{font-size:12px;color:var(--mutedTx);cursor:pointer;min-width:16px;min-height:16px;
-  display:inline-flex;align-items:center;justify-content:center;border-radius:5px;opacity:.55;
-  transition:all .15s;flex:none;user-select:none}
-.ez-close:hover,.ez-sub-del:hover{opacity:1;color:var(--danger);background:rgba(255,110,120,.12)}
-.ez-sub-del{position:absolute;top:1px;right:1px;font-size:10px;min-width:12px;height:12px;opacity:.35}
-.ez-time{color:var(--acc);font-weight:700;font-size:13px;font-variant-numeric:tabular-nums;
-  display:inline-flex;align-items:center;gap:5px;flex:none}
-.ez-time::before{content:'\\23F1';font-size:10px;opacity:.75;font-family:'Segoe UI Symbol','Noto Sans Symbols2',sans-serif}
-.ez-time.pulse{animation:ez-tick .5s ease-out}
-@keyframes ez-tick{from{transform:scale(.97)}to{transform:scale(1)}}
-/* 进度线 */
-.ez-prog-line{display:flex;align-items:center;gap:8px}
-.ez-bar{display:flex;gap:2px;height:3px;flex:1}
-.ez-seg{flex:1;border-radius:1px;background:var(--accFaint);transition:background .2s}
-.ez-seg.on{background:var(--segGrad);box-shadow:0 0 6px var(--glow)}
-.ez-prog{font-size:10px;font-weight:600;padding:1px 5px;border-radius:3px;color:var(--accText);background:var(--accFaint)}
-/* 底槽：完成 2/3 + 素 ＋ 1/3 */
-.ez-mfoot{margin-top:auto;display:flex;align-items:center;gap:6px;height:26px}
-.ez-okbtn{appearance:none;font-family:inherit;font:600 11px/1 inherit;height:26px;border-radius:9px;
-  cursor:pointer;flex:2 1 0;min-width:0;display:inline-flex;align-items:center;justify-content:center;
-  transition:all .15s;border:1px solid var(--accMid);background:var(--btnPrimary);color:var(--accText)}
-.ez-okbtn:hover{transform:translateY(-1px);border-color:rgba(255,217,112,.55);box-shadow:0 4px 14px rgba(255,217,112,.3)}
-.ez-okbtn.wait{border-color:var(--accDim);background:var(--btnBg)}
-.ez-okbtn.wait:hover{transform:none;box-shadow:none}
-.ez-okbtn.shake{animation:ez-shake .3s ease}
-@keyframes ez-shake{0%,100%{transform:translateX(0)}30%{transform:translateX(-3px)}60%{transform:translateX(3px)}}
-.ez-dcbtn{appearance:none;font-family:inherit;font:400 15px/1 inherit;height:26px;border-radius:9px;
-  cursor:pointer;flex:1 1 0;min-width:0;display:inline-flex;align-items:center;justify-content:center;
-  transition:all .15s;border:none;background:none;color:var(--mutedTx)}
-.ez-dcbtn:hover{color:var(--accText);background:var(--accFaint)}
-.ez-hint{font-size:10px;color:var(--mutedTx);position:absolute;bottom:4px;right:12px;
-  opacity:0;transition:opacity .3s}
-.ez-hint.show{opacity:1}
-/* 右侧两排卫星网格 */
-.ez-rail{display:flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0}
-.ez-trail{display:grid;grid-auto-flow:column;grid-template-rows:repeat(2,56px);grid-auto-columns:94px;
-  column-gap:6px;row-gap:6px;align-content:center;overflow:hidden;min-height:118px;max-width:294px;
-  scroll-behavior:smooth}
-.ez-sat{box-sizing:border-box;width:94px;height:56px;border-radius:11px;padding:6px 7px;position:relative;
-  border:1px solid rgba(255,255,255,.09);background:rgba(255,255,255,.045);backdrop-filter:blur(8px);
-  display:flex;flex-direction:column;justify-content:space-between;gap:4px;transition:all .15s;
-  animation:ez-pop .2s ease-out}
-.ez-sat:hover{border-color:var(--accDim);transform:translateY(-1px)}
-.ez-sat .ez-sat-name{font-size:11px;line-height:1.3;color:var(--subTx);
-  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;
-  padding-right:12px}
-.ez-sat.done{opacity:.62;border-color:var(--doneBorder)}
-.ez-sat.done .ez-sat-name{text-decoration:line-through;color:rgba(232,240,238,.78)}
-.ez-sat .ez-sat-row{display:flex;align-items:center;justify-content:space-between}
-.ez-ck{appearance:none;flex:none;min-width:24px;height:20px;border-radius:9px;font:700 10px/1 inherit;
-  cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0 5px;
-  transition:all .15s;color:transparent;border:1px solid var(--accDim);background:var(--btnBg)}
-.ez-ck:hover{transform:translateY(-1px);border-color:var(--accMid);box-shadow:0 3px 10px var(--glowSoft)}
-.ez-ck.on{background:var(--segGrad);border-color:var(--accMid);color:var(--ckOnTx);box-shadow:0 0 10px var(--glow)}
-.ez-addsat{box-sizing:border-box;width:94px;height:56px;border-radius:11px;border:1px dashed var(--accMid);
-  display:flex;align-items:center;padding:0 8px;cursor:text;box-shadow:0 0 0 1px var(--glowSoft)}
-.ez-addsat input{width:100%;background:transparent;border:none;outline:none;
-  font:500 11px/1.3 inherit;color:var(--nameTx)}
-.ez-addsat input::placeholder{color:var(--mutedTx);opacity:.6}
-.ez-tnav{flex:none;width:22px;height:56px;display:inline-flex;align-items:center;justify-content:center;
-  cursor:pointer;color:var(--accText);opacity:.6;border-radius:8px;transition:all .15s;user-select:none}
-.ez-tnav:hover{opacity:1;background:var(--accFaint)}
-.ez-tnav.off{opacity:.12;cursor:default}
-/* 完成脉冲（T16 仪式的卡片级反馈） */
-.ez-main.completing{animation:ez-ripe .62s ease;pointer-events:none}
-@keyframes ez-ripe{0%{box-shadow:0 0 0 0 rgba(141,232,141,0)}
-  35%{box-shadow:0 0 18px 2px rgba(141,232,141,.4)}
-  100%{box-shadow:0 0 0 0 rgba(141,232,141,0)}}
-/* ===== 清单 v5：执行中呼吸边／树色点／程胶囊／负载条／组头吸顶／间隙线 ===== */
-.td-task{transition:border-color .16s,transform .16s,box-shadow .16s}
-.td-task.executing{border-left:2px solid rgba(122,200,120,.7)}  /* 静态标识，无动画 */
-.exec-flag{color:rgba(122,200,120,.85);font-weight:600}
-.tree-dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:5px;vertical-align:1px}
-.temp-tag{font-size:9px;color:var(--lx-temp,#38BDF8);border:1px solid rgba(56,189,248,.3);
-  background:rgba(56,189,248,.08);border-radius:999px;padding:1px 7px;letter-spacing:.05em}
-.load-bar{display:inline-block;vertical-align:middle;width:64px;height:4px;border-radius:2px;
-  background:rgba(255,255,255,.08);overflow:hidden;margin-left:6px}
-.load-bar i{display:block;height:100%;border-radius:2px;background:rgba(126,186,104,.8);transition:width .3s ease}
-.load-bar.warn i{background:rgba(217,161,62,.85)}
-.load-bar.over i{background:rgba(229,105,111,.9)}
-.tp-body{position:relative}
-.tp-sec{position:sticky;top:0;z-index:2;background:rgba(10,12,18,.88);
-  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-radius:6px}
-.done-wrap{display:grid;grid-template-rows:0fr;transition:grid-template-rows .2s ease-out}
-.done-wrap.open{grid-template-rows:1fr}
-.done-inner{overflow:hidden;min-height:0}
-#dropLine{position:absolute;left:12px;right:12px;height:2px;border-radius:1px;z-index:3;
-  background:rgba(122,200,120,.85);box-shadow:0 0 8px rgba(122,200,120,.5);pointer-events:none}`;
-  document.head.appendChild(css);
+  /* P5 样式收口：CSS 已迁 src/today.css，无需运行时注入 */
   /* 补点选择器 DOM（05.3） */
   var ov=document.createElement('div');ov.className='mkp-overlay';ov.id='mkpOverlay';
   ov.innerHTML='<div class="mkp"><div class="mk-t"><i></i>补点到哪天？</div>'+
@@ -651,8 +342,8 @@ function injectCSS(){
 var mkpNode=null;
 /* 当前全部逾期/欠账（本周落果 + 历史落叶堆），去重——「全部补到今天」的作用集合 */
 function debtItems(t0,vw){
-  var list=q.fallenFruits(treeRoots(),data.temps,vw,t0.d)
-    .concat(q.leafPile(treeRoots(),data.temps,weekDays(t0.w)[0],t0.d));
+  var list=q.fallenFruits(allTreeRoots(),data.temps,vw,t0.d)
+    .concat(q.leafPile(allTreeRoots(),data.temps,weekDays(t0.w)[0],t0.d));
   var seen={},out=[];
   list.forEach(function(n){
     if(!n||seen[n.id])return;
@@ -677,7 +368,7 @@ function openMkp(node){
     var iso=dstr(dt);
     /* 满日灰显：与周泡泡/顶带同口径（R24） */
     var cap=dayCapOf(data.caps,iso);
-    var ld=q.dayHours(treeRoots(),iso,data.temps);
+    var ld=q.dayHours(allTreeRoots(),iso,data.temps);
     var full=cap>0?ld>=cap:ld>0;
     var isTd=iso===t0.d;
     h+='<div class="mk-d'+(isTd?' today':'')+(full?' full':'')+'" data-iso="'+iso+'">'+
@@ -728,6 +419,9 @@ function openMkp(node){
     }else{
       if(!confirm('放弃「'+mkpNode.title+'」？\n将从今日清单、落果/落叶堆和逾期统计中移除；任务保留在树中，可随时恢复。'))return;
       updateTask(mkpNode,{abandoned:true});
+      /* 放弃原因留痕（R73：放弃是预设合法出口，不是失败）——选填 */
+      var note=prompt('放弃原因（选填，将留痕）：');
+      if(note&&note.trim())setCloseNote(mkpNode,note.trim());
     }
     ov.classList.remove('open');
     enterToday();
@@ -756,27 +450,47 @@ export function openFallenMkp(node){openMkp(node)}
 /* ---------- 落叶堆点击 → 历史欠账清单（interact 'pile' 路由） ---------- */
 var _backlog=null;
 function backlogAnchor(n){
-  if(n.assignD)return (n.assignD||'').slice(5);
-  var w=effW(n);
-  if(!w)return '—';
-  var d=weekDays(weekKeyOf(parse(w)))[0];
+  var tl=effTimeline(n);
+  if(tl.day)return tl.day.slice(5);
+  if(!tl.week)return '—';
+  var d=weekDays(tl.week)[0];
   return '周'+d.slice(5);
 }
 export function openBacklogPanel(){
   closeBacklogPanel();
   var t0=today();
   var vw=weekKeyOf(parse(t0.d));               /* 落叶堆按真实今天常驻 */
-  var ls=q.leafPile(treeRoots(),data.temps,weekDays(vw)[0],t0.d);
+  var ls=q.leafPile(allTreeRoots(),data.temps,weekDays(vw)[0],t0.d);
+  /* 探索投入·待落定（M3/M10：探针豁免债务口径，单独归类呈现） */
+  var probes=[];
+  allTreeRoots().forEach(function(r){
+    (function w(n){
+      if(probeUnsettled(n)&&probeNeedsJudgment(n,t0.d))probes.push(n);
+      n.children.forEach(w);
+    })(r);
+  });
   var el=document.createElement('div');el.id='backlogPanel';
   el.innerHTML='<div class="bl-head">落叶堆 \u00b7 本周前的欠账 '+ls.length+' 项 \u00b7 点击选补点</div>'+
     (ls.length?ls.map(function(l){
       return '<div class="bl-it" data-nid="'+l.id+'"><span class="num">'+escHtml(backlogAnchor(l))+'</span>'+
         '<span class="n">'+escHtml(l.title)+'</span><span class="h num">'+Math.round(l.hours||0)+'h</span></div>';
-    }).join(''):'<div class="bl-empty">没有历史欠账 🍃</div>');
+    }).join(''):'<div class="bl-empty">没有历史欠账 🍃</div>')+
+    (probes.length?'<div class="bl-head" style="margin-top:6px">◇ 探索投入 \u00b7 待落定 '+probes.length+
+      ' 项 \u00b7 点击落定（R68）</div>'+probes.map(function(p){
+      return '<div class="bl-it" data-probe="'+p.id+'"><span class="num" style="color:#C9A0E8">◇</span>'+
+        '<span class="n">'+escHtml(p.title)+'</span><span class="h num">≤'+Math.round(p.hours||0)+'h'+
+        ((p.probe&&p.probe.rolls)?'\u00b7滚'+p.probe.rolls:'')+'</span></div>';
+    }).join(''):'');
   document.body.appendChild(el);_backlog=el;
   el.style.left='24px';el.style.top='84px';
   el.querySelectorAll('.bl-it').forEach(function(it){
     it.onclick=function(){
+      if(it.dataset.probe){                     /* 探索投入 → 落定（结论+出口） */
+        var p=nodeAnyById(+it.dataset.probe);
+        closeBacklogPanel();
+        if(p)govSettle(p);
+        return;
+      }
       var n=nodeAnyById(+it.dataset.nid);
       closeBacklogPanel();
       if(n)openMkp(n);
@@ -787,6 +501,7 @@ export function openBacklogPanel(){
   },0);
 }
 function backlogOutside(ev){
+  if(ev.target&&ev.target.closest&&ev.target.closest('.lx-sb'))return; /* 自绘滚动条 */
   if(_backlog&&!_backlog.contains(ev.target))closeBacklogPanel();
 }
 function closeBacklogPanel(){
@@ -795,91 +510,9 @@ function closeBacklogPanel(){
 }
 
 /* ---------- 今日页挂载/卸载/渲染 ---------- */
-var _inToday=false,_savedRoot=null,_fruitGroup=null,_pileGroup=null;
+var _savedRoot=null,_fruitGroup=null,_pileGroup=null;
 var _fruitGeo=null,_fruitStemGeo=null,_fruitLeafGeo=null,_fruitRingGeo=null,_fruitGlowTex=null;
 var _lastListDay=null;   /* 交互优化：同日重渲染保持清单滚动位置 */
-
-export function weekTreeMounted(){return _inToday}
-
-/* 虚拟周树（05.1）：主干 → 一级枝（每目标一枝 + 临时枝）→ 果。
-   口径=有效周=本周的任务（含只排到周、未落日）：完成=金叶；
-   本周超时**保留在树上**为断梢+红光（R21），同时树下生成可点击落果。
-   **空枝不渲染**：本周无叶的目标枝/临时枝不挂——空分组会被树管线当成
-   无排期叶渲染成断梢红光（v4），周树只显示落实到本周的任务。 */
-function buildWeekVTree(t0,vw){
-  var vroot={id:-1,title:'本周',depth:0,parent:null,children:[],lvl:'virtual',_virtual:true};
-  var inWeek=function(d){return d&&weekKeyOf(parse(d))===vw};
-  var isFallen=function(d,prog){return prog<1&&!!d&&inWeek(d)&&d<t0.d};   /* R21：本周超时 → 断梢+落果 */
-  /* 本周任务口径：有效周=本周，或日/补点落在本周。
-     只排到周、未落日的任务也算本周任务，保留在树上（花/果态）。 */
-  var isWeekTask=function(n){
-    if(effW(n)===vw)return true;
-    if(n.assignD&&inWeek(n.assignD))return true;
-    if(n.makeup&&inWeek(n.makeup))return true;
-    return false;
-  };
-  function wrap(real,overdue,weekKey){
-    return{id:real.id,title:real.title,depth:2,parent:null,children:[],leaf:true,
-      hours:real.hours||0,progress:real.progress||0,overdue:!!overdue,
-      lvl:real.lvl||'week',assignD:real.makeup||real.assignD||null,
-      assignW:real.assignW||weekKey||null,
-      makeup:real.makeup,order:real.order,checklist:real.checklist,_real:real};
-  }
-  /* 保留真实层级：本周命中的节点作为顶层枝，其子树整体保留；
-     叶子只负责状态（花/断梢/金叶），容器继续做枝干。 */
-  function buildBranch(real){
-    if(real.abandoned)return null;
-    if(!real.children||!real.children.length){
-      var d=real.makeup||real.assignD||effD(real)||null;
-      return wrap(real,isFallen(d,real.progress),vw);
-    }
-    var kids=(real.children||[]).map(buildBranch).filter(Boolean);
-    if(!kids.length)return null;                 /* 子级全部已放弃：空容器不挂 */
-    var node={id:real.id,title:real.title,depth:2,parent:null,children:[],
-      leaf:false,hours:real.hours||0,progress:real.progress||0,overdue:false,
-      lvl:real.lvl||'week',assignD:real.makeup||real.assignD||null,
-      assignW:real.assignW||vw,makeup:real.makeup,order:real.order,
-      checklist:real.checklist,_real:real};
-    node.children=kids;
-    kids.forEach(function(c){c.parent=node});
-    return node;
-  }
-  function collectTopWeek(n,out){
-    (n.children||[]).forEach(function(c){
-      if(c.abandoned)return;
-      if(isWeekTask(c)){out.push(c);return}
-      if(c.children&&c.children.length)collectTopWeek(c,out);
-    });
-  }
-  treeRoots().forEach(function(root){
-    var goal={id:-root.id,title:root.title,depth:1,parent:vroot,children:[],lvl:'group',_group:true};
-    var tops=[];
-    collectTopWeek(root,tops);
-    tops.forEach(function(real){
-      var c=buildBranch(real);if(!c)return;
-      c.parent=goal;goal.children.push(c);
-    });
-    if(goal.children.length)vroot.children.push(goal);      /* 空枝不挂 */
-  });
-  /* 临时任务枝：本周有日/补点归属的任务 + 当前周未落日的全局日程池 */
-  var tempBranch={id:-999,title:'临时任务',depth:1,parent:vroot,children:[],lvl:'group',_group:true,_temp:true};
-  var isCurWeek=vw===weekKeyOf(parse(t0.d));
-  q.allLeaves(data.temps||[]).forEach(function(t){
-    var d=t.makeup||t.assignD||null;
-    var inPool=isWeekTask(t)||(!t.assignD&&isCurWeek);
-    if(!inPool)return;
-    var c=wrap(t,isFallen(d,t.progress),vw);c.parent=tempBranch;tempBranch.children.push(c);
-  });
-  if(tempBranch.children.length)vroot.children.push(tempBranch);   /* 空枝不挂 */
-  vroot.children.forEach(function(g){g.children.forEach(function(c){c.parent=g})});
-  derive(vroot);
-  return vroot;
-}
-/* 世界视角的卫星岛本周树：与今日页共用同一棵虚拟周树 */
-export function makeWeekVTree(){
-  var t0=today();
-  return buildWeekVTree(t0,weekKeyOf(parse(t0.d)));
-}
 
 /* ===== 今日小岛 = 世界岛右下方那座带石环/心形耕地的卫星岛（同一座，不另建） ===== */
 var _stageGroup=null,_stageBody=null,_stageHeightAt=null;
@@ -1174,7 +807,7 @@ var _pileSig='',_pileTimer=null;
 function leafPileList(){
   var t0=today();
   var vw=weekKeyOf(parse(t0.d));
-  return q.leafPile(treeRoots(),data.temps,weekDays(vw)[0],t0.d);
+  return q.leafPile(allTreeRoots(),data.temps,weekDays(vw)[0],t0.d);
 }
 function leafPileSig(list){
   return list.map(function(n){return n.id}).sort(function(a,b){return a-b}).join('|');
@@ -1205,10 +838,9 @@ export function enterToday(){
   if(!el)return;
   viewsMark();
   injectCSS();
-  ensureWeekCSS();
   if(!_execRestored){execRestore();_execRestored=true}  /* 首次进今日页恢复执行状态 */
   var t0=today();
-  var vd=_viewDay||t0.d;               /* 日视角：默认真今天（05.4） */
+  var vd=viewDay()||t0.d;               /* 日视角：默认真今天（05.4） */
   /* 交互优化：同一日重渲染（完成/台账变更）保持清单滚动位置；切日则回顶 */
   var _scrollKeep=0;
   if(_lastListDay===vd){
@@ -1220,20 +852,23 @@ export function enterToday(){
   var isTd=vd===t0.d;
   _histRO=vd<t0.d;                     /* 历史日视角：只读（R28/R33）；执行区不渲染但状态保留（05.6 v10） */
   ensureStageRock();                    /* 小岛常驻：世界岛不再隐藏，两岛同处一片天空 */
-  if(!_inToday){_savedRoot=data.root;_inToday=true}
+  if(!todayMounted()){_savedRoot=data.root;setTodayMounted(true)}
   var vroot=buildWeekVTree(t0,vw);
   data.root=vroot;
+  var treeH=weekTreeHeight(vroot);
+  vroot._treeH=treeH;
+  STAGE.treeH=treeH;
   var _treeX=STAGE.treeX!=null?STAGE.treeX:STAGE.x;
   var _treeZ=STAGE.treeZ!=null?STAGE.treeZ:STAGE.z;
   vroot._gx=_treeX;vroot._gz=_treeZ;
   vroot._groundY=_stageHeightAt?_stageHeightAt(_treeX,_treeZ):STAGE.groundY;
   rebuild();
-  buildFallenFruits(q.fallenFruits(treeRoots(),data.temps,vw,t0.d));
+  buildFallenFruits(q.fallenFruits(allTreeRoots(),data.temps,vw,t0.d));
   refreshLeafPile();
   try{setEnvFocus(STAGE.x,STAGE.groundY+20,STAGE.z,STAGE.R0*1.7)}catch(e){}
-  frameToday();                        /* 只改取景：焦点从大岛移到小岛 */
+  frameToday(treeH);                   /* 只改取景：焦点从大岛移到小岛 */
   /* 渲染 DOM */
-  var todayLs=q.dayItems(treeRoots(),vd,data.temps);
+  var todayLs=q.dayItems(allTreeRoots(),vd,data.temps);
   var maxOrder=0;
   todayLs.forEach(function(l){if(l.order!=null&&l.order>maxOrder)maxOrder=l.order});
   todayLs.forEach(function(l){if(l.order==null)l.order=++maxOrder});
@@ -1277,6 +912,7 @@ export function enterToday(){
   if(!_histRO)h+='<div id="execZone"></div>';   /* 05.6/R33：仅非历史日渲染执行区 */
   el.innerHTML=h;
   if(_scrollKeep){var _nb=el.querySelector('.tp-body');if(_nb)_nb.scrollTop=_scrollKeep}
+  bindGovBadges(el);
   bindToday();
   execRender();
   renderDayStrip(vd,vw,t0);
@@ -1286,8 +922,8 @@ export function leaveToday(){
      小岛常驻场景：离开今日只把取景与环境焦点交还世界岛。 */
   removeFallenFruits();
   var wi2=getWorldIsland();
-  if(_inToday){
-    _inToday=false;
+  if(todayMounted()){
+    setTodayMounted(false);
     data.root=_savedRoot;
     _savedRoot=null;
     rebuild();
@@ -1312,7 +948,7 @@ function renderDayStrip(vd,vw,t0){
   if(!wrap)return;
   var h='';
   weekDays(vw).forEach(function(dk,i){
-    var ld=q.dayHours(treeRoots(),dk,data.temps),cap=dayCapOf(data.caps,dk);
+    var ld=q.dayHours(allTreeRoots(),dk,data.temps),cap=dayCapOf(data.caps,dk);
     var pct=cap>0?ld/cap:(ld>0?1:0);
     var cls=pct>=1?'over':pct>=.8?'warn':'ok';
     var isTd=dk===t0.d;
@@ -1381,6 +1017,11 @@ function taskCard(l){
   var p=done?100:(subs.length?Math.round(doneSubs/subs.length*100):0);
   var hasSubs=subs.length>0;
   var executing=!!execFind(l.id);
+  /* R109/R110 硬锁状态：依赖/外部前置未满足 → 灰化+状态列 */
+  var blockers=done?[]:completionBlockers(l);
+  var locked=blockers.length>0;
+  var lockHtml=locked?' <span class="lock-flag" style="color:var(--lx-warn,#D9A13E);font-size:10px">🔒 '+
+    blockers.map(function(b){return escHtml(b.message)}).join('；')+'</span>':'';
   var sub;
   if(l.lvl==='temp'){
     sub='<span class="temp-tag" title="临时任务（全局日程池）">程</span>';
@@ -1390,11 +1031,19 @@ function taskCard(l){
   }
   if(hasSubs)sub+=' · '+doneSubs+'/'+subs.length;
   if(executing)sub+=' <span class="exec-flag">⚡ 执行中</span>';
-  return '<div class="td-task'+(done?' done':'')+(executing?' executing':'')+'" data-nid="'+l.id+'"'+
-    (done?'':' data-rise style="--i:'+(_cardSeq++)+';--rise-base:60ms"')+'>'+
-    '<span class="ring'+(done?' done':(p===0?' zero':''))+'" style="--p:'+p+'%" data-act="done"></span>'+
+  /* R111 期限角标 */
+  var t0=today();
+  var dueBadge=(!done&&isDue(l,t0.d))?'<span class="mk-tag" style="background:rgba(255,80,60,.18);color:#FF6A5A" title="已超期 '+l.due+'">⏰超期</span>':'';
+  var pb=l.kind==='probe'?govBadge(l):'';
+  /* R110 外部前置触发按钮 */
+  var extBtn=(!done&&l.extWait&&l.extWaitState!=='resolved')?
+    '<span class="ext-resolve" data-ext="'+l.id+'" style="cursor:default;font-size:10px;color:var(--lx-ok,#4CC38A);padding:2px 6px;border:1px solid var(--lx-ok,#4CC38A);border-radius:5px">✓已到货</span>':'';
+  return '<div class="td-task'+(done?' done':'')+(executing?' executing':'')+(locked?' dep-locked':'')+'" data-nid="'+l.id+'"'+
+    (done?'':' data-rise style="--i:'+(_cardSeq++)+';--rise-base:60ms"')+
+    (locked?' style="opacity:.55"':'')+'>'+
+    '<span class="ring'+(done?' done':(locked?' zero':(p===0?' zero':'')))+'" style="--p:'+(locked?0:p)+'%" data-act="done"'+(locked?' data-locked="1"':'')+'></span>'+
     '<div style="flex:1;min-width:0"><span class="td-name" title="'+escHtml(l.title)+'">'+escHtml(l.title)+'</span>'+
-    '<span class="td-sub">'+sub+'</span></div>'+
+    pb+dueBadge+extBtn+'<span class="td-sub">'+sub+lockHtml+'</span></div>'+
     (l.makeup?'<span class="mk-tag" title="补点 '+l.makeup+'">补 '+l.makeup.slice(5)+'</span>':'')+
     '<span class="hrs num">'+Math.round(l.hours||0)+'h</span>'+
     (!_histRO&&!done?'<span class="td-del" data-del="'+l.id+'" data-temp="'+(l.lvl==='temp'?1:0)+'" title="'+(l.lvl==='temp'?'删除临时任务':'移出今日排期')+'">×</span>':'')+
@@ -1412,12 +1061,6 @@ function taskCard(l){
 }
 
 /* ---------- 交互 ---------- */
-function nodeByIdGlobal(id){
-  var r=null;
-  getIslands().forEach(function(isle){isle.trees.forEach(function(root){
-    if(r)return;(function w(n){if(n.id===id)r=n;n.children.forEach(w)})(root)})});
-  return r;
-}
 /* 树节点 + 日程池（临时任务）通用查找（§8.2：清单含临时任务；
    临时任务支持子级，需递归查找——与 weekview.tempById 同口径） */
 function tempAnyById(list,id){
@@ -1430,12 +1073,20 @@ function tempAnyById(list,id){
   return null;
 }
 function nodeAnyById(id){
-  var n=nodeByIdGlobal(id);
+  var n=nodeInWorld(id);
   if(n)return n;
   return tempAnyById(data.temps,id);
 }
-/* 完成/撤回写入（R28）：完成=盖戳（updateTask/updateTemp 内）；撤回=仅"今天完成的"可撤 */
+/* 完成/撤回写入（R28+R98 完成动词路由）：探针→落定；增量/交付→勾选；撤回=仅"今天完成的"可撤 */
 function writeDone(n,val){
+  /* R98 completeOf 路由——视图零 kind 特判的例外：探针需开表单，先行拦截 */
+  if(val&&n.kind==='probe'&&!(n.probe&&n.probe.settled)){govSettle(n);return false}
+  if(n.kind==='increment'&&val&&!n.progress){
+    /* R90 回问提示（提示级，不拦截完成） */
+    setTimeout(function(){
+      notify.toast('⟳ 回问（R90）：这个增量改变了什么假设？——出目标版本 v'+((data.root.goalVersions||[]).length+1));
+    },600);
+  }
   if(!val){
     var todayStart=new Date();todayStart.setHours(0,0,0,0);
     if(!n.completedAt||n.completedAt<todayStart.getTime()){
@@ -1443,8 +1094,7 @@ function writeDone(n,val){
       return false;
     }
   }
-  if(n.lvl==='temp')updateTemp(n.id,{progress:val?1:0});
-  else updateTask(n,{progress:val?1:0});
+  completeOf(n,val);   /* R98：task/increment=勾选；probe 走落定；milestone 拒绝 */
   return true;
 }
 /* 完成编排（T16/T9c/T9g）：金色粒子 → 移出执行区 → 重渲染（顺序不可倒） */
@@ -1465,14 +1115,14 @@ function bindToday(){
   };
   var tmpBtn=document.getElementById('tpTemp');
   if(tmpBtn)tmpBtn.onclick=function(){
-    var vd=_viewDay||today().d;                 /* 落到当前查看的日（05.4） */
+    var vd=viewDay()||today().d;                 /* 落到当前查看的日（05.4） */
     tmpPrompt('新临时任务（落到'+(vd===today().d?'今天':dayLabel(vd).split(' ')[0]+' '+vd.slice(8))+'）',function(nm,hh){
       if(!nm)return;
       data.temps=data.temps||[];
       /* 置顶：order 取当日清单最小值-1（列表按 order 升序——无 order 的补位项
          会在渲染时拿 maxOrder+1 排尾，故 min-1 必在其上；修复"新增落最底"） */
       var minO=1;
-      q.dayItems(treeRoots(),vd,data.temps).forEach(function(l){
+      q.dayItems(allTreeRoots(),vd,data.temps).forEach(function(l){
         if(l.order!=null&&l.order<minO)minO=l.order});
       addTemp({title:nm,hours:hh,assignD:vd,assignW:weekKeyOf(parse(vd)),order:minO-1});   /* 可撤销（R34） */
       if(!(hh>0))notify.toast('临时任务未填工时——按 0h 计（R26）');
@@ -1494,6 +1144,16 @@ function bindToday(){
   el.querySelectorAll('[data-act="done"]').forEach(function(ck){
     ck.onclick=function(e){
       e.stopPropagation();
+      /* R109/R110 硬锁：locked 环点击 → toast 拦截，不开完成 */
+      if(ck.dataset.locked){
+        var lc=ck.closest('.td-task');
+        var ln=lc?nodeAnyById(+lc.dataset.nid):null;
+        if(ln){
+          var bs=completionBlockers(ln);
+          notify.toast(bs.length?bs[0].message:'🔒 等前置完成');
+        }
+        return;
+      }
       var card=ck.closest('.td-task');
       var n=nodeAnyById(+card.dataset.nid);
       if(!n)return;
@@ -1502,6 +1162,17 @@ function bindToday(){
       if(!writeDone(n,toDone))return;
       if(toDone)completeWithRitual(card,n.id);
       else enterToday();
+    };
+  });
+  /* R110 外部前置触发按钮 */
+  el.querySelectorAll('[data-ext]').forEach(function(btn){
+    btn.onclick=function(e){
+      e.stopPropagation();
+      var n=nodeAnyById(+btn.dataset.ext);
+      if(!n)return;
+      resolveExtWait(n);
+      notify.toast('✓ 外部前置已触发——依赖链解锁');
+      enterToday();
     };
   });
   /* 执行区：点击任务卡主体（非环非按钮）= 开始执行（05.6 T9a） */

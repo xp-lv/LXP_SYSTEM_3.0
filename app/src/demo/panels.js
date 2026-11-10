@@ -1,7 +1,9 @@
 import THREE from '../three.js';
 import {getIslands,getActiveTree,activateTreeByRef} from '../world.js';
 import {enterPlanet} from '../planet.js';
-import {weekTreeMounted} from '../today.js';
+import {todayMounted} from '../period.js';
+import {hubRegister} from '../hub.js';
+hubRegister('refreshTreePanels',function(){refreshTreePanels();});   /* 供 tree 晚绑定调用（函数声明提升，模块体即可注册） */
 import {data,state} from '../state.js';
 import {clamp,escHtml} from '../utils.js';
 
@@ -45,6 +47,7 @@ export function initDemoPanels(){
     const el=document.getElementById('obPanel');
     const btn=document.getElementById('obToggle');
     if(!el||el.style.display!=='block'||!btn)return;
+    if(e.target&&e.target.closest&&e.target.closest('.lx-sb'))return; /* 自绘滚动条 */
     if(el.contains(e.target)||btn.contains(e.target))return;
     el.style.display='none';
     btn.classList.remove('on');
@@ -109,7 +112,7 @@ function refreshOutline(){
     row(pad,dot(c3)+'<b style="color:#c8cede;font-weight:600">'+escHtml(n.title)+'</b> · '+
       Math.round(n.H||0)+'h'+(hasKids||n.leaf?' · '+Math.round((n.pct||0)*100)+'%':'')+lab,
       function(){
-        if(weekTreeMounted())return;            /* 今日虚拟树期间不进星球 */
+        if(todayMounted())return;            /* 今日虚拟树期间不进星球 */
         if(state.mode==='planet')return;         /* 星球内只经行星/中心球导航（06.2） */
         if(n.children&&n.children.length)enterPlanet(n);
         else if(n.parent)enterPlanet(n.parent); /* 叶行 → 父节点星系（W9①B） */

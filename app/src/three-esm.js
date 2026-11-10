@@ -24,6 +24,7 @@ export const SphereGeometry = T.SphereGeometry;
 export const Sprite = T.Sprite;
 export const SpriteMaterial = T.SpriteMaterial;
 export const Texture = T.Texture;
+export const sRGBEncoding = T.sRGBEncoding;
 export const AdditiveBlending = T.AdditiveBlending;
 export const Vector2 = T.Vector2;
 export const Vector3 = T.Vector3;

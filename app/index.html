@@ -8,13 +8,22 @@
 </script>
 <link rel="stylesheet" href="src/tokens.css">
 <link rel="stylesheet" href="src/chrome.css">
+<link rel="stylesheet" href="src/ocean.css">
 <link rel="stylesheet" href="src/demo/demo.css">
+<link rel="stylesheet" href="src/decomposer.css">
+<link rel="stylesheet" href="src/planner.css">
+<link rel="stylesheet" href="src/weekview.css">
+<link rel="stylesheet" href="src/monthpage.css">
+<link rel="stylesheet" href="src/today.css">
+<link rel="stylesheet" href="src/gov-ui.css">
+<link rel="stylesheet" href="src/probe-win.css">
 </head>
 <body>
 <!-- 世界布局 v4：拆横带 · 两极浮岛 · 非对称平衡（左列主锚 + 底部控制簇 + 右上收纳） -->
 <div id="brandCap" class="panel">
   <div class="brand"><span class="b-dot"></span>任务树系统</div>
   <div id="stats"></div>
+  <div id="brandNav"><span id="navSeg"><button data-nav="world" class="on">世界</button><button data-nav="plan">顶层目标</button><button data-nav="month">月度</button><button data-nav="week">周度</button><button data-nav="today">今日</button></span></div>
 </div>
 <div id="crumb" class="panel"></div>
 <div id="treeSel" class="dpanel"></div>
@@ -28,8 +37,6 @@
   <button id="btnRedo" title="重做（Shift+Ctrl+Z）">&#8631;</button>
   <button id="btnBackup" title="导出完整备份 JSON（W12）">&#9661; 备份</button>
   <button id="btnImport" title="从备份 JSON 导入（校验失败整体拒绝）">&#9651; 导入</button>
-  <span class="dk-sep"></span>
-  <span id="navSeg"><button data-nav="world" class="on">世界</button><button data-nav="plan">宏观规划</button><button data-nav="week">周规划</button><button data-nav="today">今日</button></span>
   <span class="dk-sep"></span>
   <button id="hintBtn" title="帮助 · 图例">?</button>
 </div>
@@ -45,9 +52,13 @@
   </div>
 </div>
 <canvas id="minimap" width="170" height="170"></canvas>
+<canvas id="plannerOcean" style="display:none"></canvas>
+<canvas id="decoSea" style="display:none"></canvas>
+<canvas id="backBoat" style="display:none" title="返回上一级" aria-label="返回上一级"></canvas>
 <div id="hoverCard"></div>
 <div id="fader"></div>
 <div id="viewPlan" class="page"></div>
+<div id="viewMonth" class="page"></div>
 <div id="viewWeek" class="page"></div>
 <div id="viewToday" class="page"></div>
 

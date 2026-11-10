@@ -1,0 +1,112 @@
+/* ============================================================
+   ocean.css — P1 宏观规划 · 鲨鱼鱼塘化
+   作用域 body.ocean-on：仅覆盖 #viewPlan（P1）；month/week/today 不受影响。
+   结构：#plannerOcean 画布（chrome 层，CHROME 注册表管显隐，z 在 .page 之下）
+   → 页面底与分解画布底透明露出海面 → 文字块（任务节点/月卡/输入/菜单）毛玻璃。
+   ============================================================ */
+
+/* 海面画布：铺满规划页区域；.page z9 之下，玻璃 backdrop-filter 的采样源。
+   初始隐藏由元素内联 style 承担（CHROME 置 '' 即显，置 none 即隐）。
+   canvas 是替换元素：left/right 拉伸对它无效，必须显式宽高。 */
+#plannerOcean{position:fixed;left:0;top:54px;width:100%;height:calc((100% - 54px) * 2 - 220px);z-index:8;
+  font-family:var(--lx-font-mono)}
+
+/* —— ASCII 海饰层（ascii-sea.js）：货船/码头装饰在页面之下，返回竞速艇在页面之上可点 —— */
+#decoSea{position:fixed;left:0;top:54px;width:100%;height:calc(100% - 54px);z-index:8;
+  pointer-events:none;font-family:var(--lx-font-mono)}
+/* 返回竞速艇：与鲨鱼同层的“海面船”——无按钮壳，直接漂在水上；
+   z 提到页面之上（月度/周度页 z-index 现为 60），否则看得见点不到 */
+#backBoat{position:fixed;left:10px;top:100px;width:168px;height:92px;z-index:70;cursor:default;
+  border-radius:0;background:transparent;border:0;font-family:var(--lx-font-mono)}
+#backBoat:hover{filter:brightness(1.25) drop-shadow(0 0 8px rgba(139,150,248,.35))}
+
+/* —— P1/P2/P3 鱼塘化：页面底（含氛围光渐变）与画布底（分解画布点阵/周日历条）透明 —— */
+body.ocean-on #viewPlan,body.ocean-on #viewMonth,body.ocean-on #viewWeek{
+  background:transparent!important;background-image:none!important}
+body.ocean-on #viewPlan .dc-scroll,body.ocean-on #viewWeek .dc-scroll,body.ocean-on #viewMonth .dc-scroll{background-color:transparent!important;
+  background-image:none!important}
+body.ocean-on #viewWeek .wk-dayrail{background:transparent!important}
+
+/* —— 文字块毛玻璃化：鲨鱼游过节点正后方即被虚化 —— */
+body.ocean-on #viewPlan .dc-node,
+body.ocean-on #viewPlan .dc-node[data-depth="1"],
+body.ocean-on #viewPlan .dc-node[data-depth="2"],
+body.ocean-on #viewPlan .dc-node.root,
+body.ocean-on #viewPlan .month-card,
+body.ocean-on #viewPlan .pl-input,
+body.ocean-on #viewPlan .pl-tree-menu,
+body.ocean-on #viewWeek .wk-nav,
+body.ocean-on #viewWeek .wk-wb,
+body.ocean-on #viewMonth .mp-nav,
+body.ocean-on .pl-tree-menu{
+  background:rgba(13,16,24,.55)!important;
+  backdrop-filter:blur(12px) saturate(1.15)!important;
+  -webkit-backdrop-filter:blur(12px) saturate(1.15)!important}
+/* 输入框底稍深一档，保证键入可读 */
+body.ocean-on #viewPlan .pl-input{background:rgba(8,10,16,.62)!important}
+/* 三页任务树画布统一满屏：页面从视口最顶部开始（顶部品牌栏区域也纳入画布） */
+body.ocean-on #viewPlan,body.ocean-on #viewWeek{top:0}
+#brandCap{z-index:65}   /* 品牌胶囊压在画布之上，画布可延伸到顶部栏后面 */
+
+/* 宏观画布铺满整页（目标标签改为浮层） */
+body.ocean-on #viewPlan .pl-wrap{padding:0;gap:0}
+body.ocean-on #viewPlan #plGoals{position:absolute;inset:0;z-index:0}
+body.ocean-on #viewPlan #plGoals .pl-zhead{position:absolute;top:10px;left:14px;z-index:2;pointer-events:none}
+body.ocean-on #viewPlan #plGoals .pl-body{position:absolute;inset:0}
+
+/* 大货轮带走顶层任务树：整页沿航向刚性平移出屏（相对位置不变） */
+#viewPlan.sea-carried{will-change:transform}   /* 纯标记：位移由 Web Animations 控制，不改透明度 */
+
+/* 月份舱位＝船上区域本身：去掉玻璃卡片底与模糊，只保留区域命中 */
+body.ocean-on #viewPlan .month-card.mo-slot{background:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border:0!important;box-shadow:none!important}
+body.ocean-on #viewPlan .month-card.mo-slot:hover{background:rgba(139,150,248,.06)!important;box-shadow:inset 0 0 0 1px rgba(139,150,248,.16)!important}
+body.ocean-on #viewPlan .month-card.mo-slot.sel{background:rgba(139,150,248,.09)!important;box-shadow:inset 0 0 0 1px rgba(139,150,248,.32),inset 0 0 26px rgba(139,150,248,.12)!important}
+body.ocean-on #viewPlan .month-card.mo-slot.dc-drop-in{background:rgba(139,150,248,.16)!important;box-shadow:inset 0 0 0 1px var(--bd-accent,#8B96F8),inset 0 0 30px rgba(139,150,248,.2)!important}
+
+/* —— P1 月度分配：月份载体 = 俯视货船卡（2026-11-06 替换侧视帆船） ——
+   卡片本体透明，canvas 画实心俯视船头；拖入=配月、点击=进月度详情（事件仍在 .month-card） */
+/* 撤掉月度分配区的“面板窗口”壳：船直接落在鱼塘上（只留定位与交互） */
+body.ocean-on #viewPlan #plMonths{background:transparent!important;border:0!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border-radius:0;box-shadow:none!important;
+  width:min(44vw,640px)!important}
+/* 不再需要“月度分配”标签与拖拽提示字段 */
+body.ocean-on #viewPlan #plMonths .pl-zhead{display:none!important}
+/* 月份轨道本体也是画布底，同样透明化（否则仍是一块圆角板） */
+body.ocean-on #viewPlan #plMonthTrack{background:transparent!important;border:0!important;border-radius:0!important}
+/* 船与船之间拉开距离 */
+body.ocean-on #viewPlan #plMonthTrack.mo-track{gap:20px!important;padding:0 6px}
+body.ocean-on #viewPlan #plMonths .pl-zlabel,
+body.ocean-on #viewPlan #plMonths .pl-zhint{text-shadow:0 1px 3px rgba(0,0,0,.8)}
+body.ocean-on #viewPlan .month-card.mo-boat{position:relative;width:132px;min-width:118px;height:100%;
+  background:transparent!important;border:0!important;box-shadow:none!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  display:flex;align-items:flex-end;justify-content:center;padding:0;overflow:visible}
+body.ocean-on #viewPlan .month-card.mo-boat:hover{background:transparent!important}
+body.ocean-on #viewPlan .mc-ship{width:100%;height:100%;display:block;pointer-events:none}
+body.ocean-on #viewPlan .month-card.mo-boat.sel .mc-ship{filter:drop-shadow(0 0 7px rgba(139,150,248,.55))}
+body.ocean-on #viewPlan .month-card.mo-boat.now .mc-ship{filter:drop-shadow(0 0 7px rgba(76,195,138,.45))}
+body.ocean-on #viewPlan .month-card.mo-boat.sel.now .mc-ship{
+  filter:drop-shadow(0 0 7px rgba(139,150,248,.5)) drop-shadow(0 0 2px rgba(76,195,138,.6))}
+body.ocean-on #viewPlan .month-card.mo-boat.drop .mc-ship{filter:drop-shadow(0 0 9px rgba(76,195,138,.85))}
+
+/* —— P1 目标选择芯片 + 滚轮列表（2026-11-06 收敛设计：P1 唯一页头） —— */
+/* 芯片浮在目标画布左上；点击以芯片为轴上下展开滚轮列表 */
+body.ocean-on #viewPlan .pl-goals{position:relative}
+body.ocean-on #viewPlan #plTreeBar{position:absolute;top:10px;left:12px;z-index:6;
+  display:inline-flex;align-items:center;
+  background:rgba(13,16,24,.55);backdrop-filter:blur(12px) saturate(1.15);
+  -webkit-backdrop-filter:blur(12px) saturate(1.15);
+  border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:6px 16px}
+body.ocean-on #viewPlan #plTreeBar .ptb-drop{background:none;border:0;padding:0;cursor:default;
+  color:#EDEFF7;font-size:13px;display:inline-flex;align-items:center;gap:8px}
+body.ocean-on #viewPlan #plTreeBar .ptb-drop b{font-weight:650}
+body.ocean-on #viewPlan #plTreeBar em{font-style:normal;font-size:10px;color:#5E667C}
+body.ocean-on #viewPlan #plTreeBar .ptb-caret{color:#5E667C;font-size:10px}
+/* 滚轮列表：玻璃同源。注意：不加入场动画——本宿主表面时间线可能冻结
+   （rAF/过渡不前进），依赖动画保证可见性会卡在 opacity:0。 */
+.pl-tree-menu.pl-wheel .pl-wheel-list{display:flex;flex-direction:column}
+.pl-tree-menu.pl-wheel .ptm-tree{padding:7px 14px;font-size:12px;border-radius:7px}
+.pl-tree-menu.pl-wheel .ptm-tree b{margin-right:8px}
+@media (prefers-reduced-motion:reduce){
+  /* 减少动画：海面静帧即可（引擎自身也遵循），玻璃不撤 */
+}

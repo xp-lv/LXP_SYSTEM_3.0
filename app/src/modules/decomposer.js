@@ -1,3 +1,4 @@
+
 /* ============================================================
    decomposer.js — 可复用「任务分解」模块 v2.1（零依赖）
    ------------------------------------------------------------
@@ -39,7 +40,7 @@ export function createDecomposer(container, opts){
   if(!root)throw new Error('decomposer: 缺少 data（根节点）');
   const COMPACT=!!o.compact;
   if(COMPACT)container.classList.add('dc-compact');
-  const PAD_X=COMPACT?54:70,PAD_Y=COMPACT?44:56,COL_STEP=COMPACT?210:252,ROW_STEP=COMPACT?58:62,FREE_PAD=COMPACT?200:260;
+  const PAD_X=COMPACT?54:70,PAD_Y=COMPACT?44:56,COL_STEP=COMPACT?210:252,ROW_STEP=COMPACT?70:76,FREE_PAD=COMPACT?200:260;
   let addCtx=null;
   let rowMap=[];
   /* 视口自适应缩放：只随屏幕尺寸变化，不随任务数量变化。
@@ -50,6 +51,7 @@ export function createDecomposer(container, opts){
     return Math.max(1,Math.min(1.6,Math.min(vw/1600,vh/800)));
   }
   let zoom=baseZoom();
+  let baseOffsetX=null,baseOffsetY=null;   /* 画布原点（首次居中后固定，避免重排把画面整体挪走） */
   let viewportTO=null;
   let lastLayout=null;
   let destroyed=false;
@@ -84,140 +86,7 @@ export function createDecomposer(container, opts){
   let styleEl=null;
   function injectCSS(){
     if(styleEl)return;
-    styleEl=document.createElement('style');
-    styleEl.textContent=`
-/* 色彩全部走宿主页面的 --lx-* token（带独立运行回退值），与《UI设计规范》同源 */
-.dc-scroll{overflow:hidden;height:${o.height};position:relative;
-  border-radius:0;                                      /* 画板即画布：不再套圆角卡片框 */
-  background-color:var(--bd-canvas,#0F1218);            /* 画板底：平色 + 细点阵 */
-  background-image:radial-gradient(circle,rgba(255,255,255,.05) 1px,transparent 1.2px);
-  background-size:24px 24px;cursor:grab;touch-action:none}
-.dc-scroll.panning{cursor:grabbing}
-.dc-canvas{position:relative}
-.dc-svg{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
-.dc-svg path{fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;
-  transition:stroke .15s,stroke-opacity .15s,stroke-width .15s}
-.dc-svg path.hl{stroke:var(--bd-accent,#8B96F8)!important;stroke-opacity:.95!important;stroke-width:2!important}
-.dc-node{position:absolute;transform:translateY(-50%);
-  background:var(--bd-surface,#151922);
-  border:1px solid var(--bd-line,rgba(255,255,255,.10));
-  border-radius:var(--bd-r-node,10px);padding:8px 13px 7px 11px;user-select:none;z-index:2;
-  box-shadow:none;
-  transition:border-color .15s,background .15s,box-shadow .15s,transform .15s;max-width:206px}
-.dc-node:hover{border-color:var(--bd-line-strong,rgba(255,255,255,.18));
-  transform:translateY(calc(-50% - 1px));   /* 悬浮抬升（保留居中基准） */
-  box-shadow:0 2px 10px rgba(0,0,0,.22)}
-.dc-node.sel{border-color:var(--bd-accent,#8B96F8);
-  box-shadow:0 0 0 3px rgba(139,150,248,.16)}
-.dc-node.dragging{opacity:.58;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:6}
-/* 一级 = 分支色浅底；二级 = 中性底，靠连线/圆点保留归属 */
-.dc-node[data-depth="1"]{background:var(--bd-surface,#151922);
-  background:color-mix(in srgb,var(--dc-c,var(--bd-accent)) 8%,var(--bd-surface,#151922));
-  border-color:color-mix(in srgb,var(--dc-c,var(--bd-accent)) 34%,var(--bd-line,rgba(255,255,255,.10)))}
-.dc-node[data-depth="2"]{background:var(--bd-surface,#151922);border-color:var(--bd-line,rgba(255,255,255,.10))}
-.dc-node.sel,.dc-node.sel[data-depth]{border-color:var(--bd-accent,#8B96F8)}
-.dc-node .n-name{font-size:12.5px;font-weight:600;color:var(--bd-text,#E9ECF4);line-height:1.4;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:166px;cursor:text}
-.dc-node .n-meta{font-size:9.5px;font-weight:500;color:var(--bd-text-3,#6E7689);margin-top:3px;
-  line-height:1.35;white-space:nowrap}
-.dc-node .n-meta .sum{font-weight:500}
-.dc-node .n-meta .hz{color:var(--bd-accent,#8B96F8);cursor:pointer;padding:1px 3px;border-radius:4px}
-.dc-node .n-meta .hz:hover{background:rgba(139,150,248,.10)}
-.dc-node.root{background:color-mix(in srgb,var(--bd-accent,#8B96F8) 13%,var(--bd-surface,#151922));
-  border:1.5px solid var(--bd-accent,#8B96F8);padding:11px 16px 10px 14px;
-  box-shadow:0 0 0 3px rgba(139,150,248,.08)}
-.dc-node.root:hover{box-shadow:0 0 0 3px rgba(139,150,248,.12)}
-.dc-node.root .n-name{font-size:13.5px;color:var(--bd-text,#E9ECF4);max-width:176px}
-/* 虚拟根（“10月”“本周”）= 流程图起点：胶囊形，和普通目标卡区分 */
-.dc-node.dc-virtual{border-radius:999px;padding:8px 18px 7px 16px}
-.dc-node.dc-virtual .n-name{max-width:190px}
-.dc-node .n-plus{position:absolute;right:-11px;top:50%;transform:translateY(-50%);
-  width:20px;height:20px;border-radius:50%;background:var(--bd-surface-2,#1A1F2A);
-  border:1px solid color-mix(in srgb,var(--bd-accent,#8B96F8) 45%,var(--bd-line,rgba(255,255,255,.10)));
-  color:var(--bd-accent,#8B96F8);font-size:13px;
-  line-height:18px;text-align:center;cursor:pointer;z-index:3;user-select:none;
-  opacity:0;transition:background .12s,color .12s,opacity .15s,border-color .12s}
-.dc-node:hover .n-plus,.dc-node.sel .n-plus{opacity:1}
-.dc-node .n-plus:hover{background:var(--bd-accent,#8B96F8);color:#fff;border-color:var(--bd-accent,#8B96F8)}
-.dc-node .n-x{display:none;position:absolute;right:4px;top:2px;font-size:12px;
-  color:var(--bd-text-3,#6E7689);cursor:pointer;line-height:1;padding:2px 4px;border-radius:4px;z-index:3}
-.dc-node:hover .n-x{display:block}
-.dc-node .n-x:hover{color:var(--lx-danger,#E5696F);background:rgba(229,105,111,.10)}
-.dc-node .n-dot{position:absolute;right:5px;top:5px;width:6px;height:6px;border-radius:50%;
-  background:#FF5A4E;pointer-events:none}   /* 宿主 badge：未落日红点 */
-/* 宿主警示徽标：逾期未重新排期（红色感叹号，压在卡片右上角外沿） */
-.dc-node .n-alert{position:absolute;right:-8px;top:-8px;width:17px;height:17px;border-radius:50%;
-  background:#F5222D;color:#fff;font:800 11px/17px -apple-system,'Segoe UI',sans-serif;
-  text-align:center;z-index:4;pointer-events:none;
-  box-shadow:0 0 0 2px var(--bd-surface,#151922),0 2px 8px rgba(245,34,45,.5)}
-/* 已完成：左上角大拇指徽标（周/月/宏观画布通用） */
-.dc-node .n-done{position:absolute;left:-9px;top:-9px;width:20px;height:20px;border-radius:50%;
-  display:flex;align-items:center;justify-content:center;font-size:12px;line-height:1;
-  background:var(--bd-surface,#151922);border:1px solid rgba(76,195,138,.6);
-  box-shadow:0 0 0 2px var(--bd-surface,#151922),0 2px 8px rgba(76,195,138,.35);
-  z-index:4;pointer-events:none}
-/* 已放弃：虚线 + 降透明度 + 名称划线；悬停仍可恢复 */
-.dc-node.abandoned{opacity:.55;border-style:dashed}
-.dc-node.abandoned:hover{opacity:.82}
-.dc-node.abandoned .n-name{text-decoration:line-through;color:var(--bd-text-3,#6E7689)}
-/* 断梢：未落日叶子的残桩形态（虚线右缘 + 红色断口） */
-.dc-node.broken-tip{border-right:2px dashed rgba(255,90,74,.55)}
-.dc-node.broken-tip::after{content:'';position:absolute;right:-9px;top:50%;transform:translateY(-50%);
-  width:9px;height:2px;border-radius:1px;
-  background:repeating-linear-gradient(90deg,#FF5A4E 0 2px,transparent 2px 4px);
-  box-shadow:0 0 6px rgba(255,90,74,.3);pointer-events:none}
-.dc-node .n-abandon{display:none;position:absolute;right:23px;top:1px;font-size:12px;
-  color:var(--bd-text-3,#6E7689);cursor:pointer;line-height:1;padding:2px 4px;border-radius:4px;z-index:3}
-.dc-node:hover .n-abandon,.dc-node.sel .n-abandon{display:block}
-.dc-node .n-abandon:hover{color:#D9A13E;background:rgba(217,161,62,.12)}
-.dc-newrow{position:absolute;transform:translateY(-50%);z-index:2}
-.dc-newrow input{background:var(--bd-surface-3,#11151C);border:1px solid var(--bd-line,rgba(255,255,255,.10));
-  border-radius:var(--bd-r-node,10px);color:var(--bd-text,#E9ECF4);padding:7px 11px;font-size:12px;
-  font-family:inherit;outline:none;width:164px}
-.dc-newrow input:focus{border-color:var(--bd-accent,#8B96F8)}
-.dc-newrow .nr-hint{position:absolute;left:0;top:100%;font-size:9.5px;
-  color:var(--bd-text-3,#6E7689);margin-top:4px;white-space:nowrap}
-.dc-hint{position:absolute;bottom:8px;left:0;right:0;text-align:center;
-  font-size:10px;color:var(--bd-text-3,#6E7689);pointer-events:none;z-index:1}
-.dc-input{background:var(--bd-surface-3,#11151C);border:1px solid var(--bd-line,rgba(255,255,255,.10));
-  border-radius:6px;
-  color:var(--bd-text,#E9ECF4);padding:2px 6px;font-size:12px;font-family:inherit;outline:none}
-.dc-input:focus{border-color:var(--bd-accent,#8B96F8)}
-.dc-ghost{position:fixed;z-index:999;pointer-events:none;display:none;
-  background:var(--bd-surface-2,#1A1F2A);border:1px solid var(--bd-accent,#8B96F8);
-  border-radius:8px;padding:6px 11px;
-  font-size:11px;color:var(--bd-text,#E9ECF4);box-shadow:var(--bd-shadow-float,0 12px 32px rgba(0,0,0,.45));white-space:nowrap}
-.dc-ghost.bad{border-color:var(--lx-danger,#E5696F);color:var(--lx-danger,#E5696F)}
-.dc-drop-in{outline:2px dashed var(--bd-accent,#8B96F8);outline-offset:2px}
-/* 同级排序插入线：两端小圆点，像飞书画板的连接锚点 */
-.dc-insert{position:absolute;height:2px;border-radius:2px;background:var(--bd-accent,#8B96F8);
-  z-index:5;pointer-events:none;box-shadow:0 0 0 2px rgba(15,18,24,.45)}
-.dc-insert::before,.dc-insert::after{content:'';position:absolute;top:50%;width:7px;height:7px;
-  border-radius:50%;background:var(--bd-accent,#8B96F8);transform:translateY(-50%)}
-.dc-insert::before{left:-3px}.dc-insert::after{right:-3px}
-/* ---- 泳道模式：二级节点=泳道（浅色分组容器 + 左缘色带 + 无框头部） ---- */
-.dc-lane-bg{position:absolute;left:16px;border-radius:var(--bd-r-zone,12px);z-index:0;
-  background:color-mix(in srgb,var(--cc,#8B96F8) 6%,transparent);
-  border:1px solid color-mix(in srgb,var(--cc,#8B96F8) 18%,transparent);
-  border-left:2px solid var(--cc,#8B96F8)}
-.dc-node.dc-lane{background:none;border:none;box-shadow:none;padding:0;max-width:290px;
-  display:flex;align-items:baseline;gap:8px}
-.dc-node.dc-lane:hover{border-color:transparent;box-shadow:none}
-.dc-node.dc-lane .n-name{font-size:13px;font-weight:600;max-width:196px}
-.dc-node.dc-lane .n-name::before{content:'';display:inline-block;width:7px;height:7px;
-  border-radius:50%;background:var(--cc,#8B96F8);margin-right:8px}
-.dc-node.dc-lane .n-meta{margin:0;white-space:nowrap;color:var(--bd-text-3,#6E7689)}
-.dc-node.dc-lane .n-x{top:-4px;right:-6px}
-.dc-node.dc-lane.sel .n-name{color:var(--bd-text,#E9ECF4)}
-/* 紧凑三层树（宏观画布/月度详情）：只允许根 + 2 层 */
-.dc-compact .dc-node{max-width:190px;padding:7px 11px 6px 10px}
-.dc-compact .dc-node .n-name{max-width:158px;font-size:12px}
-.dc-compact .dc-node.root .n-name{max-width:150px;font-size:13px}
-.dc-compact .dc-node .n-meta{font-size:9.5px}
-.dc-compact .dc-node .n-plus{width:19px;height:19px;line-height:17px;font-size:12px}
-.dc-compact .dc-node.dc-virtual{padding:7px 16px 6px 14px}
-`;
-    document.head.appendChild(styleEl);
+    /* P5 样式收口：CSS 已迁 src/decomposer.css，无需运行时注入 */
   }
 
   /* ---------- 收口包装：op → onChange → 由调用方决定重渲染 ---------- */
@@ -244,29 +113,103 @@ export function createDecomposer(container, opts){
 
   /* ---------- 布局 ---------- */
   function showChild(c){return !o.filter||o.filter(c)}
+  /* 展示子级：virtualChildren 钩子（探针 Wood 巷道/收束线等虚拟节点）＋
+     depthLimit 层级折叠（超出默认深度的子级收起，卡片尾部展开钮/收起钮）。 */
+  function rawKids(n){
+    const ks=o.virtualChildren?o.virtualChildren(n):(n.children||[]);
+    return ks&&ks.filter?ks.filter(showChild):[];
+  }
+  function kidsShown(n,d){
+    const all=rawKids(n);
+    if(n._collapsed){n._hiddenCount=all.length;n._expandedShown=false;return[]}  /* 手动折叠（点卡收起）优先 */
+    if(!o.depthLimit||d+1<o.depthLimit||n._forceKids){n._hiddenCount=0;n._expandedShown=false;return all}
+    if(n._expanded){n._hiddenCount=0;n._expandedShown=all.length>0;return all}
+    n._hiddenCount=all.length;n._expandedShown=false;
+    return [];
+  }
+  /* 卡片宽估算（flowColumns 用）：标题在 .n-name 处截断；CJK≈12.2px、ASCII≈6.8px */
+  function estCardW(n){
+    const t=String(n.title||'');
+    let tw=0;
+    for(let i=0;i<t.length;i++)tw+=t.charCodeAt(i)>0xff?12.2:6.8;
+    const cardMax=COMPACT?190:206;            /* 估算封顶到卡片 max-width（meta 已省略截断） */
+    if(n.kind==='probe')return cardMax;       /* 探针 meta 最长（落定态/子探针/试探计数）——按满宽估算 */
+    const nameMax=COMPACT?158:166;
+    const pad=COMPACT?26:30;
+    return Math.max(76,Math.min(cardMax,pad+Math.min(tw,nameMax)));
+  }
   function layout(){
-    let slot=0,md=0;
-    (function walk(n,d){
-      if(d>md)md=d;
-      const kids=(n.children||[]).filter(showChild);
+    let slot=0,md=0,maxRight=0,detailRows=0;   /* detailRows＝浮动详情实际占到的行（画布高度要算上） */
+    (function walk(n,d,px){
+      const ex=(o.colOf&&o.colOf(n))||0;          /* 宿主层级列距（如探针子探针 +1 列） */
+      if(o.flowColumns){
+        /* 流式列：子卡 x＝父卡右缘＋间隙（父卡长→子卡退得远，不再贴着父卡） */
+        n._colX=n===root?0:(px+estCardW(n.parent||root)+(o.flowGap!=null?o.flowGap:46)+ex*COL_STEP);
+      }else{
+        n._colX=(d+ex)*COL_STEP;
+      }
+      if(d+ex>md)md=d+ex;
+      const right=n._colX+estCardW(n);
+      if(right>maxRight)maxRight=right;
+      const kids=kidsShown(n,d);
       if(!kids.length){n._y=slot++;return}
-      kids.forEach(c=>walk(c,d+1));
+      /* 浮动详情（2026-11-06）：展开的分支只占 1 槽——兄弟分支不让位；
+         详情子树用独立槽计数排布，随后整体以该分支为轴上下居中 */
+      if(o.floatDetail&&o.floatDetail(n)){
+        const base=slot;slot=base+1;             /* 父卡只占 1 槽——兄弟分支不让位 */
+        const outer=slot;slot=0;                 /* 详情子树独立槽计数 */
+        kids.forEach(c=>walk(c,d+1,n._colX));
+        const hi=slot;
+        slot=outer;                              /* 恢复全局计数 */
+        const delta0=hi>0?base-(hi-1)/2:0;        /* 详情以父卡为轴上下居中 */
+        /* 分支靠近画布顶时不让详情越出画布上沿（否则卡片坐标为负、滚不到）：
+           改为向下生长，分支本身仍钉在原位 */
+        const delta=(delta0< -base)?-base:delta0;
+        const dBottom=base+delta+Math.max(0,hi-1)+1;   /* 详情最底行（不含则画布高度会短） */
+        if(dBottom>detailRows)detailRows=dBottom;
+        var shiftAll=function(k){
+          if(k._y!=null)k._y+=delta;
+          rawKids(k).forEach(shiftAll);
+        };
+        kids.forEach(shiftAll);
+        n._y=base;
+        return;
+      }
+      kids.forEach(c=>walk(c,d+1,n._colX));
       n._y=(kids[0]._y+kids[kids.length-1]._y)/2;
       if(o.lanes&&d===1)slot+=.7;   /* 泳道（二级节点）之间留垂直间隙 */
-    })(root,0);
-    const totalH=slot*ROW_STEP;
-    const contentW=PAD_X*2+(md+1)*COL_STEP+40;
+    })(root,0,0);
+    const totalH=Math.max(slot,detailRows)*ROW_STEP;
+    const contentW=o.flowColumns
+      ?PAD_X*2+maxRight+40
+      :PAD_X*2+(md+1)*COL_STEP+40;
     const reserve=o.padBottom||0;
-    /* 自由画布：四周预留 FREE_PAD 余量——内容不足视口大小时也能上下左右拖动 */
-    const vw=(container.clientWidth||0)+FREE_PAD*2;
+    /* 自由画布：四周预留 FREE_PAD 余量——内容不足视口大小时也能上下左右拖动。
+       视口取值以窗口宽为上限（宿主容器一旦缺 min-width:0 约束会被内容撑爆，
+       clientWidth 出现百万像素级正反馈——clamp 住，宁可少留余量不可爆炸）。 */
+    const winW=(typeof window!=='undefined'&&window.innerWidth)||1600;
+    const vw=Math.min((container.clientWidth||0)+FREE_PAD*2,winW*1.5);
     const vh=(container.clientHeight||parseInt(o.height)||480)+FREE_PAD*2;
-    const canvasW=Math.max(contentW,vw);
-    const canvasH=Math.max(totalH+PAD_Y*2+reserve,vh);
-    const availH=canvasH-reserve;   /* padBottom=底部预留区（如浮动泡泡），内容不占 */
-    const offsetY=(availH-totalH)/2+ROW_STEP/2;
-    const offsetX=PAD_X+Math.max(0,(canvasW-contentW)/2);   /* 内容在画布中居中 */
+    const canvasW0=Math.max(contentW,vw);
+    const canvasH0=Math.max(totalH+PAD_Y*2+reserve,vh);
+    const availH=canvasH0-reserve;   /* padBottom=底部预留区（如浮动泡泡），内容不占 */
+    /* 内容高过视口时居中会出负偏移——钳制到 PAD_Y，保证树顶不被顶出可视区（2026-11-06） */
+    /* 垂直原点同口径（2026-11-06）：首次居中后固定，展开详情只向下/两侧生长，
+       已有卡片屏幕位置不变（滚动锚定由宿主做最后补偿） */
+    const visBox=container.clientWidth>0&&container.clientHeight>0;
+    const baseY=Math.max((availH-totalH)/2,PAD_Y)+ROW_STEP/2;
+    if(o.pinOrigin&&baseOffsetY==null&&visBox)baseOffsetY=baseY;
+    const offsetY=(o.pinOrigin&&baseOffsetY!=null)?baseOffsetY:baseY;
+    /* 水平原点一次定稳（2026-11-06）：内容变宽/展开详情不再把已有卡片整体左移——
+       首次按视口居中算一次，之后固定；只有容器尺寸变化才重算（onViewportResize）。 */
+    const baseX=PAD_X+Math.max(0,(vw-contentW)/2);
+    if(o.pinOrigin&&baseOffsetX==null&&visBox&&vw>0)baseOffsetX=baseX;
+    const offsetX=(o.pinOrigin&&baseOffsetX!=null)?baseOffsetX:baseX;
+    /* 原点固定后画布要覆盖「原点＋内容」：展开出来的卡片都能滚到/看到 */
+    const canvasW=o.pinOrigin?Math.max(canvasW0,offsetX+contentW):canvasW0;
+    const canvasH=o.pinOrigin?Math.max(canvasH0,offsetY+totalH+PAD_Y*2+reserve):canvasH0;
     const contentLeft=offsetX;
-    const contentRight=offsetX+md*COL_STEP+(COMPACT?190:214);
+    const contentRight=offsetX+(o.flowColumns?maxRight+24:md*COL_STEP+(COMPACT?190:214));
     const contentTop=offsetY-ROW_STEP/2;
     const contentBottom=offsetY+Math.max(0,slot-1)*ROW_STEP+ROW_STEP/2;
     return{offsetY:offsetY,offsetX:offsetX,canvasW:canvasW,canvasH:canvasH,contentW:contentW,contentH:totalH+PAD_Y*2,contentLeft:contentLeft,contentRight:contentRight,contentTop:contentTop,contentBottom:contentBottom};
@@ -302,8 +245,7 @@ export function createDecomposer(container, opts){
       });
     }
     h+=nodeHtml(root,0,L);
-    (function walk(n,d){(n.children||[]).forEach(function(c){
-      if(!showChild(c))return;
+    (function walk(n,d){kidsShown(n,d).forEach(function(c){
       h+=nodeHtml(c,d+1,L);walk(c,d+1)})})(root,0);
     if(addCtx){
       const d=depthOf(addCtx)+(o.lanes?0:1);
@@ -335,7 +277,47 @@ export function createDecomposer(container, opts){
       clampScroll();                   /* 重渲染保留用户当前平移位置 */
     }
     bind();
-    requestAnimationFrame(drawLinks);
+    if(o.afterRender)o.afterRender();   /* 宿主挂件（版本窗/探针窗）随内部重绘复位——
+                                           内部 render 会清空容器，不重挂就会消失 */
+    requestAnimationFrame(function(){paintMosaic();drawLinks();});
+  }
+  /* 卡片底纹：与 assets/ascii-blocks-proposal 同一套像素海面（5px 方格、波场明暗） */
+  function rgbOf(c){
+    c=String(c||'').trim();
+    var mv=/^var\([^,]+,\s*(#[0-9a-fA-F]{3,8})\s*\)$/.exec(c);
+    if(mv)c=mv[1];
+    if(c.charAt(0)==='#'){
+      var h=c.slice(1);
+      if(h.length===3)h=h.charAt(0)+h.charAt(0)+h.charAt(1)+h.charAt(1)+h.charAt(2)+h.charAt(2);
+      var v=parseInt(h.slice(0,6),16);
+      if(!isNaN(v))return ((v>>16)&255)+','+((v>>8)&255)+','+(v&255);
+    }
+    var mr=/rgba?\(([^)]+)\)/.exec(c);
+    if(mr)return mr[1].split(',').slice(0,3).join(',');
+    return '159,180,232';
+  }
+  function paintMosaic(){
+    var cvs=container.querySelectorAll('.dc-node .dc-mos');
+    for(var i=0;i<cvs.length;i++){
+      var cv=cvs[i],host=cv.parentNode;
+      var w=host.clientWidth,h=host.clientHeight;
+      if(!w||!h)continue;
+      var d2=Math.min(window.devicePixelRatio||1,2);
+      cv.width=Math.round(w*d2);cv.height=Math.round(h*d2);
+      var ctx=cv.getContext('2d');
+      ctx.setTransform(d2,0,0,d2,0,0);
+      var rgb=rgbOf(cv.dataset.c);
+      var maxA=parseFloat(cv.dataset.a||'0.18');
+      var cell=5;
+      for(var y=0;y<h;y+=cell){
+        for(var x=0;x<w;x+=cell){
+          var v=0.5+0.32*Math.sin(x*0.11+y*0.06)+0.18*Math.sin(y*0.27-x*0.04);
+          var a=0.04+maxA*Math.max(0,v);
+          ctx.fillStyle='rgba('+rgb+','+a.toFixed(3)+')';
+          ctx.fillRect(x+0.5,y+0.5,cell-1,cell-1);
+        }
+      }
+    }
   }
   /* 把内容中心对齐到视口中心（只在首次/手动适应时调用；普通平移不再强制回中） */
   function centerContent(){
@@ -374,7 +356,9 @@ export function createDecomposer(container, opts){
     const i=rowMap.length;rowMap.push(n);
     if(o.lanes&&n===root)return'';   /* 泳道模式：根节点不渲染（标题由宿主头部承担） */
     const isLane=o.lanes&&d===1;
-    const baseX=isLane?26:(o.lanes?L.offsetX+(d-1)*COL_STEP:L.offsetX+d*COL_STEP);
+    const baseX=isLane?26:(o.lanes?L.offsetX+(d-1)*COL_STEP
+      :(o.flowColumns?L.offsetX+(n._colX||0)
+      :L.offsetX+(d+((o.colOf&&o.colOf(n))||0))*COL_STEP));
     const baseY=isLane?(n._laneTop+13):py(n,L);
     n._baseX=baseX;n._baseY=baseY;
     const x=baseX+(n._freeDX||0), y=baseY+(n._freeDY||0);
@@ -382,18 +366,27 @@ export function createDecomposer(container, opts){
     const sel=o.isSelected&&o.isSelected(n)?' sel':'';
     const branch=o.colorOf?o.colorOf(n):null;
     const broken=!!(o.brokenTip&&o.brokenTip(n));
-    return '<div class="dc-node'+(n===root?' root':'')+(n._virtualRoot?' dc-virtual':'')+(isLane?' dc-lane':'')+(n.abandoned?' abandoned':'')+(broken?' broken-tip':'')+sel+
+    const mosC=n.kind==='probe'?'#C9A0E8':(branch||'#8B96F8');
+    const mosA=n===root?'0.24':(n.kind==='probe'?'0.20':'0.18');
+    return '<div class="dc-node'+(n===root?' root':'')+(n._virtualRoot?' dc-virtual':'')+(isLane?' dc-lane':'')+
+      (n.__v&&n.kind==='divider'?' dc-divider':'')+(n.__v&&n.kind==='woodplus'?' dc-woodplus':'')+
+      (n.kind==='probe'?' dc-probe':'')+
+      (o.nodeClass?(' '+o.nodeClass(n)):'')+
+      (n.abandoned?' abandoned':'')+(broken?' broken-tip':'')+sel+
       '" data-i="'+i+'" data-depth="'+d+'" style="left:'+x+'px;top:'+y+'px;'+(isLane?'transform:none':'')+
       (isLane&&n._laneColor?';--cc:'+n._laneColor:'')+(branch?';--dc-c:'+branch:'')+'">'+
-      '<div class="n-name" title="'+esc(n.title)+' · 双击改名">'+esc(n.title)+'</div>'+
+      (n.__v?'':'<canvas class="dc-mos" data-c="'+esc(mosC)+'" data-a="'+mosA+'"></canvas>')+
+      '<div class="n-name" title="'+esc(n.title)+'">'+(n.kind==='probe'?'◇ ':'')+esc(n.title)+'</div>'+
       ((n.leaf&&n.progress>=1&&!n.abandoned)?'<span class="n-done" title="已完成">👍</span>':'')+
-      '<div class="n-meta">'+meta+'</div>'+
+      (n.__v?'':'<div class="n-meta">'+meta+'</div>')+
       ((o.badge&&o.badge(n))?'<span class="n-dot" title="未落日"></span>':'')+
       ((o.alert&&o.alert(n))?'<span class="n-alert" title="已逾期 · 补到今天或以后即消除">!</span>':'')+
-      ((o.canAbandon&&o.canAbandon(n))?'<span class="n-abandon" data-role="abandon" title="'+
-        (n.abandoned?'恢复任务':'放弃任务')+'">'+(n.abandoned?'↺':'⊘')+'</span>':'')+
-      ((!n.abandoned&&(!o.canPlus||o.canPlus(n)))?'<span class="n-plus" data-role="plus" title="加子级">＋</span>':'')+
-      (n!==root?'<span class="n-x" data-role="x" title="删除">×</span>':'')+
+      ((!n.abandoned&&!n.__v&&(!o.canPlus||o.canPlus(n)))?'<span class="n-plus" data-role="plus" title="加子级">+</span>':'')+
+      /* 卡片尾箭头（宿主 tailOf/onTail）：如 T4 → 选 T1-T3 执行分支 */
+      ((!n.abandoned&&!n.__v&&o.tailOf&&o.tailOf(n))?'<span class="n-tail" data-role="tail" title="'+
+        esc(o.tailOf(n).title||'')+'">'+esc(o.tailOf(n).label||'➜')+'</span>':'')+
+      ((n._hiddenCount&&!n.__v)?'<span class="n-exp" data-role="exp" title="展开更深子级">▸'+(n._hiddenCount>1?'×'+n._hiddenCount:'')+'</span>':'')+
+      ((n._expandedShown&&!n.__v)?'<span class="n-exp open" data-role="exp" title="收起子级">▾</span>':'')+
       '</div>';
   }
   function drawLinks(){
@@ -413,15 +406,15 @@ export function createDecomposer(container, opts){
     const rel=el=>{const r=el.getBoundingClientRect();
       return{l:(r.left-cb.left)/zz,r:(r.right-cb.left)/zz,y:(r.top-cb.top+r.height/2)/zz}};
     (function walk(n){
-      (n.children||[]).forEach(c=>{
-        if(!showChild(c))return;
+      rawKids(n).forEach(c=>{
+        if(o.depthLimit&&depthOf(n)+1>=o.depthLimit&&!n._expanded&&!n._forceKids)return;   /* 折叠层不画线 */
         const a=elOf(n),b=elOf(c);
         if(a&&b){
           const p1=rel(a),p2=rel(b);
           const dep=depthOf(c);
           const branch=n._laneColor||(o.colorOf?o.colorOf(c):null);
           const stroke=branch||(dep<=1?'rgba(167,174,192,.62)':'rgba(140,148,168,.52)');
-          const op=n._laneColor?.42:(dep<=1?.58:.42);
+          const op=n._laneColor?.30:(dep<=1?.40:.28);
           const p=document.createElementNS('http://www.w3.org/2000/svg','path');
           const mx=(p1.r+p2.l)/2;
           p.setAttribute('d','M'+p1.r+' '+p1.y+' C'+mx+' '+p1.y+' '+mx+' '+p2.y+' '+p2.l+' '+p2.y);
@@ -466,10 +459,8 @@ export function createDecomposer(container, opts){
       const n=rowMap[+nd.dataset.i];
       nd.addEventListener('mouseenter',function(){hlLinks(nd.dataset.i,true)});
       nd.addEventListener('mouseleave',function(){hlLinks(nd.dataset.i,false)});
-      nd.querySelector('.n-name').addEventListener('dblclick',function(e){
-        e.stopPropagation();
-        inline(this,n.title,function(v){opRename(n,v)});
-      });      const pl=nd.querySelector('[data-role="plus"]');
+      /* 改名已收进右键菜单（2026-11-06）：名称不再双击编辑，整卡点击＝主操作 */
+      const pl=nd.querySelector('[data-role="plus"]');
       if(pl){
         pl.addEventListener('pointerdown',e=>e.stopPropagation());
         pl.onclick=function(e){
@@ -499,17 +490,27 @@ export function createDecomposer(container, opts){
           }
         };
       }
-      const xx=nd.querySelector('[data-role="x"]');
-      if(xx){
-        xx.addEventListener('pointerdown',e=>e.stopPropagation());
-        xx.onclick=function(e){e.stopPropagation();opRemove(n)};
-      }
-      const ab=nd.querySelector('[data-role="abandon"]');
-      if(ab){
-        ab.addEventListener('pointerdown',e=>e.stopPropagation());
-        ab.onclick=function(e){
+      const ex=nd.querySelector('[data-role="exp"]');
+      if(ex){
+        ex.addEventListener('pointerdown',e=>e.stopPropagation());
+        ex.onclick=function(e){
           e.stopPropagation();
-          if(o.ops&&o.ops.abandon)o.ops.abandon(n,!n.abandoned);
+          if(n._expandedShown){
+            /* ▾ 收起：本子树整体收束 */
+            (function w2(x){x._expanded=false;(rawKids(x)||[]).forEach(w2)})(n);
+          }else{
+            /* ▸ 展开：整棵剩余子树一次性全部展开（含全部深层） */
+            (function w3(x){x._expanded=true;(rawKids(x)||[]).forEach(w3)})(n);
+          }
+          render();                                  /* 纯呈现折叠，不触数据变更 */
+        };
+      }
+      const tl2=nd.querySelector('[data-role="tail"]');
+      if(tl2){
+        tl2.addEventListener('pointerdown',e=>e.stopPropagation());
+        tl2.onclick=function(e){
+          e.stopPropagation();
+          if(o.onTail)o.onTail(n);
         };
       }
       const hh=nd.querySelector('[data-role="h"]');
@@ -519,7 +520,7 @@ export function createDecomposer(container, opts){
       });
       /* 单击（非拖拽） */
       nd.addEventListener('click',function(e){
-        if(e.target.closest('.n-plus,.n-x,.n-abandon,.dc-input'))return;
+        if(e.target.closest('.n-plus,.n-tail,.n-exp,.hz,.dc-input'))return;
         if(Date.now()-dragEndAt<350)return;
         if(o.onClick)o.onClick(n);
       });
@@ -527,7 +528,7 @@ export function createDecomposer(container, opts){
       if(o.drag){
         nd.addEventListener('pointerdown',function(e){
           if(e.button!==0)return;
-          if(e.target.closest('.n-plus,.n-x,.n-abandon')||e.target.tagName==='INPUT')return;
+          if(e.target.closest('.n-plus,.n-tail,.n-exp,.hz')||e.target.tagName==='INPUT')return;
           const canAssign=!o.drag.canDrag||o.drag.canDrag(n);
           const canFree=!!o.drag.free&&(!o.drag.canFreeDrag||o.drag.canFreeDrag(n));
           const canReorder=!!o.reorder&&(!o.reorder.canReorder||o.reorder.canReorder(n));
@@ -562,10 +563,16 @@ export function createDecomposer(container, opts){
   }
   function dropAt(px,py2){
     if(!o.drag)return null;
-    const els=document.querySelectorAll(o.drag.dropSelector);
-    for(let i=0;i<els.length;i++){
-      const r=els[i].getBoundingClientRect();
-      if(px>=r.left&&px<=r.right&&py2>=r.top&&py2<=r.bottom)return els[i];
+    if(o.drag.dropSelector){
+      const els=document.querySelectorAll(o.drag.dropSelector);
+      for(let i=0;i<els.length;i++){
+        const r=els[i].getBoundingClientRect();
+        if(px>=r.left&&px<=r.right&&py2>=r.top&&py2<=r.bottom)return els[i];
+      }
+    }
+    /* 画布对象（货船/码头）没有 DOM 节点：由宿主提供坐标命中测试 */
+    if(o.drag.hitTest){
+      try{const h=o.drag.hitTest(px,py2);if(h)return h}catch(e){}
     }
     return null;
   }
@@ -639,6 +646,7 @@ export function createDecomposer(container, opts){
       dragSt.moved=true;
     if(!dragSt.moved)return;
     dragSt.el.classList.add('dragging');
+    document.body.classList.add('dc-dragging');
     let hit=null,gap=null,mode=null;
     if(dragSt.canAssign)hit=dropAt(e.clientX,e.clientY);
     if(hit){
@@ -652,6 +660,7 @@ export function createDecomposer(container, opts){
       mode='invalid';
     }
     dragSt.mode=mode;
+    if(o.drag&&o.drag.onHover){try{o.drag.onHover(mode==='assign'?hit:null)}catch(e){}}
     if(o.drag&&o.drag.dropSelector){
       document.querySelectorAll(o.drag.dropSelector).forEach(function(t){
         t.classList.toggle('dc-drop-in',mode==='assign'&&t===hit)});
@@ -674,6 +683,8 @@ export function createDecomposer(container, opts){
     const d=dragSt;dragSt=null;
     window.removeEventListener('pointermove',onDragMove);
     window.removeEventListener('pointerup',onDragUp);
+    document.body.classList.remove('dc-dragging');
+    if(o.drag&&o.drag.onHover){try{o.drag.onHover(null)}catch(e){}}
     if(ghostEl){ghostEl.style.display='none';ghostEl.classList.remove('bad')}
     if(o.drag&&o.drag.dropSelector){
       document.querySelectorAll(o.drag.dropSelector).forEach(function(t){t.classList.remove('dc-drop-in')});
@@ -726,8 +737,9 @@ export function createDecomposer(container, opts){
   function fit(){
     if(!scrollEl||!lastLayout)return;
     const vw=scrollEl.clientWidth, vh=scrollEl.clientHeight;
-    /* 手动“适应画布”仍可缩放；默认不再随任务数量自动缩小 */
-    const minZ=COMPACT?0.8:0.7;
+    /* 手动“适应画布”仍可缩放；默认不再随任务数量自动缩小。
+       宿主可用 fitMinZoom 放宽下限（小面板要一次看全整棵子树）。 */
+    const minZ=(o.fitMinZoom!=null)?o.fitMinZoom:(COMPACT?0.8:0.7);
     const z=Math.max(minZ,Math.min(1.2,Math.min(vw/lastLayout.contentW,vh/lastLayout.contentH)));
     zoom=z;
     render();
@@ -740,11 +752,19 @@ export function createDecomposer(container, opts){
     scrollEl=container.querySelector('.dc-scroll');
     if(scrollEl)centerContent();
   }
+  /* 宿主指定缩放（展开分支后「看全详情」用）：只重绘，不自动回中——
+     滚动位置由宿主锚定，保证被展开的卡片屏幕位置不动 */
+  function setZoom(z){
+    zoom=Math.max(.45,Math.min(1.6,+z||1));
+    render();
+    scrollEl=container.querySelector('.dc-scroll');
+  }
   function onViewportResize(){
     if(viewportTO)clearTimeout(viewportTO);
     viewportTO=setTimeout(function(){
       if(destroyed)return;
       zoom=baseZoom();
+      baseOffsetX=null;baseOffsetY=null;
       render();
       requestAnimationFrame(function(){if(!destroyed)centerContent()});
     },120);
@@ -787,20 +807,29 @@ export function createDecomposer(container, opts){
     visRO.observe(container);
   }
   if(typeof window!=='undefined')window.addEventListener('resize',onViewportResize);
-  /* ---- 一次性：右键拖动/空白左键拖动 → 画布平移（替代滚动条） ---- */
+  /* ---- 一次性：右键拖动/空白左键拖动 → 画布平移（替代滚动条） ----
+     panFromNode：左键从卡片上也能平移（小面板/无拖拽语义的画布用，如分支详情下探）。
+     交互件（＋/×/输入框）不参与，仍走自身点击。 */
   if(!container._panBound){
     container._panBound=true;
     container.addEventListener('pointerdown',function(e){
       var se=container.querySelector('.dc-scroll');
       if(!se)return;
-      var isNode=e.target.closest('.dc-node,.dc-newrow,.dc-input,.n-plus,.n-x');
+      var isCtrl=e.target.closest('.n-plus,.dc-input,.dc-newrow');
+      var isCard=!!(e.target.closest('.dc-node')&&!isCtrl);
       var isRight=e.button===2;
-      var isBlank=e.button===0&&!isNode;
-      if(!isRight&&!isBlank)return;
+      var isBlank=e.button===0&&!e.target.closest('.dc-node');
+      var fromNode=o.panFromNode&&e.button===0&&isCard;
+      if(!isRight&&!isBlank&&!fromNode)return;
       if(isRight)e.preventDefault();
       se.classList.add('panning');
       var sx=e.clientX,sy=e.clientY,ssl=se.scrollLeft,sst=se.scrollTop;
+      var panBlank=isBlank,panMoved=false;
       function mv(ev){
+        /* 微动阈值：位移<4px 视为点击（不滚动画布）——否则点卡的轻微手抖
+           会挪动画布、改变元素落点，click 事件不再产生（点击=无声失效） */
+        if(Math.abs(ev.clientX-sx)+Math.abs(ev.clientY-sy)<4)return;
+        panMoved=true;
         se.scrollLeft=ssl-(ev.clientX-sx);
         se.scrollTop=sst-(ev.clientY-sy);
         clampScroll();
@@ -809,14 +838,52 @@ export function createDecomposer(container, opts){
         se.classList.remove('panning');
         window.removeEventListener('pointermove',mv);
         window.removeEventListener('pointerup',up);
+        /* 点空白收束（2026-11-05）：空白处原地点击（未拖动）＝收起全部层级展开 */
+        if(panBlank&&!panMoved){
+          let any=false;
+          (function w4(x){if(x._expanded){x._expanded=false;any=true}(rawKids(x)||[]).forEach(w4)})(root);
+          if(any)render();
+        }
       }
       window.addEventListener('pointermove',mv);
       window.addEventListener('pointerup',up);
     });
+    /* 滚轮三段（2026-11-06）：滚轮=上下 · Shift+滚轮=左右 · Ctrl/Cmd+滚轮=缩放。
+       画板本身 overflow:hidden（拖拽平移），滚轮改为手动驱动 scrollLeft/scrollTop。 */
+    container.addEventListener('wheel',function(e){
+      const se=container.querySelector('.dc-scroll');
+      if(!se)return;
+      if(e.ctrlKey||e.metaKey){
+        e.preventDefault();                        /* 拦下浏览器整页缩放 */
+        zoomBy(e.deltaY<0?.08:-.08);
+        return;
+      }
+      e.preventDefault();
+      if(e.shiftKey){                              /* Shift+滚轮＝左右移动 */
+        se.scrollLeft+=(e.deltaY||e.deltaX);
+        return;
+      }
+      if(Math.abs(e.deltaX)>Math.abs(e.deltaY)){   /* 横向滚动手势（触控板）＝左右 */
+        se.scrollLeft+=e.deltaX;
+        return;
+      }
+      /* 普通滚轮＝只上下移动：到顶/到底自然停住，不再转横向（2026-11-06 修订） */
+      se.scrollTop+=e.deltaY;
+    },{passive:false});
     container.addEventListener('contextmenu',function(e){
       e.preventDefault();
     });
   }
   return{render:render,getData:getData,destroy:destroy,fit:fit,zoomBy:zoomBy,
-    divide:opDivide,rename:opRename,setHours:opSetHours,remove:opRemove};
+    getZoom:function(){return zoom},setZoom:setZoom,
+    divide:opDivide,rename:opRename,setHours:opSetHours,remove:opRemove,
+    nodeOfEl:function(el){                            /* DOM→节点（宿主右键菜单用） */
+      const nd=el&&el.closest?el.closest('.dc-node'):null;
+      return nd?rowMap[+nd.dataset.i]:null;
+    },
+    elOfNode:function(n){                             /* 节点→DOM（宿主锚定弹层用，如根卡树切换菜单） */
+      const els=container.querySelectorAll('.dc-node');
+      for(let i=0;i<els.length;i++)if(rowMap[+els[i].dataset.i]===n)return els[i];
+      return null;
+    }};
 }

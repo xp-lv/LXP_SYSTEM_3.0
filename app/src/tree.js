@@ -4,20 +4,21 @@ import {state,data,pickMeshes} from './state.js';
 import {clamp} from './utils.js';
 import {renderCrumb} from './ui.js';
 import {sph,tgt} from './camera.js';
-import {getTrees,getWorldIsland,treeColorOf} from './world.js';
+import {getTrees,getWorldIsland,treeColorOf} from './world-api.js';
 import {slotOf,crownScaleOf} from './slots.js';
-import {weekTreeMounted,makeWeekVTree} from './today.js';
+import {todayMounted} from './period.js';
+import {makeWeekVTree} from './week-vtree.js';
 import {STAGE} from './demo/stage.js';
 import {appCfg,buildGoalTree,initGoalMats,clearBeacons} from './demo/goal.js';
 import {buildEzTreeApp,onBarkReady,clearEzBeacons} from './demo/eztree.js';
 
 /* ez-tree@lxp 管线开关（true=新管线；false 回退 goal.js 放样管线） */
 const USE_EZTREE=true;
-import {refreshTreePanels} from './demo/panels.js';
+import {hubRegister,hubCall} from './hub.js';
 
 export const treeGroup=new THREE.Group();scene.add(treeGroup);
 var treeReg=[];
-function buildDemoTreeInto(t,active){
+function buildDemoTreeInto(t,active,noPick){
   const island=getWorldIsland();
   if(!island)return;
   const slot=slotOf(island,t);
@@ -26,26 +27,25 @@ function buildDemoTreeInto(t,active){
   const gy=island._dH?island._dH(slot.x,slot.z):(slot.h||10);
   const H=Math.round(clamp((island.boundingBox?island.boundingBox.maxX:420)*0.50,140,700));
   const seed=(((t.id||1)*2654435761+getTrees().indexOf(t)*97+11)>>>0)%1000000;
+  const meshCb=function(m){
+    if(noPick)return;
+    pickMeshes.push(m);
+    m.userData.pick={kind:'node',node:m.userData.node,distant:!active};
+  };
   let tree;
   if(USE_EZTREE){
     tree=buildEzTreeApp(t,seed,H,{x:px,y:gy,z:pz},{
       perBranch:active,
       distant:!active,
       treeRoot:t,
-      onMesh:function(m){
-        pickMeshes.push(m);
-        m.userData.pick={kind:'node',node:m.userData.node,distant:!active};
-      }
+      onMesh:meshCb
     });
   }else{
     initGoalMats();
     const cfg=appCfg(t,seed,H);
     tree=buildGoalTree(cfg,{x:px,y:gy,z:pz},{
       perBranch:active, distant:!active, treeRoot:t,
-      onMesh:function(m){
-        pickMeshes.push(m);
-        m.userData.pick={kind:'node',node:m.userData.node,distant:!active};
-      }});
+      onMesh:meshCb});
   }
   treeGroup.add(tree.grp);
   const reg={x:px,z:pz,color:treeColorOf(t),active:active,beacons:[]};
@@ -58,7 +58,11 @@ export function treeHeightOf(){
   const R=isl&&isl.boundingBox?isl.boundingBox.maxX:420;
   return clamp(R*0.50,140,700);}
 function buildAllTrees(){
-  if(weekTreeMounted()){
+  if(todayMounted()){
+    /* 今日页：世界岛仍在大岛背景里，世界树也要保留（不参与拾取）；
+       卫星岛上是本周虚拟树。 */
+    initGoalMats();
+    getTrees().forEach(function(t){ buildDemoTreeInto(t,false,true); });
     if(data.root&&getTrees().indexOf(data.root)<0)buildVirtualTree(data.root);
     return;}
   initGoalMats();
@@ -80,7 +84,9 @@ function buildAllTrees(){
 }
 function buildVirtualTree(vr){
   if(!vr.children||!vr.children.length)return;   /* 整周无排程：不建树（空根会渲染成断梢红桩） */
-  const H=170;
+  /* 今日周树高度随节点数增长（today.js 按周树节点数写入 _treeH）；
+     世界视角卫星树没有 _treeH，维持 170。 */
+  const H=vr._treeH||170;
   const seed=(((vr.id||1)*2654435761)>>>0)%1000000;
   const base={x:vr._gx||0,y:vr._groundY||20,z:vr._gz||0};
   let tree;
@@ -111,11 +117,12 @@ export function disposeTree(){
   pickMeshes.length=0;
   treeReg.length=0;
   clearBeacons();}
+hubRegister('rebuild',function(){rebuild();});   /* 供 ui（面包屑点击）晚绑定调用 */
 export function rebuild(){
   disposeTree();
   buildAllTrees();
   renderCrumb();
-  refreshTreePanels();}
+  hubCall('refreshTreePanels');}
 const mm=document.getElementById('minimap'),mg=mm.getContext('2d');
 export function drawMap(){
   mg.clearRect(0,0,170,170);

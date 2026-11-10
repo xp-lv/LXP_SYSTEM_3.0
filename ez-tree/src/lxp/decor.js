@@ -63,11 +63,11 @@ function textures() {
         g.beginPath(); g.arc(32 + Math.cos(a) * 3.1, 33 + Math.sin(a) * 3.1, .65, 0, 7); g.fill();
       }
     }),
-    gold: makeTexture(g => {                      // 金叶：尖叶形 + 叶脉
+    gold: makeTexture(g => {                      // 金叶：尖叶形 + 叶脉（与冠层金叶共用）
       const gr = g.createLinearGradient(0, 2, 0, 62);
-      gr.addColorStop(0, '#fff4b8');
-      gr.addColorStop(.45, '#f6cb55');
-      gr.addColorStop(1, '#cf8f18');
+      gr.addColorStop(0, '#FFE08A');
+      gr.addColorStop(.45, '#E8B33C');
+      gr.addColorStop(1, '#B26B0C');
       g.fillStyle = gr;
       g.beginPath(); g.moveTo(32, 3);
       g.bezierCurveTo(54, 16, 52, 44, 32, 61);
@@ -92,8 +92,15 @@ function textures() {
       g.fillStyle = gr; g.beginPath(); g.arc(32, 32, 30, 0, 7); g.fill();
     }),
   };
+  /* CanvasTexture 默认按线性解读，金色在 sRGB 输出下会被冲淡；
+     金叶贴图按 sRGB 解读，冠层与枝梢金叶共用同一套色彩。 */
+  _TEX.gold.encoding = THREE.sRGBEncoding;
   return _TEX;
 }
+
+/* 金叶贴图对宿主开放：冠层金叶与枝梢金叶共用同一张画布，
+   避免“大金叶 / 小金叶”两套外观。 */
+export function getGoldLeafTexture() { return textures().gold; }
 
 const hashOf = (x, y, z) => {
   const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;

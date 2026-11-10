@@ -16,9 +16,9 @@ import { attachT } from './adapter.js';
 const GOLDEN = 2.39996; // 黄金角 137.5°（rad）
 
 /* 角度分档（度）与分层参数表（layer 0..6 = A,B1,B2,C1,C2,D1,D2） */
-const EXT_ANGLE_SAME = 12;   // 同级延续：近乎续接（P1 略增）
-const EXT_ANGLE_CROSS = 32;  // 换级延续：主分岔（P1 更有主次）
-const lateralAngle = layer => Math.min(58, 42 + 3 * layer); // 侧枝扇形随层深递增
+const EXT_ANGLE_SAME = 14;   // 同级延续：近乎续接（P2 微张，减少柱状冠）
+const EXT_ANGLE_CROSS = 36;  // 换级延续：主分岔（P2 更有主次）
+const lateralAngle = layer => Math.min(62, 46 + 3 * layer); // 侧枝扇形随层深递增（P2 横向展开）
 const SEGMENTS_BY_LAYER = [10, 8, 7, 6, 6, 5, 4];          // P1：主干/大枝更圆
 const G_BASE_BY_LAYER = [0.12, 0.13, 0.14, 0.15, 0.16, 0.17, 0.17]; // P1：更自然的 S 弯
 const TYPE_OF_LAYER = layer => (layer <= 0 ? 'A' : 'ABCD'[Math.floor((layer - 1) / 2)]);

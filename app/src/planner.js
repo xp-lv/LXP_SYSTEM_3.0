@@ -1,13 +1,19 @@
-import {markRendered as viewsMark} from './views.js';
+import {markRendered as viewsMark} from './router.js';
 import {state,data} from './state.js';
-import {addSubtask,updateTask,removeNode,renameNode,assignPeriod,unassignPeriod,snapshot,unassignFromMonthDeep,reorderSibling} from './mutations.js';
-import {monthWeeks,weekLabel,monthOf,today,effM,effW} from './calendar.js';
+import {updateTask,removeNode,renameNode,assignPeriod,snapshot,touch,unassignFromMonthDeep,reorderSibling,ensureT4Domains} from './mutations.js';
+import {allocId} from './data.js';
+import {monthWeeks,weekLabel,monthOf,today,effTimeline} from './calendar.js';
 import {escHtml} from './utils.js';
 import {createDecomposer} from './modules/decomposer.js';
+import {CUR_PAN} from './cursors.js';
 import * as q from './queries.js';
 import {renderMonths} from './monthcards.js';
-import {renderDetail,cancelMvAdd,mvAddActive} from './monthview.js';
 import {getIslands,getDomains,getActiveIsland,addDomain,renameDomain,activateTree,activateIsland,plantTree,canPlant,TREE_CAP,treeIndexOf,treeColorOf,removeTree} from './world.js';
+import {govBadge,bindGovBadges,govTreeBar,govToast,govTypeDialog,guardMut,
+        govContextMenu,closeCtxMenu,govAddProbe,govAddIncrement,govSettle,govT4Spawn,bindNodeCtx,
+        govWoodDialog,govBranchDialog,inheritExecWoodMonth} from './gov-ui.js';
+import {toggleProbeWin,renderProbeWin} from './probe-win.js';
+import {effLock,isProbe,isSched,effZone,effTypeOf,branchMonths,underT4} from './governance.js';
 
 /* ================= 宏观规划（planner.js） =================
    planner5 交互的正式版，数据直接挂在当前树（data.root）上：
@@ -67,238 +73,7 @@ export function num(v){var n=parseFloat(v);return isNaN(n)?0:Math.max(0,Math.rou
 /* ---------- 页面骨架与样式 ---------- */
 function injectCSS(){
   if(_cssDone)return;_cssDone=true;
-  var css=document.createElement('style');css.textContent=`
-#viewPlan{display:none}
-#viewPlan .pl-grid{display:grid;grid-template-columns:2fr 3fr;grid-template-rows:3fr 2fr;
-  gap:8px;height:100%;padding:8px;box-sizing:border-box}
-#viewPlan .pl-zone{position:relative;border:1px solid var(--lx-line-1);border-radius:var(--lx-r-lg);display:flex;
-  flex-direction:column;overflow:hidden;min-height:0;
-  background:linear-gradient(180deg,rgba(255,255,255,.048),rgba(255,255,255,.012));
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 14px 44px rgba(0,0,0,.38)}
-#viewPlan .pl-zlabel{font-size:10px;font-weight:600;letter-spacing:.16em;padding:11px 16px 5px;flex:none;
-  color:var(--lx-text-3);display:flex;align-items:center;gap:7px}
-#viewPlan .pl-zlabel::before{content:'';width:5px;height:5px;border-radius:50%;flex:none;
-  background:var(--lx-text-4)}
-#viewPlan .pl-body{flex:1;position:relative;overflow:hidden;padding:0}
-#viewPlan #plGoals{grid-column:1;grid-row:1;border-color:rgba(139,150,248,.16);
-  background:linear-gradient(180deg,rgba(255,255,255,.03),rgba(255,255,255,0)),rgba(139,150,248,.065)}
-#viewPlan #plGoals .pl-zlabel{color:var(--lx-text-2)}
-#viewPlan #plGoals .pl-zlabel::before{background:var(--lx-accent);box-shadow:0 0 6px rgba(122,134,248,.6)}
-#viewPlan #plMonths{grid-column:1;grid-row:2}
-#viewPlan #plMonths .pl-zlabel::before{background:var(--lx-ph-sprout)}
-#viewPlan #plDetail{grid-column:2;grid-row:1/3}
-#viewPlan #plDetail .pl-zlabel::before{background:var(--lx-text-3)}
-/* ---- 目标画布挂载点 ---- */
-/* ---- 领域·树切换条 / 下拉 / 空树引导态（§3.3/§3.7） ---- */
-#plTreeBar{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:500}
-.ptb-drop{cursor:pointer;color:var(--bd-text-2,#A7AEC0);border:1px solid var(--bd-line);
-  border-radius:999px;padding:2px 10px;white-space:nowrap;transition:color .15s,border-color .15s}
-.ptb-drop:hover{color:var(--bd-text);border-color:var(--bd-line-strong)}
-.ptb-new{cursor:pointer;color:var(--bd-accent,#8B96F8);padding:2px 8px;border-radius:999px}
-.ptb-new:hover{background:rgba(139,150,248,.10)}
-.pl-tree-menu{position:fixed;z-index:80;min-width:230px;max-height:420px;overflow-y:auto;
-  background:var(--bd-surface-2);border:1px solid var(--bd-line);
-  border-radius:var(--bd-r-zone);box-shadow:var(--bd-shadow-float);padding:8px}
-.pl-tree-menu .ptm-head{font-size:10px;color:var(--bd-text-3);letter-spacing:.1em;padding:4px 8px 6px}
-.pl-tree-menu .ptm-isle{display:flex;align-items:center;gap:7px;font-size:11px;font-weight:600;
-  color:var(--bd-text-2,#A7AEC0);padding:6px 8px 3px}
-.pl-tree-menu .ptm-isle i{width:8px;height:8px;border-radius:50%;flex:none}
-.pl-tree-menu .ptm-isle em{font-style:normal;font-size:9.5px;color:var(--bd-text-3);margin-left:auto}
-.pl-tree-menu .ptm-isle-add{flex:none;width:18px;height:18px;border-radius:5px;cursor:pointer;
-  display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:400;
-  color:var(--bd-text-3);transition:all .12s;user-select:none}
-.pl-tree-menu .ptm-isle-add:hover{color:var(--bd-accent);background:rgba(139,150,248,.10)}
-.pl-tree-menu .ptm-tree{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--bd-text-2);
-  padding:6px 10px 6px 22px;border-radius:7px;cursor:pointer}
-.pl-tree-menu .ptm-tree:hover{background:rgba(255,255,255,.04);color:var(--bd-text)}
-.pl-tree-menu .ptm-tree.on{color:var(--bd-text);background:rgba(139,150,248,.10)}
-.pl-tree-menu .ptm-tree b{width:6px;height:6px;border-radius:50%;flex:none}
-.pl-tree-menu .ptm-tree.none{color:var(--bd-text-3);cursor:default;font-size:10.5px}
-.pl-tree-menu .ptm-x{margin-left:auto;font-size:13px;color:var(--bd-text-3);padding:0 4px;flex:none}
-.pl-tree-menu .ptm-x:hover{color:var(--lx-danger,#E5667A)}
-.pl-empty-tree{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
-  justify-content:center;gap:6px;text-align:center}
-.pl-empty-tree .et-icon{font-size:30px;opacity:.85;color:var(--bd-text-3)}
-.pl-empty-tree .et-t{font-size:13.5px;font-weight:600;color:var(--bd-text-2,#A7AEC0)}
-.pl-empty-tree .et-sub{font-size:10.5px;color:var(--bd-text-3,#6E7689);margin-bottom:8px}
-.pl-empty-tree .et-btn{font-size:11.5px;color:var(--bd-accent);border:1px solid color-mix(in srgb,var(--bd-accent) 40%,var(--bd-line));
-  background:transparent;border-radius:8px;padding:6px 16px;cursor:pointer}
-.pl-empty-tree .et-btn:hover{background:rgba(139,150,248,.10)}
-/* .pt-np 弹层样式已迁 chrome.css（全局）——今日页 tmpPrompt 也用同一组件，
-   之前样式只在 planner 注入，直进今日页时弹层裸排到文档流底部 */
-#plCanvas{position:absolute;inset:0}
-/* ---- 月度 ---- */
-#plMonthTrack{display:flex;gap:10px;height:100%;align-items:stretch;
-  overflow-x:auto;overflow-y:hidden;padding:0 12px 10px}
-#plMonthTrack::-webkit-scrollbar{height:5px}
-#plMonthTrack::-webkit-scrollbar-thumb{background:var(--lx-line-2);border-radius:3px}
-.month-card{flex:none;width:176px;
-  background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.016));
-  border:1px solid var(--lx-line-1);border-radius:var(--lx-r-lg);display:flex;
-  flex-direction:column;cursor:default;user-select:none;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.04);
-  transition:border-color .16s,box-shadow .16s,transform .16s}
-.month-card:hover{transform:translateY(-1px);border-color:var(--lx-line-2);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 12px 32px rgba(0,0,0,.46)}
-.month-card.drop{border-color:var(--lx-ok);box-shadow:0 0 0 1px rgba(76,195,138,.35)}
-.month-card.sel{border-color:rgba(139,150,248,.5);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 0 0 1px rgba(139,150,248,.24),
-    0 12px 36px rgba(90,99,232,.24)}
-.month-card.sel .mc-name{color:var(--lx-accent)}
-.mc-head{padding:9px 12px 6px;border-bottom:1px solid var(--lx-line-1);flex:none}
-.mc-head .mc-name{font-size:15px;font-weight:700;letter-spacing:-.01em;color:var(--lx-text-1)}
-.mc-head .mc-hrs{font-size:10px;color:var(--lx-text-3);margin-top:1px}
-.mc-head .mc-hrs.over{color:var(--lx-danger)}
-.mc-tasks{flex:1;padding:6px 8px;overflow-y:auto;min-height:0}
-.mc-leaf{display:flex;align-items:center;gap:6px;padding:4px 8px;
-  border-radius:var(--lx-r-sm);margin-bottom:2px;cursor:pointer;transition:background .1s}
-.mc-leaf:hover{background:var(--lx-hover)}
-.mc-leaf .mt-dot{width:6px;height:6px;border-radius:50%;flex:none}
-.mc-leaf .mt-name{flex:1;font-size:11.5px;color:var(--lx-text-2);white-space:nowrap;
-  overflow:hidden;text-overflow:ellipsis}
-.mc-leaf .mt-h{font-size:10px;color:var(--lx-text-3);cursor:pointer;padding:1px 4px;border-radius:3px}
-.mc-leaf .mt-h:hover{background:var(--lx-line-1);color:var(--lx-accent)}
-.mc-leaf .mt-h.z{color:var(--lx-warn)}
-.mc-leaf .mt-x{display:none;font-size:12px;color:var(--lx-text-3);cursor:pointer;padding:0 1px}
-.mc-leaf:hover .mt-x{display:block}
-.mc-leaf .mt-x:hover{color:var(--lx-danger)}
-.mc-empty{color:var(--lx-text-4);font-size:10px;text-align:center;padding:16px 0 8px;
-  letter-spacing:.05em}
-/* ---- 月详情（遗留样式，供月卡/详情复用） ---- */
-#plDetailBody{display:flex;gap:20px;height:100%;align-items:flex-start}
-/* ---- 弹窗/输入 ---- */
-.pl-input{background:var(--lx-bg-3);border:1px solid var(--lx-line-2);border-radius:var(--lx-r-sm);
-  color:var(--lx-text-1);padding:2px 6px;font-size:12px;font-family:inherit;outline:none}
-.pl-input:focus{border-color:rgba(139,150,248,.55)}
-#plGhost#plGhost{position:fixed;z-index:99;pointer-events:none;display:none;
-  background:var(--lx-bg-2);border:1px solid;border-radius:var(--lx-r-md);padding:5px 10px;
-  font-size:11px;color:var(--lx-text-2);box-shadow:0 4px 16px rgba(0,0,0,.5);white-space:nowrap}
-`;
-  document.head.appendChild(css);
-  var css2=document.createElement('style');
-  css2.textContent=`
-#viewPlan{background:var(--lx-bg-0)}
-#viewPlan .pl-wrap{height:100%;display:flex;flex-direction:column;padding:12px 16px 14px;box-sizing:border-box;gap:10px}
-#viewPlan .pl-head{flex:none;display:flex;align-items:center;gap:16px;height:42px;padding:0 2px 8px;min-width:0;border-bottom:1px solid var(--bd-line)}
-#viewPlan .pl-title{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:650;color:var(--bd-text);letter-spacing:.01em;white-space:nowrap}
-#viewPlan .pl-title i{width:7px;height:7px;border-radius:50%;background:var(--bd-accent);flex:none}
-#viewPlan .pl-title small{font-size:9.5px;font-weight:500;color:var(--bd-text-3);letter-spacing:.04em;margin-left:2px}
-#viewPlan .pl-head-mid{flex:1;min-width:0;display:flex;align-items:center;gap:8px;overflow:hidden}
-#viewPlan #plTreeBar{display:flex;align-items:center;gap:8px;font-size:11px;min-width:0;overflow:hidden}
-#viewPlan .ptb-drop{max-width:min(42vw,520px);overflow:hidden;text-overflow:ellipsis}
-#viewPlan .pl-stats{display:flex;align-items:center;gap:6px;flex:none}
-#viewPlan .pl-stat{display:inline-flex;align-items:baseline;gap:4px;padding:4px 9px;border:1px solid var(--bd-line);border-radius:999px;background:transparent;font-size:9.5px;color:var(--bd-text-3);white-space:nowrap}
-#viewPlan .pl-stat b{font-size:11.5px;font-weight:650;color:var(--bd-text);font-variant-numeric:tabular-nums}
-#viewPlan .pl-stat.warn{border-color:rgba(217,161,62,.30);color:var(--lx-warn)}
-#viewPlan .pl-grid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(360px,1fr);grid-template-rows:minmax(0,1fr) auto;gap:14px;height:auto;padding:0;box-sizing:border-box}
-/* 画板即边框：外层不再套一层卡片，避免“框中框”的厚重感 */
-#viewPlan .pl-zone{background:transparent;border:0;border-radius:0;box-shadow:none;overflow:visible;min-height:0}
-#viewPlan #plGoals{grid-column:1;grid-row:1;background:transparent}
-#viewPlan #plMonths{grid-column:1;grid-row:2;background:transparent}
-#viewPlan #plDetail{grid-column:2;grid-row:1/3;background:transparent}
-#viewPlan .pl-zhead{display:flex;align-items:center;gap:10px;height:34px;padding:0 2px 8px;border-bottom:0;flex:none;min-width:0}
-#viewPlan .pl-zlabel{font-size:10px;font-weight:650;letter-spacing:.14em;color:var(--bd-text-2);display:flex;align-items:center;gap:7px;flex:none}
-#viewPlan .pl-zlabel::before{content:'';width:5px;height:5px;border-radius:50%;background:var(--bd-text-3);flex:none}
-#viewPlan #plGoals .pl-zlabel::before{background:var(--bd-accent)}
-#viewPlan #plMonths .pl-zlabel::before{background:var(--lx-ph-sprout)}
-#viewPlan #plDetail .pl-zlabel::before{background:var(--bd-text-3)}
-#viewPlan .pl-zhint{margin-left:auto;font-size:9.5px;color:var(--bd-text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#viewPlan .pl-depth-rail{display:flex;align-items:center;gap:6px;font-size:9px;color:var(--bd-text-3);letter-spacing:.03em;white-space:nowrap;margin-left:4px}
-#viewPlan .pl-depth-rail span{color:var(--bd-text-2)}
-#viewPlan .pl-depth-rail i{font-style:normal;color:var(--bd-text-3);font-size:10px}
-#viewPlan .pl-zactions{position:absolute;top:54px;right:12px;z-index:6;
-  display:flex;align-items:center;gap:8px;min-width:0;
-  padding:3px 4px 3px 10px;background:rgba(26,31,42,.88);border:1px solid var(--bd-line);
-  border-radius:9px;box-shadow:0 8px 24px rgba(0,0,0,.28);backdrop-filter:blur(8px)}
-#viewPlan .pl-legend{display:flex;align-items:center;gap:10px;font-size:9.5px;color:var(--bd-text-3);white-space:nowrap}
-#viewPlan .pl-legend span{display:inline-flex;align-items:center;gap:4px}
-#viewPlan .pl-legend i{width:5px;height:5px;border-radius:50%;flex:none}
-#viewPlan .pl-fitbtn{border:0;background:transparent;color:var(--bd-text-2);border-radius:0;padding:4px 8px;font:inherit;font-size:9.5px;cursor:pointer;white-space:nowrap}
-#viewPlan .pl-fitbtn:hover{color:var(--bd-text);background:rgba(255,255,255,.045)}
-#viewPlan .pl-fitbtn+.pl-fitbtn{border-left:1px solid var(--bd-line)}
-#viewPlan .pl-zoom{display:flex;align-items:center;gap:0;border:0;border-radius:0;background:transparent;overflow:visible}
-#viewPlan .pl-body{flex:1;min-height:0;position:relative;overflow:hidden;padding:0;background:transparent}
-#viewPlan #plGoals .pl-body{background:transparent}
-#viewPlan #plDetail .pl-body,#viewPlan #plDetailBody{background:transparent}
-/* 月度分配：飞书甘特式连续月份时间线（列 = 月份，不是七张独立卡片） */
-#viewPlan #plMonthTrack{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(88px,1fr);
-  gap:0;height:clamp(140px,16vh,168px);overflow-x:auto;overflow-y:hidden;
-  padding:0;box-sizing:border-box;background:var(--bd-canvas);
-  scrollbar-width:none}
-#viewPlan #plMonthTrack::-webkit-scrollbar{display:none}
-#viewPlan .month-card{position:relative;min-width:0;width:auto;height:100%;
-  display:flex;flex-direction:column;border:0;border-right:1px solid var(--bd-line);
-  border-radius:0;background:transparent;box-shadow:none;
-  transition:background .16s}
-#viewPlan .month-card:last-child{border-right:0}
-#viewPlan .month-card:hover{background:rgba(255,255,255,.022);transform:none}
-#viewPlan .month-card.sel{background:rgba(139,150,248,.055);box-shadow:inset 0 -2px 0 var(--bd-accent)}
-#viewPlan .month-card.sel .mc-name{color:var(--bd-accent)}
-#viewPlan .month-card.now{box-shadow:inset 0 2px 0 rgba(76,195,138,.45)}
-#viewPlan .month-card.now.sel{box-shadow:inset 0 -2px 0 var(--bd-accent),inset 0 2px 0 rgba(76,195,138,.45)}
-#viewPlan .month-card.dc-drop-in{outline:0;background:rgba(139,150,248,.10);box-shadow:inset 0 0 0 1px var(--bd-accent)}
-#viewPlan .mc-head{padding:9px 10px 7px;border-bottom:1px solid var(--bd-line);flex:none}
-#viewPlan .mc-title{display:flex;align-items:center;gap:5px;min-width:0}
-#viewPlan .mc-name{font-size:12px;font-weight:650;letter-spacing:-.01em;color:var(--bd-text);line-height:1.2}
-#viewPlan .mc-badge{font-size:8px;font-weight:600;color:var(--lx-ph-green);background:rgba(76,195,138,.10);border:1px solid rgba(76,195,138,.24);border-radius:999px;padding:1px 4px;white-space:nowrap}
-#viewPlan .mc-sub{display:flex;justify-content:space-between;gap:4px;font-size:8.5px;color:var(--bd-text-3);margin-top:3px;font-variant-numeric:tabular-nums}
-#viewPlan .mc-load{height:2px;margin:0;border-radius:0;background:rgba(255,255,255,.06);overflow:hidden;flex:none}
-#viewPlan .mc-load i{display:block;height:100%;border-radius:0;background:var(--bd-accent)}
-#viewPlan .month-card.now .mc-load i{background:var(--lx-ph-green)}
-#viewPlan .mc-tasks{flex:1;display:flex;flex-direction:column;gap:4px;padding:6px 8px;overflow-y:auto;min-height:0;
-  scrollbar-width:none}
-#viewPlan .mc-tasks::-webkit-scrollbar{display:none}
-#viewPlan .month-card.empty .mc-tasks{justify-content:center}
-#viewPlan .mc-leaf{display:flex;align-items:center;gap:6px;min-height:24px;padding:0 7px;
-  border:1px solid var(--bd-line);border-radius:6px;background:var(--bd-surface);
-  margin:0;cursor:pointer;transition:background .12s,border-color .12s}
-#viewPlan .mc-leaf:hover{background:var(--bd-surface-2);border-color:var(--bd-line-strong)}
-#viewPlan .mc-leaf .mt-dot{width:5px;height:5px;border-radius:50%;flex:none}
-#viewPlan .mc-leaf .mt-name{flex:1;font-size:10px;color:var(--bd-text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.4}
-#viewPlan .mc-leaf .mt-x{display:none;font-size:11px;color:var(--bd-text-3);cursor:pointer;padding:0 1px;flex:none}
-#viewPlan .mc-leaf:hover .mt-x{display:block}
-#viewPlan .mc-leaf .mt-x:hover{color:var(--lx-danger)}
-#viewPlan .mc-more{font-size:8.5px;color:var(--bd-text-3);padding:2px 4px 0;letter-spacing:.03em}
-#viewPlan .mc-empty{margin:2px 0 0;padding:8px 2px;border:1px dashed var(--bd-line);border-radius:6px;
-  color:var(--bd-text-3);font-size:9px;text-align:center;letter-spacing:.04em}
-#viewPlan .mc-empty:hover{border-color:var(--bd-line-strong);color:var(--bd-text-2)}
-#viewPlan .pl-deep-badge{display:inline-block;margin-left:6px;padding:1px 5px;border-radius:999px;border:1px solid var(--bd-line);background:transparent;font-size:8.5px;color:var(--bd-text-3);white-space:nowrap;vertical-align:middle}
-#viewPlan .ptb-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--lx-ph-sprout);margin-right:5px;vertical-align:middle}
-#viewPlan .ptb-dot.off{background:var(--bd-text-3)}
-#viewPlan .pl-mdot{display:inline-block;width:5px;height:5px;border-radius:50%;margin-right:5px;vertical-align:middle;flex:none}
-#viewPlan .dc-node{border-radius:var(--bd-r-node);padding:8px 12px 7px 10px;max-width:206px}
-#viewPlan .dc-node.root{padding:10px 14px 9px 12px;border-width:1.5px}
-#viewPlan .dc-node.dc-virtual{padding:7px 16px 6px 14px;border-radius:999px}
-#viewPlan .dc-node .n-name{font-size:12.5px;font-weight:600;max-width:170px}
-#viewPlan .dc-node.root .n-name{font-size:13.5px;max-width:160px}
-#viewPlan .dc-node .n-meta{font-size:9.5px}
-#viewPlan .pl-empty-tree{margin:22px;border:1px dashed var(--bd-line);border-radius:var(--bd-r-zone);background:transparent}
-#viewPlan .pl-placeholder{height:100%;display:flex;align-items:center;justify-content:center;color:var(--bd-text-3);font-size:11px;background:transparent}
-#viewPlan .mv-layout{background:transparent}
-#viewPlan .mv-kpis{position:static;display:flex;align-items:center;gap:4px;flex:none;
-  padding:0;border:0;background:transparent;box-shadow:none}
-#viewPlan .mv-kpi{display:inline-flex;align-items:baseline;gap:4px;font-size:9.5px;color:var(--bd-text-3);padding:3px 8px;border:1px solid var(--bd-line);border-radius:999px;background:transparent;white-space:nowrap}
-#viewPlan .mv-kpi b{font-size:11px;color:var(--bd-text);font-weight:650;font-variant-numeric:tabular-nums}
-#viewPlan .mv-canvas-area{background:transparent}
-@media(max-width:1450px){
-  /* 中等宽度：画布变矮，工具条回到标题行，避免压住顶部节点 */
-  #viewPlan .pl-zactions{position:static;top:auto;right:auto;margin-left:auto;box-shadow:none}
-}
-@media(max-width:1180px){
-  #viewPlan .pl-grid{grid-template-columns:minmax(0,1fr) minmax(320px,.8fr)}
-  #viewPlan .pl-legend{display:none}
-  #viewPlan .pl-depth-rail{display:none}
-}
-@media(max-width:1180px){
-  #viewPlan .pl-wrap{overflow:auto}
-  #viewPlan .pl-grid{display:flex;flex-direction:column;min-height:0}
-  #viewPlan #plGoals{flex:none;min-height:460px}
-  #viewPlan #plMonths{flex:none;height:auto}
-  #viewPlan #plDetail{flex:none;height:420px}
-  #viewPlan .pl-stats{display:none}
-}
-`;
-  document.head.appendChild(css2);
+  /* P5 样式收口：CSS 已迁 src/planner.css，无需运行时注入 */
   _ghost=document.createElement('div');_ghost.id='plGhost';
   document.body.appendChild(_ghost);
 }
@@ -312,42 +87,34 @@ export function renderPlan(){
     elPlan=document.getElementById('viewPlan');
     elPlan.innerHTML=
       '<div class="pl-wrap">'+
-        '<div class="pl-head">'+
-          '<div class="pl-title"><i></i>宏观规划<small>目标分解 · 月度分配</small></div>'+
-          '<div class="pl-head-mid" id="plTreeBar"></div>'+
-          '<div class="pl-stats" id="plStats"></div>'+
-        '</div>'+
         '<div class="pl-grid">'+
           '<div class="pl-zone pl-goals" id="plGoals" data-rise style="--i:0">'+
-            '<div class="pl-zhead"><div class="pl-zlabel">目标画布</div>'+
-              '<div class="pl-depth-rail"><span>顶层目标</span><i>›</i><span>一级</span><i>›</i><span>二级</span></div>'+
-              '<div class="pl-zactions" id="plGoalActions"></div></div>'+
+            '<div class="pl-zhead"><div class="pl-zlabel">目标画布</div></div>'+
             '<div class="pl-body"><div id="plCanvas"></div></div>'+
           '</div>'+
           '<div class="pl-zone pl-months" id="plMonths" data-rise style="--i:1">'+
             '<div class="pl-zhead"><div class="pl-zlabel">月度分配</div>'+
-              '<div class="pl-zhint">拖任务到月份 · 滚轮/右键平移</div></div>'+
+              '<div class="pl-zhint">拖分支到小船=配月 · 点小船进月度</div></div>'+
             '<div class="pl-body" style="display:flex;flex-direction:column"><div id="plMonthTrack"></div></div>'+
-          '</div>'+
-          '<div class="pl-zone pl-detail" id="plDetail" data-rise style="--i:2">'+
-            '<div class="pl-zhead"><div class="pl-zlabel" id="plDetailLabel">月度详情</div>'+
-              '<div class="pl-depth-rail"><span>月</span><i>›</i><span>顶级</span><i>›</i><span>月度任务</span></div></div>'+
-            '<div class="pl-body" id="plDetailBody" style="overflow:hidden;padding:0"></div>'+
           '</div>'+
         '</div>'+
       '</div>';
-    var ga=document.getElementById('plGoalActions');
-    if(ga)ga.innerHTML='<span class="pl-legend">'+
-      '<span><i style="background:var(--lx-ph-stump)"></i>未分配</span>'+
-      '<span><i style="background:var(--lx-ph-sprout)"></i>已落月</span>'+
-      '<span><i style="background:var(--lx-ph-blossom)"></i>已排周</span>'+
-      '</span><span class="pl-zoom"><button class="pl-fitbtn" id="plZoomOut" type="button">−</button><button class="pl-fitbtn" id="plFit" type="button">适应画布</button><button class="pl-fitbtn" id="plZoomIn" type="button">＋</button></span>';
+    /* 月度舱位浮层挂到页面根：absolute 坐标与海饰画布（fixed 全屏）对齐 */
+    var pmEl=document.getElementById("plMonths");
+    if(pmEl)elPlan.appendChild(pmEl);
+    /* 旧页头（标题/阶段词/＋新主目标）与画布工具条已收敛移除；
+       树切换药丸（plTreeBar）已删（2026-11-06）——目标切换=点击画布根卡就地展开菜单；
+       分支详情面板（plDetail）已删——画布合并：详情内联接在选中分支之后。 */
     elCanvas=document.getElementById('plCanvas');
+    /* 徽标改为纯展示（2026-11-06）：不再绑定点徽标开开关表 */
+    var ga0=document.getElementById('plGoalActions');
+    if(ga0)ga0.appendChild(govTreeBar(function(){renderPlan()}));   /* 目标版本/治理记录入口（树切换器职责） */
+    bindCtxMenu();                               /* 右键对象菜单（操作与对象绑定） */
     bindPlanGlobal();
     /* 月卡区：右键拖动平移（替代滚动条） */
     var mt=document.getElementById('plMonthTrack');
     mt.style.overflow='auto';
-    mt.style.cursor='grab';
+    mt.style.cursor=CUR_PAN;
     mt.addEventListener('contextmenu',function(e){e.preventDefault()});
     mt.addEventListener('wheel',function(e){
       if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){
@@ -358,11 +125,11 @@ export function renderPlan(){
     mt.addEventListener('pointerdown',function(e){
       if(e.button!==2)return;
       e.preventDefault();
-      mt.style.cursor='grabbing';
+      mt.style.cursor=CUR_PAN;
       var sx=e.clientX,ssl=mt.scrollLeft;
       function mv(ev){mt.scrollLeft=ssl-(ev.clientX-sx)}
       function up(){
-        mt.style.cursor='grab';
+        mt.style.cursor=CUR_PAN;
         window.removeEventListener('pointermove',mv);
         window.removeEventListener('pointerup',up);
       }
@@ -370,10 +137,16 @@ export function renderPlan(){
       window.addEventListener('pointerup',up);
     });
   }
+  /* 重绘不挪画面（2026-11-06）：记下展开分支的屏幕中心，重排后钉回原位 */
+  var anchorPt=null;
+  if(selBranch&&canvasInst&&canvasInst.elOfNode){
+    var ae=canvasInst.elOfNode(selBranch);
+    if(ae){var ar=ae.getBoundingClientRect();anchorPt={x:ar.left+ar.width/2,y:ar.top+ar.height/2}}
+  }
   renderCanvas();
-  renderMonths();
-  renderDetail();
+  renderMonths(MONTHS,getSelected());
   renderStats();
+  if(anchorPt&&selBranch)anchorNode(selBranch,anchorPt.x,anchorPt.y);
   var fb=document.getElementById('plFit');
   if(fb)fb.onclick=function(){if(canvasInst&&canvasInst.fit)canvasInst.fit()};
   var zo=document.getElementById('plZoomOut');
@@ -382,6 +155,7 @@ export function renderPlan(){
   if(zi)zi.onclick=function(){if(canvasInst&&canvasInst.zoomBy)canvasInst.zoomBy(.12)};
 }
 
+/* ================= 统计与目标切换（根卡点击就地展开，2026-11-06） ================= */
 function renderStats(){
   var el=document.getElementById('plStats');
   if(!el)return;
@@ -389,32 +163,14 @@ function renderStats(){
   var leaves=q.treeLeaves(data.root);
   var mk=today().m;
   var cur=q.monthTopEntries(data.root,mk).length;
-  var sched=leaves.filter(function(l){return !!effW(l)}).length;
-  var un=leaves.filter(function(l){return !effM(l)}).length;
+  var sched=leaves.filter(function(l){return !!effTimeline(l).week}).length;
+  var un=leaves.filter(function(l){return !effTimeline(l).month}).length;
   el.innerHTML='<span class="pl-stat"><b>'+cur+'</b> 本月</span>'+
     '<span class="pl-stat"><b>'+sched+'</b> 已排周</span>'+
     '<span class="pl-stat'+(un?' warn':'')+'"><b>'+un+'</b> 未分配</span>';
 }
 
-/* ---------- ① 目标画布：可复用分解模块（数据=当前任务树，写操作经 mutations 直通） ---------- */
 var canvasInst=null;
-/* 领域·树切换条 + 空树引导态（功能说明 §3.3/§3.7） */
-function renderTreeBar(){
-  var bar=document.getElementById('plTreeBar');
-  if(!bar)return;
-  var isles=getIslands();
-  var h='<span class="ptb-drop" id="ptbCur">'+
-    (data.root?('<i class="ptb-dot"></i>'+esc2(treeIndexOf(data.root)?treeIndexOf(data.root).isle.name:'')+' · '+esc2(data.root.title)):'<i class="ptb-dot off"></i>本领域暂无目标')+
-    ' ▾</span><span class="ptb-new'+(canPlant()?'':' off')+'" id="ptbNew" '+
-    (canPlant()?'':'title="全岛已满（'+TREE_CAP+' 棵）——先完成或删除一棵树"')+'>＋ 新主目标</span>';
-  bar.innerHTML=h;
-  var cur=document.getElementById('ptbCur');
-  if(cur)cur.onclick=function(ev){ev.stopPropagation();toggleTreeMenu()};
-  var nw=document.getElementById('ptbNew');
-  if(nw)nw.onclick=function(ev){ev.stopPropagation();
-    if(!canPlant()){alert('全岛已满（'+TREE_CAP+' 棵）——先完成或删除一棵树再种新的');return}
-    promptNewTree()};
-}
 function activeIsleOf(){
   var isles=getIslands();
   for(var i=0;i<isles.length;i++)
@@ -423,77 +179,45 @@ function activeIsleOf(){
 }
 function esc2(x){return escHtml(x)}
 var _treeMenu=null;
-function toggleTreeMenu(){
+/* 目标切换（2026-11-06）：树切换药丸已删——点击画布根卡（目标卡片）就地展开切换菜单。
+   toggleTreeMenu 支持锚定元素（缺省画布中央）。 */
+function toggleTreeMenu(anchorEl){
   if(_treeMenu){closeTreeMenu();return}
-  var isles=getIslands();
-  var h='<div class="ptm-head">领域 · 目标树</div>';
-  isles.forEach(function(isle){
-    h+='<div class="ptm-isle'+(isle.id===activeIsleOf().id?' on':'')+'" data-act="'+isles.indexOf(isle)+'" title="激活该领域"><i style="background:#'+isle.color.toString(16).padStart(6,'0')+'"></i>'+
-      esc2(isle.name)+'<em>'+isle.trees.length+' 棵</em>'+
-      '<span class="ptm-isle-add" data-isle-add="'+isles.indexOf(isle)+'" title="在此领域新增顶层目标">＋</span></div>';
-    isle.trees.forEach(function(t,ti){
-      h+='<div class="ptm-tree'+(t===data.root?' on':'')+'" data-isle="'+isles.indexOf(isle)+'" data-ti="'+ti+'">'+
-        '<b style="background:'+treeColorOf(t)+'"></b>'+esc2(t.title)+
-        (t===data.root?'<span class="ptm-x" data-rm="1" title="删除此树（连同全部规划）">×</span>':'')+'</div>';
-    });
-    if(!isle.trees.length)h+='<div class="ptm-tree none">（空领域）</div>';
+  /* 滚轮列表：全部目标平铺，当前目标滚到轮心——锚定画布根卡（目标卡片）就地展开 */
+  var items=[];
+  getIslands().forEach(function(isle,ii){
+    isle.trees.forEach(function(t,ti){items.push({isle:isle,ii:ii,ti:ti,tree:t});});
   });
-  h+='<div class="ptm-domain-ops">'+
-    '<span class="ptm-do" data-do="new">＋ 新领域</span>'+
-    '<span class="ptm-do" data-do="rename">✎ 改名当前领域</span>'+
-    '<span class="ptm-do" data-do="del">× 删除空领域</span></div>';
-  var m=document.createElement('div');m.className='pl-tree-menu';m.innerHTML=h;
+  var h='<div class="pl-wheel-list">';
+  if(!items.length)h+='<div class="ptm-tree none">（暂无目标——去世界页种下第一棵）</div>';
+  items.forEach(function(it){
+    h+='<div class="ptm-tree'+(it.tree===data.root?' on':'')+'" data-ii="'+it.ii+'" data-ti="'+it.ti+
+      '" title="切换到「'+esc2(it.tree.title)+'」">'+
+      '<b style="background:'+treeColorOf(it.tree)+'"></b>'+esc2(it.tree.title)+'</div>';
+  });
+  h+='</div>';
+  var m=document.createElement('div');m.className='pl-tree-menu pl-wheel';m.innerHTML=h;
   document.body.appendChild(m);_treeMenu=m;
-  var r=document.getElementById('ptbCur').getBoundingClientRect();
-  m.style.left=Math.min(r.left,innerWidth-260)+'px';m.style.top=(r.bottom+6)+'px';
+  /* 垂直居中于锚点（根卡）：双向展开；越界时夹回视口 */
+  var r=(anchorEl&&anchorEl.getBoundingClientRect)?anchorEl.getBoundingClientRect()
+    :(function(){return {left:innerWidth/2-115,top:innerHeight/2-100,width:230,height:200}})();
+  var maxH=Math.min(420,innerHeight-96);
+  m.style.maxHeight=maxH+'px';
+  m.style.left=Math.max(12,Math.min(r.left,innerWidth-300))+'px';
+  var hh=m.offsetHeight;
+  m.style.top=Math.max(64,Math.min(r.top+r.height/2-hh/2,innerHeight-hh-16))+'px';
+  var on=m.querySelector('.ptm-tree.on');
+  if(on&&on.scrollIntoView)try{on.scrollIntoView({block:'center'})}catch(e){}
   m.querySelectorAll('.ptm-tree[data-ti]').forEach(function(el){
-    el.onclick=function(ev){
-      var rm=ev.target.closest('[data-rm]');
-      if(rm){
-        var t2=getIslands()[+el.dataset.isle].trees[+el.dataset.ti];
-        if(!t2)return;
-        var undone=0;
-        (function w(n){n.children.forEach(function(c){
-          if(c.children&&c.children.length)w(c);
-          else if(c.progress<1)undone++;
-        })})(t2);
-        if(!confirm('删除树「'+t2.title+'」？其下全部规划（月/周/日分配）将一并删除。'))return;
-        if(undone>0&&!confirm('该树还有 '+undone+' 项未完成——确定仍要整树删除？'))return;  /* 二次确认（§3.3） */
-        removeTree(t2);closeTreeMenu();renderPlan();
-        return;
-      }
-      activateIsland(+el.dataset.isle,true);
+    el.onclick=function(){
+      activateIsland(+el.dataset.ii,true);
       activateTree(+el.dataset.ti,false);
       closeTreeMenu();
     };
   });
-  m.querySelectorAll('.ptm-isle[data-act]').forEach(function(el){
-    el.onclick=function(ev){ev.stopPropagation();
-      activateIsland(+el.dataset.act,true);
-      closeTreeMenu();renderPlan();
-    };
-  });
-  /* ＋ 在此领域新增顶层目标 */
-  m.querySelectorAll('.ptm-isle-add').forEach(function(el){
-    el.onclick=function(ev){ev.stopPropagation();
-      var targetIsle=getIslands()[+el.dataset.isleAdd];  /* 直接取目标领域 */
-      activateIsland(+el.dataset.isleAdd,true);
-      closeTreeMenu();
-      if(!canPlant()){alert('该领域已满（'+TREE_CAP+' 棵）');return}
-      /* 直接用 targetIsle 种树（不依赖 activeDomainId——切换是异步的） */
-      inlineText('新主目标名称（领域：'+targetIsle.name+'）',function(name){
-        var root=plantTree(targetIsle,name);
-        if(!root){toastPlan('该领域树坑已满（'+TREE_CAP+' 棵）');return}
-        renderPlan();
-      });
-    };
-  });
-  m.querySelectorAll('.ptm-do').forEach(function(el){
-    el.onclick=function(ev){ev.stopPropagation();domainOp(el.dataset.do)};
-  });
   setTimeout(function(){document.addEventListener('pointerdown',treeMenuOutside,true)},0);
 }
-/* 领域管理（01.2：纯数据分组，入口=树切换器） */
+/* 领域管理（01.2：纯数据分组，入口=根卡菜单） */
 function domainOp(op){
   if(op==='new'){
     inlineText('新领域名称：',function(name){
@@ -501,7 +225,7 @@ function domainOp(op){
       addDomain(name,colors[getDomains().length%colors.length]);
       renderPlan();
     });
-    return;  /* inlineText 是异步的，不关菜单（等回调后再关） */
+    return;
   }else if(op==='rename'){
     var d=getActiveIsland();
     if(!d)return;
@@ -524,7 +248,9 @@ function domainOp(op){
   closeTreeMenu();renderPlan();
 }
 function treeMenuOutside(ev){
-  if(_treeMenu&&!_treeMenu.contains(ev.target)&&!ev.target.closest('#plTreeBar'))closeTreeMenu();
+  if(ev.target&&ev.target.closest&&ev.target.closest('.lx-sb'))return; /* 自绘滚动条 */
+  /* 根卡点击=开/关切换：点击根卡本身不视为"外部"（由 onClick 再开关） */
+  if(_treeMenu&&!_treeMenu.contains(ev.target)&&!ev.target.closest('.dc-node.root'))closeTreeMenu();
 }
 function closeTreeMenu(){
   if(_treeMenu){_treeMenu.remove();_treeMenu=null}
@@ -533,8 +259,7 @@ function closeTreeMenu(){
 function promptNewTree(){
   var isle=activeIsleOf();
   inlineText('新主目标名称（领域：'+isle.name+'）',function(name){
-    var root=plantTree(isle,name);
-    if(!root){toastPlan('该领域树坑已满（8 棵）· 请开新领域');return}
+    plantTree(isle,name);
     renderPlan();
   });
 }
@@ -567,11 +292,16 @@ export function toastPlan(msg){
   w.appendChild(t);setTimeout(function(){t.style.opacity='0';t.style.transition='opacity .24s';
     setTimeout(function(){t.remove()},260)},2400);
 }
+
+/* ================= 合并画布（2026-11-06）：分支详情内联接在选中分支之后 =================
+   一张画布：根＋分支；点击分支＝其详情（Wood/探针/T3 版本组）以子树接在该分支之后，
+   再点一次收起。显示规范与月视图同款（无区容器、探针内部分解 Wood 在悬浮窗、
+   T3 按版本分组、探针块紫色虚线）。 */
 function renderCanvas(){
   if(canvasInst&&canvasInst.getData()!==data.root){
     canvasInst.destroy();canvasInst=null;      /* 切换树后重建 */
   }
-  renderTreeBar();
+  _inlineCache=null;   /* 每轮渲染重建内联详情虚拟节点（同一轮内布局/绘制共用同一批） */
   if(!data.root){                              /* 空树引导态（§3.7） */
     elCanvas.innerHTML='<div class="pl-empty-tree">'+
       '<div class="et-icon">◌</div><div class="et-t">本领域还没有目标树</div>'+
@@ -588,67 +318,170 @@ function renderCanvas(){
   if(!canvasInst){
     canvasInst=createDecomposer(elCanvas,{
       data:data.root,height:'100%',compact:true,
-      hint:'空白拖动平移 · 拖卡片同级排序 · 拖叶子到月卡 · 双击改名',
-      hoursEditable:false,   /* 宏观画布不展示工时（工时自周度域开始） */
+      pinOrigin:true,   /* 展开分支不重排整张画布（画面不动） */
+      afterRender:function(){renderProbeWin();renderGoalWin()},   /* 内部重绘后复位悬浮窗（拖拽结束等） */
+      hint:'点击分支=展开/收起详情 · 点根卡=切换目标 · ＋=建分支 · 右键=对象菜单 · 拖分支/卡到月框=配月',
+      hoursEditable:false,   /* P1 画布不展示工时（工时自周度域开始） */
+      colOf:function(n){
+        return (n.kind==='probe'&&n.parent&&n.parent.kind==='probe')?1:0;
+      },
       ops:{
-        divide:function(parent,f){
-          if(depthOfNode(parent)>=2)return null;
-          return addSubtask(parent,{title:f.title,hours:f.hours!=null?f.hours:2,lvl:'top'});
+        /* 根＋=建分支；详情卡＋=按型建卡（探针/深拆，自动继承分配） */
+        divide:function(parent){
+          if(parent._vgroup)return null;
+          if(parent===data.root){
+            govBranchDialog(data.root,function(node){
+              if(node)selectForDetail(node);
+              else renderPlan();
+            });
+            return null;
+          }
+          var real=inlineReal(parent);
+          if(!real||real.abandoned||real.closed)return null;
+          /* 区卡片＋：探针区（探索/方法/目标）建探针；执行区建 Wood 交付卡 */
+          if(parent._zoneNode){
+            if(parent._zone==='execute'){govWoodDialog(real,function(){renderPlan()});return null}
+            govAddProbe(real,function(){renderPlan()});return null;
+          }
+          /* 探针：未落定=子探针；落定 T2=执行 Wood（自动继承分配）；落定 T4=引导顶层转化 */
+          if(isProbeN(real)){
+            var settled=!!(real.probe&&real.probe.settled);
+            if(!settled){govAddProbe(real,function(){renderPlan()});return null}
+            if(underT4(real)){
+              toastPlan('T4 探针只做探索——落定后不长 Wood：回顶层画布对本分支点 ➜ 转化为 T1/T2/T3 执行分支');
+              return null;
+            }
+            govWoodDialog(real,function(){renderPlan()},{lane:'exec'});
+            return null;
+          }
+          /* Wood 深拆（新卡自动继承分支已确定的月/周——分配继承） */
+          govWoodDialog(real,function(){renderPlan()});
+          return null;
         },
-        /* 交互优化：删除带子任务的目标先确认（叶子直接删，可撤销） */
         remove:function(n){
-          if(n.children&&n.children.length&&
-            !confirm('删除「'+n.title+'」及其全部子任务？'))return false;
-          removeNode(n);
+          if(n._vgroup||n._zoneNode)return false;    /* 呈现容器不可删 */
+          var real=inlineReal(n);
+          if((real.children&&real.children.length)&&
+            !confirm('删除「'+real.title+'」及其全部子任务？'))return false;
+          removeNode(real);
           return true;
         },
-        rename:function(n,t){renameNode(n,t)},
-        setHours:function(n,h){updateTask(n,{hours:h})},
+        rename:function(n,t){if(n._zoneNode)return;renameNode(inlineReal(n),t)},
+        setHours:function(n,h){updateTask(inlineReal(n),{hours:h})},
         abandon:function(n,on){
-          if(on&&!confirm('放弃「'+n.title+'」？\n将从今日清单、落果/落叶堆和逾期统计中移除；任务保留在树中，可随时恢复。'))return;
-          updateTask(n,{abandoned:!!on});
+          if(on&&!confirm('放弃「'+inlineReal(n).title+'」？\n将从今日清单、落果/落叶堆和逾期统计中移除；任务保留在树中，可随时恢复。'))return;
+          updateTask(inlineReal(n),{abandoned:!!on});
           renderPlan();
         }
       },
-      /* 画布只显示根 + 2 层；更深层级折叠保留，不撑宽画布 */
-      filter:function(n){return n.lvl!=='month'&&n.lvl!=='week'&&depthOfNode(n)<=2},
-      /* 顶级目标最多3级：主目标/二级可再分解，三级封底 */
-      canPlus:function(n){return depthOfNode(n)<2},
-      canAbandon:function(n){return n!==data.root&&n.leaf&&!n._virtualRoot&&!n._group},
+      filter:function(n){
+        if(n._inline)return true;                /* 选中分支的内联详情全部可见 */
+        if(n.lvl==='month'||n.lvl==='week')return false;
+        var d=depthOfNode(n);
+        if(d<=1)return true;
+        return false;
+      },
+      /* 画布合并（2026-11-06）：选中分支的内联详情直接接在该分支之后（同一张画布）。
+         T4 的 spawn 子分支照常显示；区容器（探索区/执行区/双域）不再显示。 */
+      virtualChildren:function(n){
+        if(selBranch&&n===selBranch&&n.parent===data.root){
+          n._collapsed=false;              /* 选中分支强制展开（防历史折叠吞掉内联详情） */
+          /* 同一渲染轮内布局与绘制必须拿到同一批虚拟节点（否则 _y/_colX 丢失，
+             详情卡全部堆在画布原点）——缓存到下一轮 renderCanvas 重建 */
+          if(_inlineCache&&_inlineCache.br===n)return _inlineCache.nodes;
+          var nodes=buildInlineDetail(n);
+          _inlineCache={br:n,nodes:nodes};
+          return nodes;
+        }
+        return n.children;
+      },
+      /* 浮动详情（2026-11-06）：一次只展开一个分支——展开分支的详情子树
+         以该分支为轴上下散开，其它分支卡不移位（分支块之间不让位） */
+      floatDetail:function(n){
+        return !!(selBranch&&n===selBranch&&n.parent===data.root);
+      },
+      canPlus:function(n){
+        if(n===data.root)return true;            /* 根＋=建分支 */
+        if(n._vgroup||n._inlineHint)return false;
+        if(n._zoneNode)return true;              /* 区卡片＋=按区建卡 */
+        var real=inlineReal(n);
+        if(!real||real.abandoned||real.closed)return false;
+        return true;                             /* 详情卡＋=按型建卡（探针/深拆） */
+      },
+      /* T4 分支尾箭头：点＝选 T1/T2/T3 创建执行分支（spawn，T4 保留为思考过程存储） */
+      tailOf:function(n){
+        if(n!==data.root&&n.parent===data.root&&n.gov&&n.gov.type==='T4'&&!n.closed)
+          return {label:'➜',title:'T4 探索完成？点此回转型（T4→T1/T2/T3，本分支原地变为执行分支）'};
+        return null;
+      },
+      onTail:function(n){govT4Spawn(n,function(){renderPlan()})},
+      canAbandon:function(n){
+        var real=inlineReal(n);
+        return n!==data.root&&!n._vgroup&&real&&!real.abandoned&&!real.closed&&
+          (!(real.children&&real.children.length)||n.kind==='probe');
+      },
       meta:canvasMeta,
-      colorOf:function(n){return n===data.root?null:colorOf(n)},
+      colorOf:function(n){return n===data.root?null:colorOf(inlineReal(n))},
       isSelected:function(n){return !!(selected&&selected.node===n)},
-      onClick:function(n){selectForDetail(n)},
-      drag:{
-        canDrag:function(n){return n!==data.root&&n.lvl!=='month'&&n.lvl!=='week'&&!n.abandoned},
-        dropSelector:'#plMonthTrack .month-card',
-        ghostText:function(n,mc){
-          return mc
-            ?(n.assignM===mc.dataset.mk
-              ?n.title+' · 已在该月'
-              :n.title+' → '+mLabel(mc.dataset.mk))
-            :'拖到月卡分配';
-        },
-        onDrop:function(n,mc){
-          if(n.assignM!==mc.dataset.mk){
-            /* 换月=干净重来：其下全部月度/周度分解与分配整体删除，只保留新月的月度分配
-               （整段操作前打一次快照，Cmd+Z 一步回到换月前） */
-            snapshot();
-            (function strip(x){
-              x.children=x.children.filter(function(c){
-                if(c.lvl==='month'||c.lvl==='week')return false;
-                c.makeup=null;               /* R8 已定：换月随删 makeup */
-                strip(c);return true});
-            })(n);
-            if(!n.children.length){n.leaf=true;n.progress=0}
-            n.assignM=null;n.assignW=null;n.assignD=null;
-            assignPeriod(n,'m',mc.dataset.mk,{noUndo:true});
+      nodeClass:function(n){
+        if(n._vgroup)return n._vcur?'dc-vcur':'dc-vold';
+        return '';
+      },
+      onClick:function(n){
+        if(n===data.root){
+          toggleTreeMenu(canvasInst&&canvasInst.elOfNode?canvasInst.elOfNode(n):null);
+          return;
+        }
+        if(n._vgroup){
+          /* 版本组＝呈现容器：点＝切到该版本（与右上版本窗同义）；
+             早期 Wood 组没有版本 id——点＝展开/收起 */
+          if(!selBranch||selBranch!==inlineReal(n))return;
+          if(n._goalId){
+            if(selBranch.goalTree&&String(selBranch.goalTree.sel||'')!==String(n._goalId)){
+              selBranch.goalTree.sel=String(n._goalId);
+              touch();
+              toastPlan('已切到 '+n._v+' —— 分支详情按该版本展开，历史版本折叠');
+              renderPlan();
+            }
+          }else{
+            selBranch._vlegacyOpen=!(selBranch._vlegacyOpen===true);
             renderPlan();
           }
+          return;
+        }
+        var real=inlineReal(n);
+        if(isProbeN(real)){
+          toggleProbeWin(real,'plCanvas',function(){renderPlan()});   /* 点探针卡＝悬浮窗（再点关闭） */
+          return;
+        }
+        /* 一级分支卡（含 T4 spawn）：点=展开/收起其内联详情（画布合并核心交互） */
+        if(n.parent===data.root||(n.parent&&n.parent.gov&&n.parent.gov.type==='T4'&&n.gov)){
+          selectForDetail(n);
+          return;
+        }
+        /* 详情里的 Wood 卡：点=折叠/展开子级（状态记真实节点，重渲染不丢） */
+        if(n.children&&n.children.length){
+          real._p1fold=!(real._p1fold===true);
+          renderPlan();
         }
       },
+      drag:{
+        /* 任何一级卡片都可拖到月框：分支=批量配月；父级卡=整包子树配月 */
+        canDrag:function(n){
+          if(n===data.root||n.abandoned||n.closed)return false;
+          if(n._vgroup)return false;
+          if(n.parent===data.root)return true;
+          /* T4 转化出来的执行子分支也能拖去月框 */
+          return !!(n.parent&&n.parent.gov&&n.parent.gov.type==='T4'&&n.gov);
+        },
+        dropSelector:'#plMonthTrack .month-card',
+        ghostText:function(n,mc){
+          return mc?(n.title+' → 批量配月 '+mLabel(mc.dataset.mk)):'拖分支到月框=批量配月';
+        },
+        onDrop:function(n,mc){batchAssignMonth(n,mc.dataset.mk)}
+      },
       reorder:{
-        canReorder:function(n){return n!==data.root},
+        canReorder:function(n){return n!==data.root&&!n._inline},
         onReorder:function(n,before,after){
           var ok=reorderSibling(n,before,after);
           if(ok)renderPlan();
@@ -656,38 +489,350 @@ function renderCanvas(){
         }
       }
     });
-  }else{
+  } else {
     canvasInst.render();
   }
+  renderProbeWin();
+  renderGoalWin();   /* T3：右上「目标版本」悬浮窗（非 T3 自动移除） */
+}
+/* T3 目标版本悬浮窗（2026-11-06）：版本列表（vN·目标·验证点），当前版高亮；
+   ＋＝出下一版（写入 branch.goalTree） */
+function renderGoalWin(){
+  var host=document.getElementById('plCanvas');
+  if(!host)return;
+  var old=host.querySelector('.pl-goalwin');
+  if(old)old.remove();
+  if(!selBranch)return;
+  var t=(selBranch.gov&&selBranch.gov.type)||'';
+  if(t!=='T3')return;
+  var gt=selBranch.goalTree||{goals:{},sel:null};
+  var cur=q.t3CurrentGoal(selBranch);   /* 与画布/月度同口径：sel 优先，缺省最高版本 */
+  var list=Object.keys(gt.goals||{}).map(function(k){var g=gt.goals[k];g._id=k;return g})
+    .sort(function(a,b){return (a.v||0)-(b.v||0)});
+  var win=document.createElement('div');
+  win.className='pl-goalwin';
+  var h='<div class="gw-head"><span class="gw-t">目标版本</span><span class="gw-add" title="出下一版（假设目标）">＋</span></div>';
+  h+=list.length?list.map(function(g){
+    return '<div class="gw-row'+(g._id===cur?' cur':'')+'" data-gid="'+g._id+'" '+
+      'title="点击＝切到该版本：分支详情按此版本展开（历史版本折叠）">'+
+      '<span class="gw-v">v'+(g.v||'?')+'</span><span class="gw-g">'+esc2(g.goal||'')+'</span>'+
+      (g.verify?'<div class="gw-sub">验证点：'+esc2(g.verify)+'</div>':'')+'</div>';
+  }).join(''):'<div class="gw-empty">（还没有目标版本——T3 增量完成后回问出 v1，或点＋直接设定）</div>';
+  win.innerHTML=h;
+  host.appendChild(win);
+  /* 探针悬浮窗与版本窗都在右上：探针窗打开时版本窗让到它左侧（不叠在一起，都能点） */
+  if(host.querySelector('.probe-pwin'))win.style.right='308px';
+  /* 版本行可点（2026-11-06）：切 goalTree.sel＝当前目标版本，画布详情随之分组展开 */
+  win.querySelectorAll('.gw-row[data-gid]').forEach(function(row){
+    row.addEventListener('click',function(e){
+      e.stopPropagation();
+      var id=row.getAttribute('data-gid');
+      if(!selBranch||!selBranch.goalTree)return;
+      if(String(selBranch.goalTree.sel||'')===String(id))return;   /* 已是当前版 */
+      var gd=selBranch.goalTree.goals[id];
+      selBranch.goalTree.sel=id;
+      touch();
+      toastPlan('已切到 v'+((gd&&gd.v)||'?')+' —— 分支详情按该版本展开，历史版本折叠');
+      renderPlan();
+    });
+  });
+  var add=win.querySelector('.gw-add');
+  if(add)add.onclick=function(){
+    inlineText('假设目标一句话（新一轮版本）',function(name){
+      if(!name)return;
+      if(!selBranch.goalTree)selBranch.goalTree={goals:{},sel:null};
+      var g=selBranch.goalTree;
+      var maxV=0;Object.keys(g.goals).forEach(function(k){maxV=Math.max(maxV,g.goals[k].v||0)});
+      var id=String(allocId());
+      g.goals[id]={v:maxV+1,goal:name,verify:'',parents:g.sel?[g.sel]:[]};
+      g.sel=id;
+      touch();
+      renderPlan();
+    });
+  };
+}
+/* 探针悬浮窗开关（plCanvas 挂载，probe-win 共用模块） */
+function isProbeN(n){return !!(n&&n.kind==='probe')}
+function inlineReal(v){return v&&v._real?v._real:v}
+/* 内联详情的虚拟卡（_real 为写口） */
+function inlineCard(real,depth,parent){
+  return {id:real.id,title:real.title,depth:depth,parent:parent,
+    children:[],leaf:!(real.children&&real.children.length),
+    lvl:real.lvl||'top',kind:real.kind,inc:real.inc,probe:real.probe,
+    hours:real.hours||0,progress:real.progress||0,
+    assignW:real.assignW,assignD:real.assignD,assignM:real.assignM,
+    goalRef:real.goalRef||null,_inline:true,_real:real};
+}
+/* 探针子树：子探针递归（更远一列）、落定后执行 Wood 跟随；试探不上画布（悬浮窗） */
+function addInlineProbeTree(vn){
+  var real=vn._real;
+  var settled=!!(real.probe&&real.probe.settled);
+  (real.children||[]).forEach(function(c){
+    if(c.abandoned||c.closed)return;
+    if(c.kind==='probe'){
+      if(settled)return;                     /* 落定＝子探针收敛（悬浮窗看历史） */
+      var vc=inlineCard(c,vn.depth+2,vn);
+      vc._collapsed=!!c._p1fold;
+      vn.children.push(vc);vn.leaf=false;
+      addInlineProbeTree(vc);
+    }else if(settled&&c.wlane==='exec'){
+      var wc=inlineCard(c,vn.depth+1,vn);    /* 执行 Wood 跟到探针之后 */
+      wc._collapsed=!!c._p1fold;
+      vn.children.push(wc);vn.leaf=false;
+      addInlineWoodTree(wc);
+    }
+    /* 试探（未落定期的内部 Wood）不上画布——悬浮窗查看 */
+  });
+}
+function addInlineWoodTree(vn){
+  (vn._real.children||[]).forEach(function(c){
+    if(c.abandoned||c.closed)return;
+    var vc=inlineCard(c,vn.depth+1,vn);
+    vc._collapsed=!!c._p1fold;
+    vn.children.push(vc);vn.leaf=false;
+    addInlineWoodTree(vc);
+  });
+}
+/* 选中分支的内联详情树（与月视图同款显示规范）：
+   T1＝Wood；T2＝探针（探索区）＋Wood（执行区）；T3＝版本组＋Wood（早期组）；
+   T4＝双域探针。无区容器（与月视图同款三要素）。 */
+function buildInlineDetail(br){
+  var out=[];
+  var t=(br.gov&&br.gov.type)||'';
+  /* 收集：区容器（T2 探索/执行、T4 方法/目标）＋直挂内容 */
+  var zones=[], probes=[], woods=[];
+  (br.children||[]).forEach(function(c){
+    if(c.abandoned||c.closed)return;
+    if(c.zone)zones.push(c);
+    else if(c.kind==='probe')probes.push(c);
+    else woods.push(c);                          /* 含遗留 spawn 子分支：以卡片呈现 */
+  });
+  /* T2/T4：先展开区卡片（其余逻辑与上一版一致）——
+     T2＝探索区→执行区；T4＝目标探索区→方法探索区 */
+  if(t==='T2'||t==='T4'){
+    var order=t==='T2'?['explore','execute']:['goal','method'];
+    order.forEach(function(zk){
+      var z=null;
+      zones.forEach(function(x){if(x.zone===zk)z=x});
+      if(z)out.push(buildZoneCard(br,z));
+    });
+    woods.forEach(function(c){
+      var vc=inlineCard(c,2,br);
+      vc._collapsed=!!c._p1fold;
+      out.push(vc);addInlineWoodTree(vc);
+    });
+    probes.forEach(function(p){
+      var vc=inlineCard(p,2,br);
+      out.push(vc);addInlineProbeTree(vc);
+    });
+    return out;
+  }
+  if(t==='T3'){
+    /* T3：按目标版本分组（2026-11-06）——当前版展开（Wood 可见），历史版折叠；
+       点右上「目标版本」窗的版本行（或版本组卡）＝切换当前版，本分支展示随之改变 */
+    var gTree=br.goalTree||{goals:{},sel:null};
+    var curGoal=q.t3CurrentGoal(br);
+    var byRef={},order=[],legacy=[];
+    woods.forEach(function(c){
+      var ref=c.goalRef;
+      if(ref&&gTree.goals&&gTree.goals[ref]){
+        if(!byRef[ref]){byRef[ref]=[];order.push(ref)}
+        byRef[ref].push(c);
+      }else legacy.push(c);
+    });
+    order.sort(function(a,b){return ((gTree.goals[a].v||0)-(gTree.goals[b].v||0))});
+    order.forEach(function(ref){
+      var gd=gTree.goals[ref];
+      var isCur=(String(ref)===curGoal);
+      var vg={id:-ref,title:'v'+(gd.v||'?')+(gd.goal?' · '+gd.goal:''),
+        depth:2,parent:br,children:[],leaf:false,lvl:br.lvl||'top',
+        _vgroup:true,_vcur:isCur,_v:'v'+(gd.v||'?'),_goalId:ref,_inline:true,_real:br};
+      vg._collapsed=!isCur;                 /* 当前版展开，历史版折叠 */
+      byRef[ref].forEach(function(c){
+        var vc=inlineCard(c,3,vg);
+        vc._vlabel='v'+(gd.v||'?');
+        vc._collapsed=!!c._p1fold;
+        vg.children.push(vc);vg.leaf=false;
+        addInlineWoodTree(vc);
+      });
+      out.push(vg);
+    });
+    if(legacy.length){
+      var lg={id:-(br.id||1)-777777,title:'早期 Wood（未标版本）',
+        depth:2,parent:br,children:[],leaf:false,lvl:br.lvl||'top',
+        _vgroup:true,_vold:true,_inline:true,_real:br};
+      lg._collapsed=!(br._vlegacyOpen===true);
+      legacy.forEach(function(c){
+        var vc=inlineCard(c,3,lg);
+        vc._collapsed=!!c._p1fold;
+        lg.children.push(vc);lg.leaf=false;
+        addInlineWoodTree(vc);
+      });
+      out.push(lg);
+    }
+    probes.forEach(function(p){
+      var vc=inlineCard(p,2,br);
+      out.push(vc);addInlineProbeTree(vc);
+    });
+    return out;
+  }
+  /* T1 及其他：Wood 在前、探针在后 */
+  woods.forEach(function(c){
+    var vc=inlineCard(c,2,br);
+    vc._collapsed=!!c._p1fold;
+    out.push(vc);addInlineWoodTree(vc);
+  });
+  probes.forEach(function(p){
+    var vc=inlineCard(p,2,br);
+    out.push(vc);addInlineProbeTree(vc);
+  });
+  return out;
+}
+/* 区卡片（T2 两区 / T4 双探索区）：呈现容器——内容在其下（探针含子树/执行 Wood） */
+function buildZoneCard(br,z){
+  var title=z.zone==='explore'?'探索区':z.zone==='execute'?'执行区':
+            z.zone==='method'?'方法探索区':z.zone==='goal'?'目标探索区':z.title;
+  var zn={id:-(+z.id),title:title,depth:2,parent:br,children:[],
+    leaf:false,lvl:br.lvl||'top',
+    _zoneNode:true,_zone:z.zone,_inline:true,_real:z};
+  (z.children||[]).forEach(function(c){
+    if(c.abandoned||c.closed)return;
+    if(c.kind==='probe'){
+      var vc=inlineCard(c,3,zn);
+      zn.children.push(vc);zn.leaf=false;
+      addInlineProbeTree(vc);
+    }else{
+      var wc=inlineCard(c,3,zn);
+      wc._collapsed=!!c._p1fold;
+      zn.children.push(wc);zn.leaf=false;
+      addInlineWoodTree(wc);
+    }
+  });
+  return zn;
+}
+
+/* 分支/父卡拖到月框＝批量配月（2026-11-06）：
+   T4 不配月；T2 只配执行区叶＋落定探针的执行 Wood；T3 只配「当前目标」下的 Wood。 */
+function batchAssignMonth(branch,mk){
+  var t=(branch.gov&&branch.gov.type)||effTypeOf(branch);
+  if(t==='T4'){toastPlan('T4 无配月——探针经「落周」进 P3（R118：落定后建子分支承载执行）');return}
+  /* T3 版本化目标：只把「当前目标」下的 Wood 配月——旧版本 Wood 保留在树上 */
+  var curGoal=null,curV=null;
+  if(t==='T3'){
+    curGoal=q.t3CurrentGoal(branch);
+    if(curGoal&&branch.goalTree&&branch.goalTree.goals[curGoal])curV=branch.goalTree.goals[curGoal].v;
+  }
+  var leaves=leavesUnder(branch).filter(function(l){
+    if(!isSched(l)||l.zone)return false;
+    if(l.kind==='probe')return false;
+    if(l.assignM||l.abandoned||l.closed)return false;
+    /* T2 探索区例外：落定探针的执行 Wood＝真实任务——跟随分支批量落月 */
+    var execOfSettled=l.wlane==='exec'&&isProbe(l.parent)&&
+      !!(l.parent.probe&&l.parent.probe.settled);
+    if(t==='T2'&&effZone(l)!=='execute'&&!execOfSettled)return false;
+    if(t==='T3'&&curGoal)return String(l.goalRef)===curGoal;
+    return true;
+  });
+  if(!leaves.length){
+    toastPlan('「'+branch.title+'」没有可配月的未排期叶'+(t==='T2'?'（T2 只配执行区叶＋落定探针的执行 Wood）':'')+
+      (t==='T3'&&curGoal?'（T3 只配当前目标 v'+(curV||'')+' 下的 Wood，旧版本保留）':''));
+    return;
+  }
+  snapshot();
+  var done=0;
+  leaves.forEach(function(l){
+    try{assignPeriod(l,'m',mk,{noUndo:true});done++}catch(e){}
+  });
+  toastPlan('已配月 '+mLabel(mk)+'：「'+branch.title+'」下 '+done+' 个未排期叶（一步可撤销）'+
+    (t==='T3'&&curGoal?'（当前目标下的 Wood；旧版本目标的 Wood 已保留）':''));
+  renderPlan();
 }
 function depthOfNode(n){var d=0;for(var x=n;x&&x.parent;x=x.parent)d++;return d}
-/* 宏观画布信息行：只显示落月标记——不展示工时（工时自周度域开始） */
-function hiddenGoalCount(n){
-  var d0=depthOfNode(n),c=0;
-  (function w(x,d){
-    (x.children||[]).forEach(function(ch){
-      if(ch.lvl==='month'||ch.lvl==='week')return;
-      if(d+1>2)c++;
-      w(ch,d+1);
-    });
-  })(n,d0);
-  return c;
-}
 function canvasMeta(n){
-  var months={};
-  leavesUnder(n).forEach(function(l){if(l.assignM)months[l.assignM]=1});
-  var keys=Object.keys(months).sort();
-  var dot='<span class="pl-mdot" style="background:'+colorOf(n)+'"></span>';
-  var hidden=(depthOfNode(n)===2)?hiddenGoalCount(n):0;
-  return dot+(keys.length
-    ?'<span style="color:var(--lx-accent,#8B96F8)">'+keys.map(mLabel).join(' · ')+'</span>'
-    :'<span style="color:var(--bd-text-3,#6E7689)">未分配</span>')+
-    (hidden?'<span class="pl-deep-badge" title="更深层级已折叠，数据保留">更深层级 ×'+hidden+'</span>':'');
+  /* 分支卡：类型徽标＋月份派生标记；内联详情卡：工时/版本/落周信息 */
+  var real=inlineReal(n);
+  var months=branchMonths(real);
+  var dot='<span class="pl-mdot" style="background:'+colorOf(real)+'"></span>';
+  var h=dot+govBadge(real);
+  if(n._inline){
+    if(n._vgroup)
+      return (n.children.length+' 项'+(n._vold?' · 早期 Wood':(n._vcur?' · 当前目标':' · 历史版本'))+
+        (n._collapsed?' · 点击展开':''));
+    if(n._zoneNode)
+      return (n.children.length+' 项'+(n._zone==='execute'?' · 照 T1 管':n._zone==='explore'?' · 只探索':' · 只探针'));
+    if(n.kind==='probe'){
+      var pr=n.probe||{};
+      var st=pr.settled?(pr.settled.outcome==='continue'?'已落定（继续）':'已落定（放弃）'):'探索中';
+      var subs=0;(n.children||[]).forEach(function(c){if(c.kind==='probe')subs++});
+      return st+' · 买'+(pr.buy==='goal'?'目标':'方法')+(subs?' · 子探针×'+subs:'');
+    }
+    var hrs=(n.hours||0)+'h';
+    if(n._vlabel)h+=n._vlabel+' · ';
+    if(n.assignD)h+=' · '+n.assignD.slice(5);
+    else if(n.assignW)h+=' · '+weekLabel(today().m,n.assignW);
+    h=hrs+h;
+    return h;
+  }
+  /* 分支卡：T3 标当前目标版本（切版本后这里跟着变） */
+  if(real.gov&&real.gov.type==='T3'){
+    var cg=q.t3CurrentGoal(real);
+    if(cg&&real.goalTree&&real.goalTree.goals[cg])
+      h+='<span class="pl-vcur">v'+(real.goalTree.goals[cg].v||'?')+'</span> · ';
+  }
+  if(months.length)h+='<span style="color:var(--lx-accent,#8B96F8)">'+months.map(mLabel).join(' · ')+'</span>';
+  else h+='<span style="color:var(--bd-text-3,#6E7689)">未配月</span>';
+  return h;
 }
+
 function selectForDetail(n){
-  var mk=n.assignM||(leavesUnder(n).filter(function(l){return l.assignM})[0]||{}).assignM||null;
-  selected={node:n,mk:mk};
-  renderMonths();renderCanvas();renderDetail();
+  /* 画布合并（2026-11-06）：选中分支＝其详情以内联子树接在该分支之后（同一张画布）；
+     切换选中时旧分支自动收起（_collapsed 折叠态记真实节点）。
+     〔锚定 2026-11-06〕展开/收起时**分支卡的屏幕位置不动**：先记下它的视口中心，
+     重排（内容变高会导致整体重新居中）后按该点回填滚动；展开后若详情超出视口，
+     先缩放到能看全分支子树，再回填——画面不跳，且全部任务/探针块都在视野内。 */
+  var el0=canvasInst&&canvasInst.elOfNode?canvasInst.elOfNode(n):null;
+  var r0=el0?el0.getBoundingClientRect():null;
+  selected={node:n};
+  if(selBranch&&selBranch!==n)selBranch._collapsed=true;
+  selBranch=(selBranch===n)?null:n;
+  if(selBranch)selBranch._collapsed=false;
+  renderCanvas();
+  if(!canvasInst)return;
+  if(r0){
+    anchorNode(n,r0.left+r0.width/2,r0.top+r0.height/2);
+  }
+}
+/* 把节点中心钉回屏幕点 (px,py)——按当前实际位置做平移补偿（与布局/缩放无关） */
+function anchorNode(n,px,py){
+  var el=canvasInst&&canvasInst.elOfNode?canvasInst.elOfNode(n):null;
+  var se=document.querySelector('#plCanvas .dc-scroll');
+  if(!el||!se)return;
+  var r=el.getBoundingClientRect();
+  se.scrollLeft+=(r.left+r.width/2)-px;
+  se.scrollTop+=(r.top+r.height/2)-py;
+}
+var selBranch=null;   /* 当前展开内联详情的分支 */
+var _inlineCache=null;/* 内联详情虚拟节点缓存：{br,nodes}——同一渲染轮布局/绘制共用 */
+/* 右键对象菜单（操作与对象绑定）：画布与下探画布共用；
+   右键拖动=画布平移——位移>6px 不弹菜单。 */
+var _rightDown=null;
+function bindCtxMenu(){
+  if(elPlan._ctxBound)return;elPlan._ctxBound=true;
+  elPlan.addEventListener('pointerdown',function(e){
+    if(e.button===2)_rightDown={x:e.clientX,y:e.clientY};
+  },true);
+  elPlan.addEventListener('contextmenu',function(e){
+    var nd=e.target.closest?e.target.closest('.dc-node'):null;
+    if(!nd)return;
+    e.preventDefault();
+    if(_rightDown&&(Math.abs(e.clientX-_rightDown.x)+Math.abs(e.clientY-_rightDown.y))>6)return;
+    var n=canvasInst&&canvasInst.nodeOfEl?canvasInst.nodeOfEl(e.target):null;
+    if(!n||n._vgroup||n._zoneNode||n.__v)return;
+    var real=inlineReal(n);
+    if(!real||real===data.root||real.zone)return;
+    e.stopPropagation();
+    govContextMenu(real,e.clientX,e.clientY,function(){renderPlan()});
+  },true);
 }
 export function nodeById(id){
   var r=null;
@@ -710,16 +855,9 @@ export function inline(el,cur,done,isN){
   };
 }
 function bindPlanGlobal(){
-  /* 点输入框和＋以外收起新建框 */
-  document.addEventListener('pointerdown',function(ev){
-    if(state.view!=='plan')return;
-    if(ev.target.closest('.cc-newrow,.cn-plus'))return;
-    if(mvAddActive()&&(!getSelected()||!getSelected().node))cancelMvAdd()
-  },true);
   document.addEventListener('keydown',function(e){
     if(state.view!=='plan'||e.key!=='Escape')return;
-    if(e.target.tagName==='INPUT')return;
-    if(cancelMvAdd())return;
-    if(selected){selected=null;renderPlan()}
+    if(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA')return;
+    if(selected){setSelected(null);renderPlan()}
   });
 }

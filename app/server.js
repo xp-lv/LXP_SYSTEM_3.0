@@ -87,8 +87,41 @@ app.get('/api/health', (req, res) => {
   res.json({ ok: true, time: Date.now() });
 });
 
+/* ── 服务端滚动备份：每次 PUT 前保留旧 data.json，最多 20 份 ── */
+const BACKUP_DIR = path.join(DATA_DIR, 'backup');
+function backupData(doc) {
+  try {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const stamp = new Date(doc.savedAt || Date.now()).toISOString().replace(/[:.]/g, '-');
+    const file = path.join(BACKUP_DIR, 'data-' + stamp + '.json');
+    if (!fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify(doc));
+    const list = fs.readdirSync(BACKUP_DIR)
+      .filter(f => /^data-.*\.json$/.test(f)).sort();
+    while (list.length > 20) {
+      const old = list.shift();
+      try { fs.unlinkSync(path.join(BACKUP_DIR, old)); } catch (_) {}
+    }
+  } catch (e) {
+    console.warn('[backup]', e.message);
+  }
+}
+
+/* ── API：轻量版本号（实时同步轮询用，不传整包） ── */
+app.get('/api/meta', auth, (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    if (!fs.existsSync(DATA_FILE)) return res.json({ savedAt: null });
+    const doc = JSON.parse(fs.readFileSync(DATA_FILE, 'utf-8'));
+    res.json({ savedAt: doc.savedAt || null });
+  } catch (e) {
+    console.error('[api/meta]', e.message);
+    res.status(500).json({ error: 'read_failed' });
+  }
+});
+
 /* ── API：读取数据 ── */
 app.get('/api/data', auth, (req, res) => {
+  res.set('Cache-Control', 'no-store');
   try {
     if (!fs.existsSync(DATA_FILE)) {
       return res.json({ data: null, savedAt: null });
@@ -104,14 +137,17 @@ app.get('/api/data', auth, (req, res) => {
 
 /* ── API：写入数据（整包替换，带乐观锁） ── */
 app.put('/api/data', auth, (req, res) => {
+  res.set('Cache-Control', 'no-store');
   try {
     const { data, baseVersion } = req.body;
-    if (!data || data.schema !== 2) {
+    /* R82/H4：v2 兼容 v3（治理扩展为可选字段），更高版本拒收 */
+    if (!data || (data.schema !== 2 && data.schema !== 3)) {
       return res.status(400).json({ error: 'invalid_schema' });
     }
+    let current = null;
     /* 乐观锁：baseVersion 非空且服务端更新 → 冲突（防多设备互相覆盖） */
     if (fs.existsSync(DATA_FILE)) {
-      const current = JSON.parse(fs.readFileSync(DATA_FILE, 'utf-8'));
+      current = JSON.parse(fs.readFileSync(DATA_FILE, 'utf-8'));
       if (baseVersion != null && current.savedAt > baseVersion) {
         return res.status(409).json({
           error: 'conflict',
@@ -120,6 +156,7 @@ app.put('/api/data', auth, (req, res) => {
         });
       }
     }
+    if (current) backupData(current);
     data.savedAt = Date.now();
     /* 原子写入：先写临时文件再 rename（防半写） */
     const tmp = DATA_FILE + '.tmp';

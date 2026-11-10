@@ -7,6 +7,8 @@ import {planetGroup,planetLinks} from './planet.js';
 import {pickNode} from './interact.js';
 import {getIslands} from './world.js';
 import {updateCard} from './ui.js';
+import {updateArchiveButtons} from './archive-button.js';
+import {CUR_PAN} from './cursors.js';
 import {stepEnv} from './demo/env.js';
 import {stepValley} from './demo/valley.js';
 import {stepFloatingIslands} from './demo/floatingIsland.js';
@@ -47,7 +49,7 @@ export function frame(){
   stepGoal(dt,t);                                 /* ez-tree：断梢红光呼吸（同节奏） */
   if(state.mode==='tree'){
     const n=state.hoverLock||pickNode();
-    if(n!==state.hovered){state.hovered=n;renderer.domElement.style.cursor=n?'pointer':'grab'}
+    if(n!==state.hovered){state.hovered=n;renderer.domElement.style.cursor=n?'default':CUR_PAN}
     if(frameNo%3===0)drawMap();
   }else{
     /* 星球模式：展开动画 + 轨道公转 + 标签贴球 + 连线呼吸 + 悬停 */
@@ -89,7 +91,7 @@ export function frame(){
       }
     }
     const n=state.hoverLock||pickNode();
-    if(n!==state.hovered){state.hovered=n;renderer.domElement.style.cursor=n?'pointer':'grab'}
+    if(n!==state.hovered){state.hovered=n;renderer.domElement.style.cursor=n?'default':CUR_PAN}
     /* 弧形连线：贝塞尔弓形 + 悬停组缓动点亮 */
     const LINK_SEG=12;
     for(const g of planetLinks){
@@ -121,6 +123,7 @@ export function frame(){
   }
   updateIslandFx(t,dt);
   updateCard();
+  updateArchiveButtons();
   frameNo++;
   renderer.render(scene,camera)}
 

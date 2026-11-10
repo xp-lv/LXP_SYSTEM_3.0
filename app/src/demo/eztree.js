@@ -9,12 +9,13 @@
    三态语言 v5（《02.4》红光/粉花/金叶——与大纲"断梢/细枝"口径 1:1）：
    开放粉花 = 已落日至日（assignD / makeup，真正进入执行轨道）；
    红光断梢 = 其余未完成叶——未分解、仅月度、以及**仅排到周但未落日**（assignW 不算落日）；
-   金叶 = 已完成（保留枝干，金叶只做完成标记，不折叠枝形） */
+   金叶 = 已完成（保留枝干，金叶只做完成标记，不折叠枝形）；
+          冠层金叶与枝梢金叶共用同一张金叶贴图/暖白 tint，并带微弱呼吸金光 */
 
 import THREE from '../three.js';
 import {isOverdue,today} from '../calendar.js';
 import { prepareSpec } from '../../../ez-tree/src/lxp/adapter.js';
-import { buildDecor } from '../../../ez-tree/src/lxp/decor.js';
+import { buildDecor, getGoldLeafTexture } from '../../../ez-tree/src/lxp/decor.js';
 import { Tree } from '../../../ez-tree/src/lib/tree.js';
 import TreeOptions from '../../../ez-tree/src/lib/options.js';
 
@@ -101,6 +102,10 @@ export function stepEzTree(tG) {
     b.spr.material.opacity = b.op * (.9 + .1 * w);
     b.spr.scale.setScalar((b.glowScale || b.r * 4.2) * (1 + w * .06));
   }
+  /* 金叶微弱呼吸：整棵树的完成枝一起明暗，幅度克制 */
+  if (_goldLeafMat) {
+    _goldLeafMat.emissiveIntensity = .20 + .06 * Math.sin(tG * 1.1);
+  }
 }
 
 export function onBarkReady(cb) {
@@ -113,9 +118,11 @@ function getBarkMat() { return barkMat; }
 
 /* ---------- P0 冠层补全：装饰小枝 + 实例化叶片 ----------
    task 模式的骨架只有任务枝、没有叶子，视觉上像光杆。这里在骨架之上补一层
-   “非任务”的冠层：沿枝段撒绿色叶片、在侧枝中后段生细枝。冠层不进入
-   pickMeshes（不改变任务拾取），只负责树冠体量与剪影；三态标记仍是唯一状态语言。 */
-let _leafMat = null, _leafTex = null;
+   “非任务”的冠层：主干保持光杆，叶片挂在侧枝生出的装饰小枝梢上；内膛少叶、
+   冠层往外推，避免树冠变成实心绿团。完成任务所在枝的叶片转金（与金叶标记同色系），
+   未完成枝保持绿色。冠层不进入 pickMeshes（不改变任务拾取），
+   只负责树冠体量与剪影；三态标记仍是唯一状态语言。 */
+let _leafMat = null, _leafTex = null, _goldLeafMat = null;
 function makeLeafTexture() {
   const cv = document.createElement('canvas');
   cv.width = cv.height = 64;
@@ -155,6 +162,18 @@ function ensureLeafMat() {
   });
   _leafMat.userData.shared = true;
   return _leafMat;
+}
+/* 冠层金叶：与枝梢金叶共用 decor.js 的金叶贴图，只换材质和暖白染色。
+   低强度自发光 + stepEzTree 里的缓慢呼吸，让完成枝有微弱的金光。 */
+function ensureGoldLeafMat() {
+  if (_goldLeafMat) return _goldLeafMat;
+  _goldLeafMat = new THREE.MeshStandardMaterial({
+    map: getGoldLeafTexture(), alphaTest: .45, side: THREE.DoubleSide,
+    roughness: .82, metalness: .04, color: 0xffffff,
+    emissive: new THREE.Color(0x5A3C0C).convertSRGBToLinear(), emissiveIntensity: .20,
+  });
+  _goldLeafMat.userData.shared = true;
+  return _goldLeafMat;
 }
 /* 折叠叶：沿中脉做浅 V 折，不再用两片 90° 交叉平面——
    交叉叶近景会形成贯穿的 X 形自穿模；折叠叶有体积但不自交。 */
@@ -197,76 +216,121 @@ function canopyRng(seed) {
   };
 }
 const CANOPY_GREENS = [0x355c2c, 0x3f6a34, 0x4f7a3a, 0x5f8a42, 0x6f9a4e, 0x2f5228];
+/* 金叶贴图自带金渐变，实例色只做暖白微差——与枝梢金叶 sprite 的 tint 完全对齐 */
+const CANOPY_GOLD_TINTS = [0xFFFFFF, 0xFFF0C0, 0xFFE2A0, 0xFFF6DE];
 function buildCanopy(branches, opts) {
   if (!branches || !branches.length) return null;
   const rng = canopyRng((opts && opts.seed) || 1);
   const distant = !!(opts && opts.distant);
-  const density = distant ? .85 : 1;
   const clear = (opts && opts.clear) || [];
+  const doneIds = (opts && opts.done) || null;
+  const isDoneBranch = function (taskId) {
+    if (!doneIds || taskId == null) return false;
+    return doneIds.has(String(taskId).split('#')[0]);
+  };
   const twigs = [], leaves = [];
   const dummy = new THREE.Object3D();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(), perp = new THREE.Vector3(), dir = new THREE.Vector3();
   const Y = new THREE.Vector3(0, 1, 0);
+  /* 冠幅半径：内膛（靠近树轴）少叶，避免树冠中心变成实心绿团 */
+  let crownR = 0;
+  for (const br of branches) {
+    for (const sec of br.sections || []) {
+      crownR = Math.max(crownR, Math.hypot(sec.origin.x, sec.origin.z));
+    }
+  }
+  const innerR = crownR * .17;
   for (let bi = 0; bi < branches.length; bi++) {
+    /* 主干只做结构：现实里叶子长在细枝上，不直接长在主干上 */
+    if (bi === 0) continue;
     const br = branches[bi], secs = br.sections;
     if (!secs || secs.length < 2) continue;
-    const isTrunk = bi === 0;
-    const baseT = isTrunk ? .55 : .30;
-    const stride = isTrunk ? 2 : 1;
-    for (let si = Math.floor((secs.length - 1) * baseT); si < secs.length; si += stride) {
+    const gold = isDoneBranch(br.taskId);
+    const palette = gold ? CANOPY_GOLD_TINTS : CANOPY_GREENS;
+    const baseT = .35;      /* 枝基留空，叶片从枝中段开始 */
+    const stride = 2;       /* 隔段挂叶：冠层留出空气和负空间 */
+    const start = Math.round((secs.length - 1) * baseT);
+    for (let si = start; si < secs.length; si += stride) {
       const sec = secs[si];
+      if (Math.hypot(sec.origin.x, sec.origin.z) < innerR) continue;
       up.set(0, 1, 0).applyEuler(sec.orientation).normalize();
       perp.set(1, 0, 0).cross(up);
       if (perp.lengthSq() < 1e-4) perp.set(0, 0, 1);
       perp.normalize();
-      /* 叶片簇：非任务，仅给树冠体量 */
-      if (rng() < density) {
+      /* 叶片簇：非任务，仅给树冠体量；短任务枝上的叶子大多会被标记净空剔掉，
+         真正的冠层体量交给下面“装饰小枝”的梢叶。 */
+      if (rng() < .50) {
         const nLeaf = distant
-          ? (2 + (rng() < .5 ? 1 : 0))
-          : (2 + (rng() < .55 ? 1 : 0) + (rng() < .35 ? 1 : 0));
+          ? (2 + (rng() < .40 ? 1 : 0))
+          : (2 + (rng() < .35 ? 1 : 0));
         for (let li = 0; li < nLeaf; li++) {
           const az = rng() * Math.PI * 2;
           const size = (distant ? .13 : .11) + rng() * .08;
           const off = perp.clone().applyAxisAngle(up, az)
-            .multiplyScalar(sec.radius * 1.15 + size * .55 + rng() * .05);
+            .multiplyScalar(sec.radius * 1.15 + size * .75 + rng() * .06);
           const pos = sec.origin.clone().add(off);
+          /* 往外推一点：叶片形成外冠壳，而不是全挤在枝骨架里 */
+          const rad = Math.hypot(pos.x, pos.z);
+          if (rad > 1e-4) {
+            const push = .015 + rng() * .03;
+            pos.x += pos.x / rad * push;
+            pos.z += pos.z / rad * push;
+          }
           if (!canopyClear(pos, size, clear)) continue;
           leaves.push({
             pos: pos,
             rot: [(rng() - .5) * 1.5, rng() * Math.PI * 2, (rng() - .5) * 1.2],
             size: size,
-            color: CANOPY_GREENS[Math.floor(rng() * CANOPY_GREENS.length)],
+            color: palette[Math.floor(rng() * palette.length)],
+            gold: gold,
           });
         }
       }
-      /* 装饰小枝：激活树多、远景树少量；主干不长 */
-      if (!isTrunk && sec.radius > .012 &&
-          si >= Math.floor(secs.length * .45) && rng() < (distant ? .12 : .33)) {
-        dir.copy(perp).applyAxisAngle(up, rng() * Math.PI * 2)
-          .multiplyScalar(.9).addScaledVector(up, .35);
-        dir.y -= .12;
-        dir.normalize();
-        const len = (distant ? .13 : .16) + rng() * (distant ? .14 : .2);
-        const rad = Math.max(.008, Math.min(sec.radius * .45, .034));
-        twigs.push({ pos: sec.origin.clone().addScaledVector(dir, len * .5), dir: dir.clone(), len: len, rad: rad });
-        /* 枝梢补几片叶 */
-        const tip = sec.origin.clone().addScaledVector(dir, len);
-        const tipLeaves = distant ? 2 : 3;
-        for (let li = 0; li < tipLeaves; li++) {
-          const size = .10 + rng() * .08;
-          const off = perp.clone().applyAxisAngle(up, rng() * Math.PI * 2)
-            .multiplyScalar(rad * 1.2 + size * .55 + rng() * .04)
-            .addScaledVector(dir, rng() * .04);
-          const pos = tip.clone().add(off);
-          if (!canopyClear(pos, size, clear)) continue;
-          leaves.push({
-            pos: pos,
-            rot: [(rng() - .5) * 1.5, rng() * Math.PI * 2, (rng() - .5) * 1.2],
-            size: size,
-            color: CANOPY_GREENS[Math.floor(rng() * CANOPY_GREENS.length)],
-          });
+    }
+    /* 装饰小枝：从枝中段往外斜生，梢部远离任务标记净空区，
+       叶片挂在小枝梢上——这才是“叶长在细枝上”的自然形态。 */
+    for (let si = Math.max(1, Math.floor((secs.length - 1) * .35)); si < secs.length; si++) {
+      const sec = secs[si];
+      if (Math.hypot(sec.origin.x, sec.origin.z) < innerR * .8) continue;
+      up.set(0, 1, 0).applyEuler(sec.orientation).normalize();
+      perp.set(1, 0, 0).cross(up);
+      if (perp.lengthSq() < 1e-4) perp.set(0, 0, 1);
+      perp.normalize();
+      if (sec.radius < .010 || rng() >= (distant ? .28 : .35)) continue;
+      dir.copy(perp).applyAxisAngle(up, rng() * Math.PI * 2)
+        .multiplyScalar(.95).addScaledVector(up, .28);
+      dir.y -= .10;
+      dir.normalize();
+      const len = (distant ? .18 : .24) + rng() * (distant ? .16 : .22);
+      const rad = Math.max(.008, Math.min(sec.radius * .45, .034));
+      twigs.push({ pos: sec.origin.clone().addScaledVector(dir, len * .5), dir: dir.clone(), len: len, rad: rad });
+      /* 枝梢叶片围绕小枝轴散开 */
+      const tip = sec.origin.clone().addScaledVector(dir, len);
+      const tp = new THREE.Vector3(1, 0, 0).cross(dir);
+      if (tp.lengthSq() < 1e-4) tp.set(0, 0, 1);
+      tp.normalize();
+      const tipLeaves = distant ? (3 + (rng() < .35 ? 1 : 0)) : (4 + (rng() < .35 ? 1 : 0));
+      for (let li = 0; li < tipLeaves; li++) {
+        const size = .10 + rng() * .08;
+        const off = tp.clone().applyAxisAngle(dir, rng() * Math.PI * 2)
+          .multiplyScalar(rad * 1.2 + size * .80 + rng() * .05)
+          .addScaledVector(dir, rng() * .05);
+        const pos = tip.clone().add(off);
+        const rl = Math.hypot(pos.x, pos.z);
+        if (rl > 1e-4) {
+          const push = .01 + rng() * .025;
+          pos.x += pos.x / rl * push;
+          pos.z += pos.z / rl * push;
         }
+        if (!canopyClear(pos, size, clear)) continue;
+        leaves.push({
+          pos: pos,
+          rot: [(rng() - .5) * 1.5, rng() * Math.PI * 2, (rng() - .5) * 1.2],
+          size: size,
+          color: palette[Math.floor(rng() * palette.length)],
+          gold: gold,
+        });
       }
     }
   }
@@ -293,23 +357,28 @@ function buildCanopy(branches, opts) {
     group.add(mesh);
   }
   if (leaves.length) {
-    const geo = makeFoldedLeafGeometry();
-    const mesh = new THREE.InstancedMesh(geo, ensureLeafMat(), leaves.length);
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    mesh.frustumCulled = false;
-    const col = new THREE.Color();
-    leaves.forEach(function (l, i) {
-      dummy.position.copy(l.pos);
-      dummy.rotation.set(l.rot[0], l.rot[1], l.rot[2]);
-      dummy.scale.set(l.size * 1.25, l.size, l.size);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-      mesh.setColorAt(i, col.set(l.color).convertSRGBToLinear());
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    group.add(mesh);
+    const addLeafMesh = function (list, mat) {
+      if (!list.length) return;
+      const geo = makeFoldedLeafGeometry();
+      const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.frustumCulled = false;
+      const col = new THREE.Color();
+      list.forEach(function (l, i) {
+        dummy.position.copy(l.pos);
+        dummy.rotation.set(l.rot[0], l.rot[1], l.rot[2]);
+        dummy.scale.set(l.size * 1.25, l.size, l.size);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        mesh.setColorAt(i, col.set(l.color).convertSRGBToLinear());
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      group.add(mesh);
+    };
+    addLeafMesh(leaves.filter(function (l) { return !l.gold; }), ensureLeafMat());
+    addLeafMesh(leaves.filter(function (l) { return l.gold; }), ensureGoldLeafMat());
   }
   return group;
 }
@@ -343,6 +412,22 @@ export function buildEzTreeApp(appRoot, seed, H, base, opts = {}) {
     idToApp.set(String(n.id), n);
     (n.children || []).forEach(walk);
   })(appRoot);
+
+  /* 完成状态 → 该枝的冠层叶转金：叶子看自身 progress，容器看整棵子树是否全完成 */
+  const doneIds = new Set();
+  const doneMemo = new Map();
+  function nodeDone(n) {
+    if (doneMemo.has(n)) return doneMemo.get(n);
+    const kids = n.children || [];
+    const done = kids.length
+      ? (kids.every(nodeDone) || (n.progress || 0) >= 1)
+      : (n.progress || 0) >= 1;
+    doneMemo.set(n, done);
+    return done;
+  }
+  for (const [id, n] of idToApp) {
+    if (n && nodeDone(n)) doneIds.add(id);
+  }
 
   /* 网格：激活树逐枝（可拾取），远景合并 */
   const meshes = [];
@@ -391,7 +476,7 @@ export function buildEzTreeApp(appRoot, seed, H, base, opts = {}) {
     clear.push({ x: c.origin.x, y: c.origin.y, z: c.origin.z, r: Math.max(.10, c.radius * 2.0) });
   });
   const canopy = buildCanopy(tree.skeleton.branches, {
-    seed: seed, distant: !!opts.distant, clear: clear,
+    seed: seed, distant: !!opts.distant, clear: clear, done: doneIds,
   });
   if (canopy) inner.add(canopy);
 

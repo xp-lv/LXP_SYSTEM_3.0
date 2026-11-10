@@ -30,7 +30,7 @@
         'pointer-events:auto;box-shadow:0 12px 40px rgba(0,0,0,.5)';
       b.textContent=msg;
       var x=document.createElement('span');
-      x.textContent=' ×';x.style.cssText='cursor:pointer;color:#B99B5E;margin-left:10px';
+      x.textContent=' ×';x.style.cssText='cursor:default;color:#B99B5E;margin-left:10px';
       b.appendChild(x);
       x.onclick=function(){stack.splice(stack.indexOf(msg),1);b.remove()};
       ensure().appendChild(b)}

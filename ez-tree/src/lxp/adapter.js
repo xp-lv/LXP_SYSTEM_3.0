@@ -175,7 +175,7 @@ export function pathToTip(spec) {
    老兄弟挂点永不移动（只追加不挪位）；越靠后的侧枝越贴近端头（丛生端头）。 */
 export function attachT(i, depth = 0) {
   if (i === 0) return 0.93;
-  const spread = 0.36 - 0.03 * Math.min(depth, 4); // P1：首侧枝下移、侧枝带更开；深层略抱端
+  const spread = 0.38 - 0.03 * Math.min(depth, 4); // P2：首侧枝再下移、侧枝带更开；深层略抱端
   return ATTACH_END - spread * Math.pow(0.6, i - 1);
 }
 

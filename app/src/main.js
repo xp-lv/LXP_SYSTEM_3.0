@@ -3,31 +3,53 @@ import {state,data} from './state.js';
 import {fixAspect,renderer} from './scene.js';
 import {resetCam} from './camera.js';
 import {animate} from './loop.js';
-import {initWorld,onTreeChanged,autoArchive,exportDoc,getTrees} from './world.js';
+import {initWorld,onTreeChanged,exportDoc,getTrees} from './world.js';
 import {rebuild} from './tree.js';
 import {onRender,setWorldRef} from './mutations.js';
 import * as worldMod from './world.js';
-import {setSelected} from './planner.js';
+import {setSelected,renderPlan} from './planner.js';
 import {renderWeek} from './weekview.js';
-import {initViews} from './views.js';
+import {setWeek} from './period.js';
+import {initViews,refreshCurrentView,showView} from './views.js';
+import {initAsciiSea} from './ascii-sea.js';
 import {store} from './store.js';
 import * as persist from './persistence.js';
 import {initDemoPanels} from './demo/panels.js';
 import {initTodayStage} from './today.js';
+import {initScrollbars} from './scrollbars.js';
+import {initArchiveButtons,refreshArchiveButtons} from './archive-button.js';
 import {setIdSalt} from './data.js';
 
 /* ================= 启动装配（main.js） ================= */
-/* 云端同步 v2：拉取 + 推送（乐观锁）+ 定期拉取（多设备同步） */
+/* 云端同步 v4：全量双向同步 + 三向合并 + 实时应用 */
 let _pushOnChange = null;
+let _syncMod = null;
+
+/* 把合并后的完整文档应用回当前页面（不刷新页面）。
+   sync.js 保证进入这里前已备份本地旧档；这里只做反序列化、导入和视图重绘。 */
+function applySyncedDoc(doc) {
+  const live = persist.importJSON(JSON.stringify(doc));
+  if (!live) return false;
+  worldMod.importDoc(live);
+  try { persist.writeDoc(worldMod.exportDoc()); } catch (e) {
+    console.warn('[sync:write]', e.message);
+  }
+  try { refreshCurrentView(); } catch (e) {
+    console.warn('[sync:view]', e.message);
+  }
+  try { refreshArchiveButtons(); } catch (e) {}
+  return true;
+}
 
 import('./sync.js')
   .then(function(sync) {
+    _syncMod = sync;
+    sync.setDocApplier(applySyncedDoc);
     return sync.pullOnBoot().then(function(r) {
       if (r && r.hasCloud) {
-        console.log('[sync] 云端数据已' + (r.replaced ? '覆盖本地' : '保留（本地更新）'));
+        console.log('[sync] 云端数据已' + (r.replaced ? '合并到本地' : '保留（本地更新）'));
       }
       _pushOnChange = sync.pushOnChange;
-      sync.startPeriodicPull();       /* 每 5 秒检查其他设备的更新 */
     });
   })
   .catch(function(e) {
@@ -35,6 +57,10 @@ import('./sync.js')
   })
   .finally(function() {
     boot();
+    if (_syncMod) {
+      _syncMod.setDocExporter(worldMod.exportDoc);
+      _syncMod.startPeriodicPull();   /* boot 完成后再开始实时拉取 */
+    }
   });
 
 function boot(){
@@ -62,8 +88,25 @@ try{
   resetCam();
   initViews();                                  // 视图路由（世界/宏观/周/今日）
   initDemoPanels();                             // 信息面板：选择框/大纲/时段
-  store.on('data',function(){                   // 变更 → 自动归档 → 自动存档（A6）
-    try{autoArchive()}catch(e){}
+  initScrollbars();                             // 统一自绘悬浮滚动条
+  initArchiveButtons();                         // 树顶手动归档按钮
+  initAsciiSea();                               // ASCII 海饰层（货船/码头 + 返回竞速艇）
+  window.addEventListener('deco-back',function(){  // 竞速艇返回按钮：月度→宏观、周度→月度
+    if(state.view==='month')showView('plan');
+    else if(state.view==='week')showView('month');
+  });
+  window.addEventListener('deco-week',function(e){  // 月度货船＝周：点船进该周（与点周云团同义）
+    var wk=e.detail&&e.detail.wk;
+    if(!wk)return;
+    setWeek(wk);
+    showView('week');
+  });
+  /* 鲨鱼鱼塘（P1 背景，装饰件）：动态导入 + 失败仅告警，同 sync.js 的可选模块模式 */
+  document.body.classList.add('ocean-on');
+  import('./ocean.js')
+    .then(function(o){o.initOcean()})
+    .catch(function(e){console.warn('[ocean]',e.message)});
+  store.on('data',function(){                   // 变更 → 自动存档（归档改为用户手动）
     persist.writeDoc(exportDoc());
     if(_pushOnChange)_pushOnChange(exportDoc);  // 云端同步（防抖 2s；离线时跳过）
   });
@@ -119,6 +162,7 @@ try{
         if(!doc){alert('备份文件校验失败（非本系统存档）');return}
         w.importDoc(doc);
         try{persist.writeDoc(w.exportDoc())}catch(e){}
+        try{refreshArchiveButtons()}catch(e){}
         alert('备份已导入');
       });
     };

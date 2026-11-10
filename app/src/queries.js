@@ -2,7 +2,8 @@
  * @file 查询层（选择器）——派生集合的唯一口径
  * 全部纯函数，入参显式传 root/roots，node 可单测。
  */
-import {effM,effW,effD,weekKeyOf,weekDays,parse} from './calendar.js';
+import {effTimeline,weekDays} from './calendar.js';
+import {isTerminal,isProbe} from './governance.js';
 
 /** @typedef {{id:number,title:string,depth:number,parent:Node|null,children:Node[],leaf?:boolean,hours?:number,lvl?:string,assignM?:string,assignW?:string,assignD?:string,planned?:boolean,progress?:number,overdue?:boolean,abandoned?:boolean,makeup?:string,order?:number,checklist?:Array<{t:string,done:boolean}>,ph?:string}} Node */
 
@@ -27,6 +28,13 @@ export function leavesUnder(n){
 export function treeLeaves(root){
   if(!root)return[];return leavesUnder(root)}
 
+/** 整树是否“结束”：所有叶子已完成或已放弃。
+ *  归档按钮只在这种情况下出现；空树不算完成。 */
+export function isTreeComplete(root){
+  const ls=treeLeaves(root);
+  return ls.length>0 && ls.every(l=>l.progress>=1||l.abandoned);
+}
+
 /**
  * @param {Node} n
  * @returns {Node|null}
@@ -45,12 +53,110 @@ export function monthTopEntries(root,mk){
   if(!root)return[];
   var out=[];
   (function w(n){n.children.forEach(function(c){
-    if(c.abandoned)return;
+    if(c.abandoned||c.closed)return;   /* R73：已关闭分支不进分配区 */
     if(c.lvl!=='month'&&c.lvl!=='week'){
       if(c.assignM===mk)out.push(c);
       if(c.children.length)w(c);
     }
   })})(root);
+  return out;
+}
+
+/**
+ * P2 月度全任务视图的数据骨架（2026-11-06 · 三要素版，纯函数可单测）。
+ * 月度页面只呈现三样：①分支名＋型 ②分支下的 Wood 任务 ③探针＋探针下的 Wood。
+ * 口径：
+ *  - 本月条目 = 排期主体卡型（task/probe/increment，缺省=task）且 assignM===mk 且非终态
+ *    ——**含探针**（R95 探针可排期）；区容器（探索区/执行区/方法探针/目标探针）**不进月视图**；
+ *  - 探针条目的子树（子探针＋Wood）由 probeSubtree 取，不按 assignM 过滤（探针内部=本月投入）；
+ *  - 已被祖先条目（已分配探针）包含的条目不重复成卡（去重）；
+ *  - 组内排序：Wood 在前、探针在后（对应 P2 §3.2 三要素枚举）。
+ * @returns {Array<{branch:Node, self:boolean, cards:Node[]}>}
+ */
+export function monthPlanTree(root,mk){
+  if(!root)return[];
+  /* 月度条目按卡型判定（任务/探针/增量；缺省=任务）——不用 isSched：
+     探针带子探针/尝试后不是叶子，但仍是本月的排期单元（R95 的本意是卡型可排期）。 */
+  var isCardKind=function(n){
+    return n.kind==null||n.kind==='task'||n.kind==='probe'||n.kind==='increment';
+  };
+  var isEntry=function(n){
+    return isCardKind(n)&&n.assignM===mk&&!n.abandoned&&!n.closed&&!isTerminal(n);
+  };
+  /* 分组锚点=与 P1 顶层画布同口径的分支：一级分支 ＋ T4 spawn 出的执行子分支 */
+  var isBranchAnchor=function(c){
+    if(c.zone||c.lvl==='month'||c.lvl==='week')return false;
+    if(c.parent===root)return true;
+    return !!(c.parent&&c.parent.gov&&c.parent.gov.type==='T4'&&c.gov);
+  };
+  /* ① 收集本月条目 ＋ 分支锚点 ＋ 是否已被祖先条目包含 */
+  var found=[];
+  var hasExecInMonth=function(p){
+    return (p.children||[]).some(function(x){
+      return x.kind!=='probe'&&x.wlane==='exec'&&
+        !x.abandoned&&!x.closed&&x.assignM===mk;
+    });
+  };
+  (function w(n,branch,inEntry){
+    (n.children||[]).forEach(function(c){
+      if(c.abandoned||c.closed)return;
+      var b=isBranchAnchor(c)?c:branch;
+      var mine=isEntry(c);
+      /* 落定探针的执行 Wood＝真实任务（2026-11-06）：Wood 落了月的，
+         探针作为容器隐式进月视图——带着它的 Wood 呈现（否则真实任务没有着落） */
+      if(!mine&&!inEntry&&isProbe(c)&&c.probe&&c.probe.settled&&hasExecInMonth(c)){
+        mine=true;
+      }
+      if(mine&&!inEntry)found.push({node:c,branch:b});
+      /* month/week 层级的子树属于落周/落日作用域——不再下穿（节点本身仍算条目） */
+      if(c.children&&c.children.length&&c.lvl!=='month'&&c.lvl!=='week')w(c,b,inEntry||mine);
+    });
+  })(root,null,false);
+  /* ② 分支分组；分支自身被分配（空壳）也成组 */
+  var byBranch=new Map();
+  found.forEach(function(f){
+    var key=f.branch||f.node;
+    if(!byBranch.has(key))byBranch.set(key,{branch:key,cards:[],self:false});
+    var g=byBranch.get(key);
+    if(f.node===f.branch){g.self=true;return}   /* 分支自身=本月条目（空壳分支）：组即卡 */
+    g.cards.push(f.node);
+  });
+  /* ③ 组内排序：Wood 在前、探针在后 */
+  byBranch.forEach(function(g){
+    g.cards.sort(function(a,b){
+      return ((a.kind==='probe')?1:0)-((b.kind==='probe')?1:0);
+    });
+  });
+  return Array.from(byBranch.values());
+}
+
+/** T3 当前目标 id（2026-11-06）：goalTree.sel 优先；缺省取最高版本 v 的目标。
+ *  分支拖月＝只配「当前目标」下的 Wood（goalRef 相符），旧版本 Wood 保留。
+ *  返回**字符串 id**（goalTree.goals 的键口径）——goalRef/sel 在数据里可能是数字，
+ *  调用方一律 String(ref)===curGoal 比较，避免 5 vs "5" 造成的"当前版高亮丢失"。 */
+export function t3CurrentGoal(branch){
+  const gt=branch&&branch.goalTree;
+  if(!gt||!gt.goals)return null;
+  if(gt.sel!=null&&gt.goals[gt.sel])return String(gt.sel);
+  let best=null;
+  Object.keys(gt.goals).forEach(function(id){
+    const g=gt.goals[id];
+    if(!best||((g.v||0)>(gt.goals[best].v||0)))best=id;
+  });
+  return best;
+}
+
+/** 探针的活跃子树（子探针＋Wood，递归；跳过终态）——月视图里挂在探针卡下。
+ *  month/week 层级的后代仍显示（探针内部=本月投入），只是不再下穿。 */
+export function probeSubtree(probe){
+  var out=[];
+  (function w(n){
+    (n.children||[]).forEach(function(c){
+      if(c.abandoned||c.closed)return;
+      out.push(c);
+      if(c.lvl!=='month'&&c.lvl!=='week')w(c);
+    });
+  })(probe||{children:[]});
   return out;
 }
 
@@ -63,7 +169,7 @@ export function monthLeafSum(t,mk){
   var s=0;
   (function w(n){n.children.forEach(function(c){
     if(c.children.length)w(c);
-    else if(c.lvl==='month'&&c.assignM===mk&&!c.abandoned)s+=c.hours||0;
+    else if(c.lvl==='month'&&c.assignM===mk&&!c.abandoned&&!isTerminal(c))s+=c.hours||0;
   })})(t);
   return s;
 }
@@ -77,7 +183,7 @@ export function countMonthLeaves(t,mk){
   var c=0;
   (function w(n){n.children.forEach(function(x){
     if(x.children.length)w(x);
-    else if(x.lvl==='month'&&x.assignM===mk&&!x.abandoned)c++;
+    else if(x.lvl==='month'&&x.assignM===mk&&!x.abandoned&&!isTerminal(x))c++;
   })})(t);
   return c;
 }
@@ -96,7 +202,7 @@ export function monthLoad(root,mk){
   });
   (function w2(n){n.children.forEach(function(c){
     if(c.children.length)w2(c);
-    else if(c.lvl==='month'&&c.assignM===mk&&!c.abandoned){
+    else if(c.lvl==='month'&&c.assignM===mk&&!c.abandoned&&!isTerminal(c)){
       var t=nearestTop(c);
       if(!(t&&t!==root&&t.assignM===mk))s+=c.hours||0;
     }
@@ -140,7 +246,8 @@ export function pendingOverdue(roots,dayKey){
   var out=[];
   roots.forEach(function(root){
     treeLeaves(root).forEach(function(l){
-      var d=effD(l);
+      if(isTerminal(l))return;         /* R73：终态子树剔除 */
+      var d=effTimeline(l).day;
       if(d&&d<dayKey&&!l.overdue&&!l.abandoned&&l.progress<1)
         out.push(l);
     });
@@ -173,10 +280,10 @@ export function allLeaves(roots){
 export function weekLeaves(roots,wk){
   var out=[];
   allLeaves(roots).forEach(function(l){
-    if(l.abandoned)return;
-    if(l.lvl!=='month'&&l.lvl!=='week')return;
-    if(effW(l)===wk){out.push(l);return}
-    if(l.makeup&&weekKeyOf(parse(l.makeup))===wk)out.push(l);
+    if(isTerminal(l))return;           /* R73：终态子树剔除 */
+    /* 口径＝有效时间线命中本周（effTimeline 沿父链取 assignW/assignD）；
+       不按创建层级过滤——P1 建的卡（lvl=top）落周/落日同样是本周的活 */
+    if(effTimeline(l).week===wk)out.push(l);
   });
   return out;
 }
@@ -193,14 +300,14 @@ export function dayItems(roots,dayKey,temps){
   var out=[];
   /* R17 展示层：归属按有效日 makeup||assignD（单日归属，不双列） */
   allLeaves(roots).forEach(function(l){
-    if(l.abandoned)return;
-    var d=l.makeup||effD(l);
+    if(isTerminal(l))return;           /* R73：终态子树剔除 */
+    var d=effTimeline(l).day;
     if(d===dayKey)out.push(l);
   });
   /* 临时任务支持子级：只按叶子落日 */
   allLeaves(temps||[]).forEach(function(t){
     if(t.abandoned)return;
-    if((t.makeup||t.assignD)===dayKey)out.push(t)});
+    if((effTimeline(t).day)===dayKey)out.push(t)});
   return out;
 }
 
@@ -217,16 +324,16 @@ export function dayItems(roots,dayKey,temps){
 export function fallenFruits(roots,temps,weekKey,dayKey){
   var out=[];
   allLeaves(roots).forEach(function(l){
-    if(l.abandoned)return;
-    var d=l.makeup||effD(l);
+    if(isTerminal(l))return;           /* R73：终态子树剔除 */
+    var tl=effTimeline(l),d=tl.day;
     if(!d||l.progress>=1)return;
-    if(weekKeyOf(parse(d))===weekKey&&d<dayKey)out.push(l);
+    if(tl.week===weekKey&&d<dayKey)out.push(l);
   });
   allLeaves(temps||[]).forEach(function(t){
     if(t.abandoned)return;
-    var d=t.makeup||t.assignD;
+    var tl=effTimeline(t),d=tl.day;
     if(!d||t.progress>=1)return;
-    if(weekKeyOf(parse(d))===weekKey&&d<dayKey)out.push(t);
+    if(tl.week===weekKey&&d<dayKey)out.push(t);
   });
   return out;
 }
@@ -245,13 +352,14 @@ export function fallenFruits(roots,temps,weekKey,dayKey){
 export function leafPile(roots,temps,weekStart,dayKey){
   var valid=function(n){
     if(n.progress>=1||n.abandoned)return false;
-    if(n.makeup&&n.makeup>=weekStart)return false;   /* 有效补点：不落地 */
-    var day=effD(n);
-    if(day)return day<weekStart;                     /* R21：日级历史欠账 */
+    if(isTerminal(n))return false;     /* R73：终态子树不计欠账 */
+    if(isProbe(n))return false;        /* 探针豁免债务口径：投入滑移中性（AI-DOC/11 M10），
+                                          超期未落定以"探索投入·待落定"单独呈现（today 消费） */
+    var tl=effTimeline(n);
+    if(tl.day)return tl.day<weekStart;               /* R21：日级历史欠账（补点已包含） */
     /* R58：没有有效日，但有效周已经是历史周 */
-    var wk=effW(n);
-    if(!wk)return false;
-    var ws=weekDays(weekKeyOf(parse(wk)))[0];
+    if(!tl.week)return false;
+    var ws=weekDays(tl.week)[0];
     return ws<weekStart;
   };
   var out=allLeaves(roots).filter(valid);

@@ -1,14 +1,14 @@
 import THREE from './three.js';
 import {scene,camera} from './scene.js';
-import {effM,effW,effD,weekLabel,dayLabel,monthOf} from './calendar.js';
+import {effTimeline,weekLabel,dayLabel,monthOf} from './calendar.js';
 import {state,data,planetPick,planetNodes} from './state.js';
 import {COL,RINGCSS,SKIN} from './config.js';
 import {clamp,trunc,fmtH} from './utils.js';
 import {sph,sphGoal,tgt,tgtGoal} from './camera.js';
 import {treeGroup} from './tree.js';
 import {renderCrumb} from './ui.js';
-import {applyChrome} from './views.js';
-import {setHoverLock,setSelected} from './selection.js';        // 循环依赖：仅运行期调用
+import {applyChrome} from './router.js';
+import {hubRegister,hubCall} from './hub.js';
 
 /* ================= 星球模式（右键枝干进入，原星球方案视觉） ================= */
 export const planetGroup=new THREE.Group();planetGroup.visible=false;scene.add(planetGroup);
@@ -199,13 +199,14 @@ export function enterPlanet(node){       // 右键枝干：推进→压暗→星
   });
 }
 
+hubRegister('exitPlanet',exitPlanet);   /* 供 ui/selection 晚绑定调用 */
 export function exitPlanet(){            // 返回树模式：收拢→压暗→还原
   if(state.mode!=='planet')return;
   state.mode='tree';
   fader(1,function(){
     planetGroup.visible=false;clearPlanet();
     treeGroup.visible=true;planetStars.visible=false;try{applyChrome(state.view)}catch(e){}
-    setHoverLock(null);state.hovered=null;setSelected(null);
+    hubCall('setHoverLock',null);state.hovered=null;hubCall('setSelected',null);
     if(state.savedPose){sph.r=state.savedPose.r;sphGoal.r=state.savedPose.r;
       sph.t=state.savedPose.t;sphGoal.t=state.savedPose.t;
       sph.p=state.savedPose.p;sphGoal.p=state.savedPose.p;
@@ -228,7 +229,11 @@ function periodTitle(level,key){
 function makePeriodRoot(level,key){
   const leaves=[];
   (function w(n){if(n.leaf)leaves.push(n);n.children.forEach(w)})(data.root);
-  const match=level==='month'?effM:level==='week'?effW:effD;
+  const match=level==='month'
+    ?l=>effTimeline(l).month
+    :level==='week'
+      ?l=>effTimeline(l).week
+      :l=>effTimeline(l).day;
   const sel=leaves.filter(l=>match(l)===key);
   if(!sel.length)return null;
   const groups=new Map();

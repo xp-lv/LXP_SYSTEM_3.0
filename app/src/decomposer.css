@@ -1,0 +1,160 @@
+/* decomposer 样式（P5 收口：从运行时注入迁入静态样式表） */
+/* 色彩全部走宿主页面的 --lx-* token（带独立运行回退值），与《UI设计规范》同源 */
+.dc-scroll{overflow:hidden;height:100%;position:relative;
+  border-radius:0;                                      /* 画板即画布：不再套圆角卡片框 */
+  background-color:var(--bd-canvas,#0F1218);            /* 画板底：平色 + 细点阵 */
+  background-image:radial-gradient(circle,rgba(255,255,255,.05) 1px,transparent 1.2px);
+  background-size:24px 24px;cursor:var(--cur-pan,default);touch-action:none}
+.dc-scroll.panning{cursor:var(--cur-pan,default)}
+.dc-canvas{position:relative}
+.dc-svg{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
+.dc-svg path{fill:none;stroke-width:1;stroke-linecap:round;stroke-linejoin:round;
+  transition:stroke .15s,stroke-opacity .15s,stroke-width .15s}
+.dc-svg path.hl{stroke:var(--bd-accent,#8B96F8)!important;stroke-opacity:.95!important;stroke-width:2!important}
+.dc-node{position:absolute;transform:translateY(-50%);
+  /* 极简定稿（同 ascii-blocks-proposal）：每卡一张 5px 像素底纹 canvas + 文字，
+     无边框/无实底/无阴影，尺寸随内容 */
+  border:0;border-radius:8px;padding:14px;user-select:none;z-index:2;
+  cursor:var(--cur-task, default);
+  box-shadow:none;
+  transition:box-shadow .15s,transform .15s;max-width:214px;min-width:64px}
+.dc-node .dc-mos{position:absolute;inset:0;width:100%;height:100%;display:block;
+  pointer-events:none;z-index:0;border-radius:inherit;
+  image-rendering:pixelated;
+  -webkit-mask-image:radial-gradient(140% 150% at 50% 50%,#000 58%,transparent 100%);
+  mask-image:radial-gradient(140% 150% at 50% 50%,#000 58%,transparent 100%);
+  transition:filter .15s}
+.dc-node:hover .dc-mos{filter:brightness(1.18)}
+.dc-node:hover{transform:translateY(calc(-50% - 1px))}
+.dc-node.sel{box-shadow:0 0 0 1px color-mix(in srgb,var(--dc-c,#8B96F8) 55%,transparent),
+  0 0 18px color-mix(in srgb,var(--dc-c,#8B96F8) 22%,transparent)}
+.dc-node.dragging{opacity:.55;z-index:6}
+/* 探针：同一形式，只去掉圆角 → 纯矩形（与任务块靠外形区分） */
+.dc-node.dc-probe{border-radius:0}
+.dc-node.dc-probe .n-name{color:#E3CFF5}
+/* T3 版本组：当前版微亮、历史版弱化（通过底纹亮度） */
+.dc-node.dc-vcur .dc-mos{filter:brightness(1.2)}
+.dc-node.dc-vold{opacity:.72}
+/* 探针内部的小型试探块：小一号、弱化（不再用虚线框） */
+.dc-node.dc-mini{max-width:160px;padding:10px;opacity:.88}
+.dc-node.dc-mini .n-name{font-size:11px;font-weight:500;max-width:118px;color:var(--bd-text-2,#A7AEC0)}
+.dc-node.dc-mini .n-meta{font-size:8.5px;margin-top:2px}
+.dc-node.dc-mini .n-plus{font-size:12px}
+.dc-node .n-name{position:relative;z-index:1;font-size:12.5px;font-weight:600;color:var(--bd-text,#E9ECF4);line-height:1.4;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:166px;cursor:inherit}
+.dc-node .n-meta{position:relative;z-index:1;font-size:9.5px;font-weight:500;color:var(--bd-text-3,#6E7689);margin-top:3px;
+  line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  max-width:166px}
+.dc-node .n-meta .sum{font-weight:500}
+.dc-node .n-meta .hz{color:var(--bd-accent,#8B96F8);cursor:default;padding:1px 3px;border-radius:4px}
+.dc-node .n-meta .hz:hover{background:rgba(139,150,248,.10)}
+.dc-node.root{padding:14px 18px}
+.dc-node.root .n-name{font-size:13.5px;color:var(--bd-text,#E9ECF4);max-width:176px}
+/* 虚拟根（“10月”“本周”）= 流程图起点 */
+.dc-node.dc-virtual{border-radius:8px;padding:10px 16px}
+.dc-node.dc-virtual .n-name{max-width:190px}
+.dc-node .n-plus{position:absolute;right:2px;top:50%;transform:translateY(-50%);
+  width:auto;height:auto;border:0;background:none;border-radius:0;
+  color:rgba(220,226,240,0);font:600 13px/1 Consolas,monospace;padding:4px 6px;
+  text-align:center;cursor:default;z-index:3;user-select:none;
+  transition:color .12s}
+.dc-node:hover .n-plus,.dc-node.sel .n-plus{color:rgba(220,226,240,.72)}
+.dc-node .n-plus:hover{color:#fff}
+/* 卡片尾箭头（宿主自定义动作，如 T4→选 T1-T3） */
+.dc-node .n-tail{position:absolute;right:2px;top:50%;transform:translateY(-50%);
+  width:auto;height:auto;border:0;background:none;border-radius:0;
+  color:rgba(76,195,138,0);font:600 13px/1 Consolas,monospace;padding:4px 6px;
+  text-align:center;cursor:default;z-index:3;user-select:none;
+  transition:color .12s}
+.dc-node:hover .n-tail,.dc-node.sel .n-tail{color:rgba(76,195,138,.85)}
+.dc-node .n-tail:hover{color:#fff}
+/* 层级折叠：默认 3 级，更深收起——第 3 层卡后悬浮毛玻璃按钮（一键展开整棵剩余子树），
+   点画布空白收束（收起全部展开）。展开的任务照常可分解。 */
+.dc-node .n-exp{display:none;position:absolute;left:-9px;top:50%;transform:translateY(-50%);
+  padding:4px 12px;border-radius:999px;
+  background:rgba(22,27,38,.42);
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  border:1px solid rgba(139,150,248,.5);color:var(--bd-accent,#8B96F8);
+  font-size:10px;cursor:default;z-index:3;white-space:nowrap;user-select:none;
+  box-shadow:0 4px 18px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.06)}
+.dc-node:hover .n-exp,.dc-node.sel .n-exp{display:block}
+.dc-node .n-exp:hover{background:rgba(139,150,248,.22);border-color:var(--bd-accent,#8B96F8)}
+/* 探针 Wood 巷道：收束线（落定分界）与 Wood＋ 虚拟节点 */
+.dc-node.dc-divider{background:transparent;border:0;box-shadow:none;padding:2px 8px;max-width:260px}
+.dc-node.dc-divider .n-name{font-size:9.5px;color:var(--lx-ph-green,#4CC38A);letter-spacing:.05em;
+  max-width:260px;cursor:default}
+.dc-node.dc-divider::before{content:'';position:absolute;left:-40px;right:-40px;top:50%;
+  height:0;border-top:1.5px solid rgba(76,195,138,.5);z-index:-1}
+.dc-node.dc-woodplus{border:1px dashed var(--bd-accent,#8B96F8);color:var(--bd-accent,#8B96F8);
+  background:transparent;cursor:default}
+.dc-node.dc-woodplus .n-name{color:var(--bd-accent,#8B96F8);font-size:11px;cursor:default}
+.dc-node.dc-woodplus:hover{background:rgba(139,150,248,.10)}
+.dc-node .n-dot{position:absolute;right:5px;top:5px;width:6px;height:6px;border-radius:50%;
+  background:#FF5A4E;pointer-events:none}   /* 宿主 badge：未落日红点 */
+/* 宿主警示徽标：逾期未重新排期（红色感叹号，压在卡片右上角外沿） */
+.dc-node .n-alert{position:absolute;right:-8px;top:-8px;width:17px;height:17px;border-radius:50%;
+  background:#F5222D;color:#fff;font:800 11px/17px -apple-system,'Segoe UI',sans-serif;
+  text-align:center;z-index:4;pointer-events:none;
+  box-shadow:0 0 0 2px var(--bd-surface,#151922),0 2px 8px rgba(245,34,45,.5)}
+/* 已完成：左上角大拇指徽标（周/月/宏观画布通用） */
+.dc-node .n-done{position:absolute;left:-9px;top:-9px;width:20px;height:20px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;font-size:12px;line-height:1;
+  background:var(--bd-surface,#151922);border:1px solid rgba(76,195,138,.6);
+  box-shadow:0 0 0 2px var(--bd-surface,#151922),0 2px 8px rgba(76,195,138,.35);
+  z-index:4;pointer-events:none}
+/* 已放弃：降透明度 + 名称划线 */
+.dc-node.abandoned{opacity:.5}
+.dc-node.abandoned:hover{opacity:.82}
+.dc-node.abandoned .n-name{text-decoration:line-through;color:var(--bd-text-3,#6E7689)}
+/* 断梢：未落日叶子的残桩形态（虚线右缘 + 红色断口） */
+.dc-node.broken-tip{border-right:2px dashed rgba(255,90,74,.55)}
+.dc-node.broken-tip::after{content:'';position:absolute;right:-9px;top:50%;transform:translateY(-50%);
+  width:9px;height:2px;border-radius:1px;
+  background:repeating-linear-gradient(90deg,#FF5A4E 0 2px,transparent 2px 4px);
+  box-shadow:0 0 6px rgba(255,90,74,.3);pointer-events:none}
+.dc-newrow{position:absolute;transform:translateY(-50%);z-index:2}
+.dc-newrow input{background:var(--bd-surface-3,#11151C);border:1px solid var(--bd-line,rgba(255,255,255,.10));
+  border-radius:var(--bd-r-node,10px);color:var(--bd-text,#E9ECF4);padding:7px 11px;font-size:12px;
+  font-family:inherit;outline:none;width:164px}
+.dc-newrow input:focus{border-color:var(--bd-accent,#8B96F8)}
+.dc-newrow .nr-hint{position:absolute;left:0;top:100%;font-size:9.5px;
+  color:var(--bd-text-3,#6E7689);margin-top:4px;white-space:nowrap}
+.dc-hint{position:absolute;bottom:8px;left:0;right:0;text-align:center;
+  font-size:10px;color:var(--bd-text-3,#6E7689);pointer-events:none;z-index:1}
+.dc-input{background:var(--bd-surface-3,#11151C);border:1px solid var(--bd-line,rgba(255,255,255,.10));
+  border-radius:6px;
+  color:var(--bd-text,#E9ECF4);padding:2px 6px;font-size:12px;font-family:inherit;outline:none}
+.dc-input:focus{border-color:var(--bd-accent,#8B96F8)}
+.dc-ghost{position:fixed;z-index:999;pointer-events:none;display:none;
+  background:var(--bd-surface-2,#1A1F2A);border:1px solid var(--bd-accent,#8B96F8);
+  border-radius:8px;padding:6px 11px;
+  font-size:11px;color:var(--bd-text,#E9ECF4);box-shadow:var(--bd-shadow-float,0 12px 32px rgba(0,0,0,.45));white-space:nowrap}
+.dc-ghost.bad{border-color:var(--lx-danger,#E5696F);color:var(--lx-danger,#E5696F)}
+.dc-drop-in{outline:2px dashed var(--bd-accent,#8B96F8);outline-offset:2px}
+body.dc-dragging,body.dc-dragging *{cursor:var(--cur-drag, default)!important}
+/* 同级排序插入线：两端小圆点，像飞书画板的连接锚点 */
+.dc-insert{position:absolute;height:2px;border-radius:2px;background:var(--bd-accent,#8B96F8);
+  z-index:5;pointer-events:none;box-shadow:0 0 0 2px rgba(15,18,24,.45)}
+.dc-insert::before,.dc-insert::after{content:'';position:absolute;top:50%;width:7px;height:7px;
+  border-radius:50%;background:var(--bd-accent,#8B96F8);transform:translateY(-50%)}
+.dc-insert::before{left:-3px}.dc-insert::after{right:-3px}
+/* ---- 泳道模式：二级节点=泳道（浅色分组容器 + 左缘色带 + 无框头部） ---- */
+.dc-lane-bg{position:absolute;left:16px;border-radius:var(--bd-r-zone,12px);z-index:0;
+  background:color-mix(in srgb,var(--cc,#8B96F8) 6%,transparent);
+  border:1px solid color-mix(in srgb,var(--cc,#8B96F8) 18%,transparent);
+  border-left:2px solid var(--cc,#8B96F8)}
+.dc-node.dc-lane{background:none;border:none;box-shadow:none;padding:0;max-width:290px;
+  display:flex;align-items:baseline;gap:8px}
+.dc-node.dc-lane:hover{border-color:transparent;box-shadow:none}
+.dc-node.dc-lane .n-name{font-size:13px;font-weight:600;max-width:196px}
+.dc-node.dc-lane .n-name::before{content:'';display:inline-block;width:7px;height:7px;
+  border-radius:50%;background:var(--cc,#8B96F8);margin-right:8px}
+.dc-node.dc-lane .n-meta{margin:0;white-space:nowrap;color:var(--bd-text-3,#6E7689)}
+.dc-node.dc-lane.sel .n-name{color:var(--bd-text,#E9ECF4)}
+/* 紧凑三层树（宏观画布/月度详情）：只允许根 + 2 层。环宽与主样式一致 */
+.dc-compact .dc-node{max-width:190px;padding:12px}
+.dc-compact .dc-node .n-name{max-width:158px;font-size:12px}
+.dc-compact .dc-node.root .n-name{max-width:150px;font-size:13px}
+.dc-compact .dc-node .n-meta{font-size:9.5px;max-width:158px}
+.dc-compact .dc-node .n-plus{font-size:12px}
+.dc-compact .dc-node.dc-virtual{padding:9px 16px}

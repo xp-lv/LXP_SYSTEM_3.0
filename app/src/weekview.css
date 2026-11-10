@@ -1,0 +1,116 @@
+/* weekview 样式（P5 收口：从运行时注入迁入静态样式表） */
+#viewWeek .wk-canvas{position:relative;height:100%;overflow:hidden;display:flex;flex-direction:column}
+/* 头部 v2：导航胶囊 | 标题+状态徽章 | 动作区（唯一主按钮）——三区主次分明 */
+#viewWeek .wk-head{flex:none;display:flex;align-items:center;gap:16px;padding:14px 20px 12px;
+  border-bottom:1px solid var(--bd-line,rgba(255,255,255,.10))}
+#viewWeek .wk-nav{display:inline-flex;gap:0;padding:2px;border-radius:8px;
+  background:var(--bd-surface-2,#1A1F2A);border:1px solid var(--bd-line,rgba(255,255,255,.10));overflow:hidden}
+#viewWeek .wk-title{font-size:16px;font-weight:600;color:var(--bd-text,#E9ECF4);letter-spacing:-.015em}
+#viewWeek .wk-sub{font-size:10.5px;color:var(--bd-text-3,#6E7689);margin-top:2px}
+#viewWeek .wk-chip{font-size:9.5px;font-weight:600;border-radius:999px;padding:2px 8px;margin-left:9px;
+  vertical-align:2px;letter-spacing:.05em}
+#viewWeek .wk-chip.cur{color:#7EBA68;border:1px solid rgba(126,186,104,.4);background:transparent}
+#viewWeek .wk-chip.ro{color:var(--lx-warn,#D9A13E);border:1px solid rgba(217,161,62,.35);
+  background:transparent}
+#viewWeek .wk-actions{margin-left:auto;display:flex;gap:8px;align-items:center;flex:none}
+/* ---- 周度条（头部内联：日期范围右侧平铺，可横向滚动 · §7.0 v2） ---- */
+#viewWeek .wk-weeks{display:flex;gap:5px;align-items:center;min-width:0;flex:0 1 auto;
+  margin-left:4px;padding:2px 0;
+  overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+#viewWeek .wk-weeks::-webkit-scrollbar{display:none}
+.wk-wb{flex:none;height:24px;min-width:40px;padding:0 8px;border-radius:999px;
+  display:flex;align-items:center;justify-content:center;gap:4px;
+  background:var(--bd-surface,#151922);border:1px solid var(--bd-line,rgba(255,255,255,.10));
+  color:var(--bd-text-3,#6E7689);font-size:9.5px;letter-spacing:.02em;cursor:default;
+  user-select:none;white-space:nowrap;
+  transition:border-color .15s,color .15s,background .15s,transform .12s}
+.wk-wb:hover{border-color:var(--bd-line-strong,rgba(255,255,255,.18));color:var(--bd-text)}
+.wk-wb.cur-week{border-color:rgba(126,186,104,.45);color:#7EBA68}
+.wk-wb.sel{border-color:var(--bd-accent,#8B96F8);background:rgba(139,150,248,.10);color:var(--bd-text,#E9ECF4);
+  box-shadow:none}
+.wk-wb .wb-m{font-size:8px;color:var(--bd-text-3,#6E7689);letter-spacing:.06em}
+.wk-wb.mstart{margin-left:7px}
+.wk-wb.mstart:first-child{margin-left:0}
+#viewWeek .wk-head button{height:28px;padding:0 12px;font-size:11px;background:transparent;
+  border:1px solid var(--bd-line,rgba(255,255,255,.10));color:var(--bd-text-2,#A7AEC0);border-radius:8px;
+  cursor:default;font-family:inherit;transition:all .15s;white-space:nowrap;flex:none}
+#viewWeek .wk-head button:hover{border-color:var(--bd-line-strong,rgba(255,255,255,.18));color:var(--bd-text)}
+#viewWeek .wk-head button:disabled{opacity:.35;cursor:not-allowed}
+#viewWeek .wk-nav button{border-color:transparent;background:transparent;height:24px;width:30px;padding:0;
+  border-radius:6px;color:var(--bd-text-2,#A7AEC0)}
+#viewWeek .wk-nav button:hover{background:rgba(255,255,255,.05);border-color:transparent;color:var(--bd-text)}
+#viewWeek .wk-head .wk-primary{background:var(--lx-accent-deep,#5A63E8);color:#F6F7FF;
+  border-color:transparent;box-shadow:none;font-weight:600}
+#viewWeek .wk-head .wk-primary:hover{filter:brightness(1.12);color:#fff;border-color:transparent}
+/* ---- ◀▶/周度条联动质感（§7.0 v3）：标题按行进方向滑入，画布/泡泡淡入，选中胶囊涟漪 ---- */
+@keyframes wkInR{from{opacity:0;transform:translateX(16px)}}
+@keyframes wkInL{from{opacity:0;transform:translateX(-16px)}}
+@keyframes wkFade{from{opacity:0}}
+@keyframes wkSelRip{from{box-shadow:0 0 0 0 rgba(139,150,248,.45)}}
+#viewWeek .wk-go-r .wk-tblock{animation:wkInR .34s var(--lx-m-out,cubic-bezier(.22,1,.36,1))}
+#viewWeek .wk-go-l .wk-tblock{animation:wkInL .34s var(--lx-m-out,cubic-bezier(.22,1,.36,1))}
+#viewWeek .wk-go-r .wk-dc,#viewWeek .wk-go-l .wk-dc{animation:wkFade .26s ease}
+#viewWeek .wk-go-r .wk-bubbles,#viewWeek .wk-go-l .wk-bubbles{animation:wkFade .26s ease .05s}
+.wk-wb.sel{animation:wkSelRip .5s var(--lx-m-out,cubic-bezier(.22,1,.36,1))}
+#viewWeek .wk-dc{flex:1;min-height:0;position:relative}
+/* 底部滚动条细淡化：不横切码头群 */
+#viewWeek .wk-dc .dc-scroll{scrollbar-width:thin;scrollbar-color:rgba(139,150,248,.22) transparent}
+#viewWeek .wk-dc .dc-scroll::-webkit-scrollbar{width:5px;height:5px}
+#viewWeek .wk-dc .dc-scroll::-webkit-scrollbar-thumb{background:rgba(139,150,248,.18);border-radius:3px}
+#viewWeek .wk-dc .dc-scroll::-webkit-scrollbar-track{background:transparent}
+body.ocean-on #viewWeek .wk-dc .dc-scroll{scrollbar-width:none}
+body.ocean-on #viewWeek .wk-dc .dc-scroll::-webkit-scrollbar{display:none}
+#viewWeek .wk-dc .dc-node.need-h{animation:wkNeed .5s ease 2}
+@keyframes wkNeed{50%{border-color:var(--lx-warn,#D9A13E);box-shadow:0 0 0 3px rgba(217,161,62,.15)}}
+#viewWeek .wk-bubbles{flex:none;display:flex;justify-content:center;gap:14px;
+  padding:8px 20px 16px;border-top:1px solid var(--bd-line);position:relative;
+  overflow-x:auto;overflow-y:hidden;scrollbar-width:none}   /* 周度条上收后泡泡=末行 */
+#viewWeek .wk-bubbles::-webkit-scrollbar{display:none}
+
+/* 日分配：连续日期列（飞书时间轴/看板语言），替代底部圆形水泡 */
+#viewWeek .wk-daywrap{flex:none;border-top:1px solid var(--bd-line);padding:8px 20px 12px;position:relative;background:transparent}
+#viewWeek .wk-dayhead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px}
+#viewWeek .wk-daylabel{font-size:9px;font-weight:650;letter-spacing:.14em;color:var(--bd-text-3);display:flex;align-items:center;gap:6px}
+#viewWeek .wk-daylabel::before{content:'';width:5px;height:5px;border-radius:50%;background:var(--lx-ph-sprout);flex:none}
+#viewWeek .wk-dayhint{font-size:8.5px;color:var(--bd-text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#viewWeek .wk-dayrail{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(96px,1fr);
+  height:clamp(104px,13vh,138px);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;
+  background:var(--bd-canvas)}
+#viewWeek .wk-dayrail::-webkit-scrollbar{display:none}
+#viewWeek .wk-day{position:relative;min-width:0;display:flex;flex-direction:column;
+  padding:7px 9px;border-right:1px solid var(--bd-line);cursor:default;background:transparent;
+  transition:background .16s}
+#viewWeek .wk-day:last-child{border-right:0}
+#viewWeek .wk-day:hover{background:rgba(255,255,255,.022)}
+#viewWeek .wk-day.today{background:rgba(217,196,106,.045);box-shadow:inset 0 2px 0 rgba(217,196,106,.55)}
+#viewWeek .wk-day.over .wk-dayload b{color:var(--lx-danger)}
+#viewWeek .wk-daytop{display:flex;align-items:baseline;gap:5px;min-width:0}
+#viewWeek .wk-dw{font-size:8.5px;color:var(--bd-text-3);letter-spacing:.04em;white-space:nowrap}
+#viewWeek .wk-dd{font-size:15px;font-weight:650;color:var(--bd-text);letter-spacing:-.02em;line-height:1.1}
+#viewWeek .wk-todaytag{font-size:8px;color:var(--lx-ph-yellow);white-space:nowrap}
+#viewWeek .wk-dayload{display:flex;justify-content:space-between;gap:4px;align-items:baseline;
+  font-size:8.5px;color:var(--bd-text-3);margin-top:2px;font-variant-numeric:tabular-nums}
+#viewWeek .wk-dayload b{font-size:9.5px;color:var(--bd-text-2);font-weight:500}
+#viewWeek .wk-dayload[data-role="cap"]{cursor:default;border-radius:3px}
+#viewWeek .wk-dayload[data-role="cap"]:hover{background:var(--bd-line)}
+#viewWeek .wk-daybar{height:2px;margin:4px 0 6px;border-radius:1px;background:rgba(255,255,255,.06);overflow:hidden;flex:none}
+#viewWeek .wk-daybar i{display:block;height:100%;border-radius:1px;background:var(--bd-accent)}
+#viewWeek .wk-day.today .wk-daybar i{background:var(--lx-ph-yellow)}
+#viewWeek .wk-day.over .wk-daybar i{background:var(--lx-danger)}
+#viewWeek .wk-daytasks{flex:1;min-height:0;display:flex;flex-direction:column;gap:3px;overflow:hidden}
+#viewWeek .wk-day .tstrip{display:flex;align-items:center;gap:4px;min-height:22px;padding:0 6px;
+  font-size:9px;color:var(--bd-text-2);background:var(--bd-surface);border:1px solid var(--bd-line);
+  border-radius:5px;cursor:var(--cur-pan,default);touch-action:none;user-select:none;overflow:hidden}
+#viewWeek .wk-day .tstrip i{width:4px;height:4px;border-radius:50%;flex:none}
+#viewWeek .wk-day .tstrip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;text-align:left}
+#viewWeek .wk-day .tstrip .mkb{font-size:7.5px;color:var(--lx-warn);flex:none;line-height:1}
+#viewWeek .wk-day .tmore{font-size:8.5px;color:var(--bd-text-3);padding:1px 2px}
+#viewWeek .wk-day .wk-empty{font-size:8.5px;color:var(--bd-text-3);opacity:.55;margin-top:2px}
+#viewWeek .wk-day:hover .wk-empty{opacity:1;color:var(--bd-accent)}
+#viewWeek .wk-day.drop-in{outline:0;background:rgba(139,150,248,.09);box-shadow:inset 0 -2px 0 var(--bd-accent)}
+#viewWeek .wk-day.splash{animation:wkDaySplash .42s ease}
+@keyframes wkDaySplash{50%{background:rgba(139,150,248,.13)}}
+#viewWeek .wk-dayrail.ro .wk-day{cursor:default}
+#viewWeek .wk-dayrail.ro .tstrip{cursor:default}
+#viewWeek .wk-go-r .wk-daywrap,#viewWeek .wk-go-l .wk-daywrap{animation:wkFade .26s ease .05s}
+/* ---- 周度条样式已并入头部区块（wk-head 内联平铺） ---- */

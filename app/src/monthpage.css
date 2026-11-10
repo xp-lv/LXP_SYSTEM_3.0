@@ -1,0 +1,29 @@
+/* monthpage 样式（P5 收口：从运行时注入迁入静态样式表） */
+#viewMonth{position:fixed;left:0;right:0;top:0;bottom:0;z-index:60;display:none;
+background:transparent;overflow:hidden;font-family:inherit}
+.mp-head{display:flex;align-items:center;gap:14px;padding:14px 20px 12px;
+border-bottom:1px solid var(--bd-line,rgba(255,255,255,.08))}
+.mp-nav{display:inline-flex;gap:0;padding:2px;border-radius:8px;
+background:var(--bd-surface-2,#1A1F2A);border:1px solid var(--bd-line,rgba(255,255,255,.10));overflow:hidden}
+.mp-nav button{border:0;background:transparent;height:26px;width:30px;border-radius:6px;
+color:var(--bd-text-2,#A7AEC0);font-size:13px;cursor:default;transition:background .15s,color .15s}
+.mp-nav button:hover{background:rgba(255,255,255,.05);color:var(--bd-text,#E9ECF4)}
+.mp-title{font-size:19px;font-weight:700;color:var(--bd-text,#E9ECF4);letter-spacing:-.015em}
+.mp-sub{font-size:10.5px;color:var(--bd-text-3,#6E7689);margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mp-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;
+border:1px solid var(--bd-line,rgba(255,255,255,.10));background:rgba(255,255,255,.03);
+font-size:10px;color:var(--bd-text-2,#A7AEC0)}
+.mp-chip b{font-weight:650;color:var(--bd-text,#E9ECF4)}
+.mp-chip.probe{color:#C9A0E8;border-color:rgba(201,160,232,.35)}
+.mp-back{margin-left:auto;padding:6px 14px;border-radius:8px;cursor:default;
+border:1px solid var(--bd-line,rgba(255,255,255,.10));background:transparent;color:var(--bd-text-2,#A7AEC0);
+font-size:12px;transition:all .15s}
+.mp-back:hover{border-color:var(--bd-line-strong,rgba(255,255,255,.18));color:var(--bd-text,#E9ECF4)}
+.mp-body{display:flex;flex-direction:column;height:100%}
+.mp-canvas{position:absolute;inset:0;overflow:hidden;z-index:0}
+.mp-weekband{flex:none;border-top:1px solid var(--lx-line-1);padding:8px 20px 12px}
+.mp-seastrip{position:absolute;left:0;right:0;bottom:0;height:120px;pointer-events:none;z-index:2}
+.mp-weekhead{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.mp-weeklabel{font:600 11px/1 inherit;color:var(--lx-text-3)}
+.mp-weekhint{font-size:10px;color:var(--lx-text-3);opacity:.7}
+.mp-weeks{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px}

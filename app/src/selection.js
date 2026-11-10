@@ -1,6 +1,6 @@
 import {state} from './state.js';
 import {renderCrumb,updateCard} from './ui.js';
-import {exitPlanet} from './planet.js';
+import {hubRegister,hubCall} from './hub.js';
 import {resetCam} from './camera.js';
 
 /* ================= 选中/聚焦生命周期（机制 F） =================
@@ -10,10 +10,12 @@ import {resetCam} from './camera.js';
 export function setFocus(n){state.focus=n||null;_sync()}
 export function setSelected(n){state.selected=n||null;_sync()}
 export function setHoverLock(n){state.hoverLock=n||null;_sync()}
+hubRegister('setSelected',setSelected);
+hubRegister('setHoverLock',setHoverLock);
 
 /* 逐层退出：返回本层名称；到底返回 null */
 export function escStep(){
-  if(state.mode==='planet'){exitPlanet();return 'planet'}
+  if(state.mode==='planet'){hubCall('exitPlanet');return 'planet'}
   if(state.focus){state.focus=null;_sync();return 'focus'}
   if(state.selected){state.selected=null;_sync();return 'selected'}
   if(state.hoverLock){state.hoverLock=null;_sync();return 'lock'}

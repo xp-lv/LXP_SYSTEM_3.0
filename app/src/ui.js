@@ -3,11 +3,9 @@ import {byId,pathTo} from './data.js';
 import {isOverdue,today} from './calendar.js';
 import {trunc,fmtH} from './utils.js';
 import {AGGNAME} from './config.js';
-import {rebuild} from './tree.js';
 import * as persist from './persistence.js';
-import {setHoverLock} from './selection.js';          // 循环依赖：仅运行期（面包屑点击）调用
 import {flyTo} from './camera.js';
-import {exitPlanet } from './planet.js';    // 循环依赖：仅运行期调用
+import {hubCall} from './hub.js';
 
 /* 3D 世界只读观赏：面包屑 + 悬停物候卡；任务编辑一律在三大画布进行。 */
 
@@ -17,14 +15,14 @@ export function renderCrumb(){
   if(state.mode==='planet'){
     el.innerHTML='星球模式：<b style="color:#EAF0FA">'+trunc(state.planetRoot.title)+'</b><em>›</em><span id="exitPlanet" style="color:#FF9A9E">返回树模式</span>';
     const x=document.getElementById('exitPlanet');
-    if(x)x.onclick=exitPlanet;
+    if(x)x.onclick=function(){hubCall('exitPlanet')};
     return}
 
   if(!state.focus){el.innerHTML='视角：<b style="color:#EAF0FA">全景</b>';return}
   el.innerHTML='目标 '+pathTo(state.focus).map(function(n){
     return'<em>›</em><span data-id="'+n.id+'">'+trunc(n.title)+'</span>'}).join('');
   el.querySelectorAll('span').forEach(function(s){s.onclick=function(){
-    setFocus(byId(+s.dataset.id));rebuild();flyTo(state.focus)}});
+    setFocus(byId(+s.dataset.id));hubCall('rebuild');flyTo(state.focus)}});
 }
 
 /* ================= 悬停物候卡（只读，不展示工时——工时自周度域开始） ================= */
@@ -68,6 +66,7 @@ export function updateCard(){
   /* 交互优化：点击外部关闭 */
   document.addEventListener('pointerdown',function(e){
     if(pop.style.display!=='block')return;
+    if(e.target&&e.target.closest&&e.target.closest('.lx-sb'))return; /* 自绘滚动条 */
     if(pop.contains(e.target)||btn.contains(e.target))return;
     open(false);
   },true);

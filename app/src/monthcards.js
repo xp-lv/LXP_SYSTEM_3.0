@@ -6,91 +6,73 @@ import {unassignFromMonthDeep} from './mutations.js';
 import {escHtml} from './utils.js';
 import * as q from './queries.js';
 import {monthWeeks,weekLabel,today} from './calendar.js';
-import {renderPlan,inline,mLabel,nodeById,colorOf,getSelected,setSelected,toastPlan,MONTHS,monthTopEntries,monthLoad,monthHasAssign,monthLeafSum,num} from './planner.js';
+import {enterMonthPage} from './monthpage.js';
+import {paintShipCanvas,sailBulkOut,bulkExitMotion,startMonthEntryPreview} from './ascii-sea.js';
+
+/* 游轮摇晃：JS 逐帧写 transform（CSS 动画在 reduced-motion 下被压成 1ms → 抖动）。
+   每艘相位错开，绕船尾（画布底边）轻摆。 */
+var _rockTimer=null;
+function startRock(){
+  if(_rockTimer)return;
+  _rockTimer=setInterval(function(){
+    var cvs=document.querySelectorAll('#plMonthTrack .mc-ship');
+    if(!cvs.length)return;
+    var t=performance.now()/1000;
+    for(var i=0;i<cvs.length;i++){
+      var ang=Math.sin(t*0.9+i*1.35)*1.7;      /* ±1.7° */
+      cvs[i].style.transform='rotate('+ang.toFixed(2)+'deg)';
+    }
+  },66);
+}
 
 /* ---------- ② 月度分配 ---------- */
-export function renderMonths(){
-  var sel0=getSelected();
-  var list=MONTHS.slice();
-  /* 回退落月跟随（§7.0）：选中的月不在滚动窗口内（如从上月周框回宏观）→ 头部动态补卡 */
+export function renderMonths(MONTHS,sel0){
+  /* 月度分配＝大货轮货舱里的 4 个「月份舱位」（2026-11-07）：
+     旧月卡小船删除，功能（拖入=配月、点击=进 P2）平移到船上舱位。
+     只作容器——不列任务内容。窗口＝当前月起顺延 4 个月。 */
+  var list=MONTHS.slice(0,4);
   if(sel0&&sel0.mk&&!list.some(function(m){return m.key===sel0.mk}))
     list.unshift({key:sel0.mk,name:(+sel0.mk.slice(5))+'月'});
+  list=list.slice(0,4);
   var h='';
   var curMk=today().m;
-  var maxLoad=0;
-  list.forEach(function(mo){maxLoad=Math.max(maxLoad,monthLoad(mo.key))});
   list.forEach(function(mo,i){
     var isSel=!!(sel0&&sel0.mk===mo.key);
     var isNow=mo.key===curMk;
-    var ls=monthTopEntries(mo.key);
-    var load=monthLoad(mo.key);
-    var pct=maxLoad?Math.max(4,Math.min(100,load/maxLoad*100)):0;
-    h+='<div class="month-card'+(isSel?' sel':'')+(isNow?' now':'')+(ls.length?'':' empty')+'" data-mk="'+mo.key+'"'+
-      ' data-rise style="--i:'+i+';--rise-base:110ms">'+
-      '<div class="mc-head"><div class="mc-title"><span class="mc-name">'+mo.name+'</span>'+
-        (isNow?'<span class="mc-badge">本月</span>':'')+'</div>'+
-      '<div class="mc-sub"><span>'+ls.length+' 项</span><span>'+(load?load+'h':'空')+'</span></div></div>'+
-      '<div class="mc-load"><i style="width:'+pct+'%"></i></div>'+
-      '<div class="mc-tasks">';
-    ls.slice(0,3).forEach(function(l){
-      h+='<div class="mc-leaf" data-nid="'+l.id+'" title="'+escHtml(l.title)+
-        (!l.children.length?'':'（月度分解汇总）')+' · 点击查看月度详情">'+
-        '<span class="mt-dot" style="background:'+colorOf(l)+'"></span>'+
-        '<span class="mt-name">'+escHtml(l.title)+'</span>'+
-        '<span class="mt-x" title="移出该月">×</span></div>';
-    });
-    if(ls.length>3)h+='<div class="mc-more">+ '+(ls.length-3)+' 项</div>';
-    if(!ls.length)h+='<div class="mc-empty">拖入任务</div>';
-    h+='</div></div>';
+    var label=mo.name+(isNow?' · 今':'');
+    h+='<div class="month-card mo-slot'+(isSel?' sel':'')+(isNow?' now':'')+'" data-mk="'+mo.key+'"'+
+      ' title="拖分支到舱位=配月 · 点击进月度视图">'+
+      '<span class="mo-label">'+escHtml(label)+'</span></div>';
   });
   var track=document.getElementById('plMonthTrack');
-  var keep=track.scrollLeft;
   track.innerHTML=h;
-  function centerMonth(i){
-    var el=track.children[i];
-    if(!el)return 0;
-    var er=el.getBoundingClientRect(),tr=track.getBoundingClientRect();
-    return Math.max(0,track.scrollLeft+(er.left-tr.left)-(track.clientWidth-er.width)/2);
-  }
-  if(track.scrollWidth>track.clientWidth&&keep>0)track.scrollLeft=keep;
-  if(sel0&&sel0.mk){
-    var si=list.findIndex(function(m){return m.key===sel0.mk});
-    if(si>=0)track.scrollLeft=centerMonth(si);
-    track.dataset.scrolled='1';
-  }
-  if(!track.dataset.scrolled){
-    var fb=-1;
-    for(var k=0;k<list.length;k++)
-      if(monthHasAssign(list[k].key)||monthLoad(list[k].key)>0){fb=k;break}
-    if(fb<0)fb=list.findIndex(function(m){return m.key===today().m});
-    if(fb>0){
-      var go=function(){if(track.scrollWidth>track.clientWidth)track.scrollLeft=centerMonth(fb)};
-      requestAnimationFrame(function(){requestAnimationFrame(go)});
-      setTimeout(go,150);
-    }
-    track.dataset.scrolled='1';
-  }
   track.querySelectorAll('.month-card').forEach(function(mc){
     mc.addEventListener('dragover',function(e){e.preventDefault()});
     mc.addEventListener('click',function(e){
       var mk=mc.dataset.mk;
-              var row=e.target.closest('.mc-leaf');
-      if(row){
-        e.stopPropagation();
-        var nd=nodeById(+row.dataset.nid);
-        if(e.target.closest('.mt-x')){
-          /* 移出该月：收口原语（可撤销、可持久化、3D 同步） */
-          unassignFromMonthDeep(nd,mk);
-          toastPlan('已移出'+mLabel(mk)+' · 任务保留，重新拖入可再规划');
-          renderPlan();
-          return;
-        }
-        setSelected({node:nd,mk:mk});
-        renderPlan();
-        return;
+      /* 点月度＝船直接开出去，动画结束后进月度页 */
+      var pv=document.getElementById('viewPlan');
+      if(pv){
+        /* 清掉上一次转场遗留的 fill:forwards 动画（否则 transform 被钉在 none，带走位移不生效） */
+        try{if(pv.getAnimations)pv.getAnimations().forEach(function(an){try{an.cancel()}catch(e){}})}catch(e){}
+        /* 宿主 reduced-motion 会把 CSS transition 压成 1ms，这里用 Web Animations 保证位移可见 */
+        try{
+          var bex=bulkExitMotion();
+          var bxf=[];
+          for(var bk=0;bk<=12;bk++){
+            var bp=bk/12;
+            var bmir=Math.pow(bp,3);   /* Y：入场 (1-p)^3 的时间镜像 */
+            bxf.push({transform:'translateY(-'+(bex.y*bmir).toFixed(1)+'px)'});
+          }
+          pv.animate(bxf,{duration:bex.dur,easing:'linear',fill:'forwards'});   /* Y 与货轮同速（时间镜像） */
+          /* 透明度用与入场相同的 ease-out + 时长：渐亮/渐暗的可见过渡时间一致 */
+          pv.animate([{opacity:1},{opacity:0}],{duration:bex.dur,easing:'ease-out',fill:'forwards'});
+        }catch(e){}
+        pv.classList.add('sea-carried');   /* 顶层任务树整体被大货轮带走 */
       }
-      setSelected({mk:mk});
-      renderPlan();
+      /* 等大货轮船头开到画面边缘（约 1s）时，小船再从底部出现 */
+      setTimeout(function(){ startMonthEntryPreview(mk, false); }, 1000);
+      sailBulkOut(function(){ enterMonthPage(mk); });   /* 小货船等月度页出现后再开始 2s 入场 */
     });
   });
 }

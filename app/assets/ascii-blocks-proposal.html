@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>任务树 ASCII 化 · 极简定稿</title>
+<style>
+  :root{
+    --bg:#070A11; --tx:#EDEFF7; --tx2:#A7AEC0; --tx3:#6E7689;
+    --accent:#8B96F8; --t1:#C9A86A; --t2:#9FB4E8; --t3:#B9A6F0; --t4:#E5A16F; --probe:#C9A0E8;
+    --mono:Consolas,"Cascadia Mono","Courier New","Microsoft YaHei",monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:
+      radial-gradient(1200px 600px at 75% -10%, rgba(139,150,248,.10), transparent 60%),
+      radial-gradient(900px 500px at 5% 110%, rgba(76,195,138,.07), transparent 60%),
+      var(--bg);color:var(--tx);font:13px/1.6 "Microsoft YaHei",system-ui,sans-serif;min-height:100vh}
+  header{padding:34px 36px 4px;max-width:1240px;margin:0 auto}
+  .hrow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .badge{font:700 9.5px/1 var(--mono);letter-spacing:.16em;color:#0B0E16;background:var(--accent);padding:5px 8px;border-radius:5px}
+  h1{margin:0;font-size:20px;font-weight:650;letter-spacing:-.01em}
+  header p{margin:8px 0 0;color:var(--tx2);font-size:11.5px;max-width:900px}
+  header a{color:var(--accent);text-decoration:none}
+  header a:hover{text-decoration:underline}
+  .note{font-size:10.5px;color:var(--tx2);margin:8px 0 0;border-left:2px solid rgba(255,255,255,.18);padding-left:9px}
+  .note b{color:var(--tx)}
+  .k{font-family:var(--mono);color:var(--tx)}
+  /* ===== 场景 ===== */
+  .scene-wrap{padding:8px 36px 40px;max-width:1240px;margin:0 auto}
+  .scene{position:relative;width:1160px;height:700px;margin:0 auto;
+    background:
+      radial-gradient(rgba(160,178,208,.05) 1px, transparent 1.2px) 0 0/6px 6px,
+      radial-gradient(rgba(160,178,208,.03) 1px, transparent 1.2px) 3px 3px/6px 6px;
+    border-radius:16px;overflow:hidden}
+  .links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
+  /* 极简块：外层底纹环 + 内层浅色文字板（定稿方向） */
+  .block{position:absolute;z-index:2;display:inline-flex;align-items:center;justify-content:center;
+    padding:14px;border-radius:8px;overflow:hidden;font-family:var(--mono);cursor:pointer;
+    --c:159,180,232}
+  .block.t1{--c:201,168,106}
+  .block.t2{--c:159,180,232}
+  .block.t3{--c:185,166,240}
+  .block.t4{--c:229,161,111}
+  .block.probe{--c:201,160,232}
+  .block .mos{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;
+    -webkit-mask-image:radial-gradient(140% 150% at 50% 50%, #000 58%, transparent 100%);
+    mask-image:radial-gradient(140% 150% at 50% 50%, #000 58%, transparent 100%);
+    transition:filter .15s}
+  .block .plate{position:relative;z-index:2;display:inline-block;max-width:100%;
+    padding:2px 4px;border-radius:6px;background:transparent;box-shadow:none}
+  .block .bt{color:#EDEFF7;font:650 12px/1.4 var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    text-shadow:0 1px 2px rgba(0,0,0,.55)}
+  .block .bm{color:#93A0B8;font:500 9.5px/1.6 var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    margin-top:2px;text-shadow:0 1px 2px rgba(0,0,0,.55)}
+  /* 探针与任务块的区分：探针＝去圆角的纯矩形；任务＝8px 圆角块 */
+  .block.probe{border-radius:0}
+  .block:hover .mos{filter:brightness(1.18)}
+  
+  .block .add{position:absolute;right:3px;top:50%;transform:translateY(-50%);z-index:3;
+    color:rgba(220,226,240,0);font:600 12px var(--mono);transition:color .15s;padding:2px}
+  .block:hover .add,.block.show-add .add{color:rgba(220,226,240,.8)}
+  /* 菜单：同一材质 */
+  .menu{position:absolute;z-index:5;width:236px;padding:12px;border-radius:8px;overflow:hidden;font-family:var(--mono);
+    --c:159,180,232}
+  .menu .mos{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;
+    -webkit-mask-image:radial-gradient(160% 160% at 50% 50%, #000 60%, transparent 100%);
+    mask-image:radial-gradient(160% 160% at 50% 50%, #000 60%, transparent 100%)}
+  .menu .mi{position:relative;z-index:2;padding:4px 10px;border-radius:5px;color:#C9D2E4;font-size:11px;cursor:pointer}
+  .menu .mi:hover{background:rgba(139,150,248,.16);color:#fff}
+  .menu .mh{position:relative;z-index:2;padding:2px 10px 6px;color:#6E7689;font-size:9.5px;letter-spacing:.1em}
+  .hint{position:absolute;z-index:6;color:#5E687E;font:600 9.5px var(--mono);letter-spacing:.08em}
+</style>
+</head>
+<body>
+<header>
+  <div class="hrow"><span class="badge">ASCII TREE</span><h1>任务树 ASCII 化 · 极简定稿</h1></div>
+  <p>定稿方向：只有「底纹环＋浅色文字板」。任务块 / 探针块 / 连接线 / ＋ / 右键菜单全部用同一套材质拼成一棵完整的树；
+     没有边框、角饰、色轨和进度条。· <a href="./">← 回应用</a></p>
+</header>
+
+<div class="scene-wrap">
+  <div class="scene" id="scene">
+    <svg class="links" id="links"></svg>
+
+    <!-- 根 -->
+    <div class="block t2" id="root" style="left:18px;top:286px">
+      <canvas class="mos" data-c="159,180,232" data-a="0.24"></canvas>
+      <div class="plate"><div class="bt">234</div><div class="bm">11月 · 12月 · 2月</div></div>
+    </div>
+
+    <!-- 分支列 -->
+    <div class="block t2" id="b1" data-parent="root" style="left:278px;top:28px">
+      <canvas class="mos" data-c="159,180,232"></canvas>
+      <div class="plate"><div class="bt">论文实验</div><div class="bm">T2 · 12月 · 3 分支</div></div>
+      <span class="add">+</span>
+    </div>
+    <div class="block t3" id="b2" data-parent="root" style="left:278px;top:138px">
+      <canvas class="mos" data-c="185,166,240"></canvas>
+      <div class="plate"><div class="bt">迭代产品</div><div class="bm">T3 · v3 · 11月 · 4 项</div></div>
+      <span class="add">+</span>
+    </div>
+    <div class="block t1 show-add" id="b3" data-parent="root" style="left:278px;top:248px">
+      <canvas class="mos" data-c="201,168,106"></canvas>
+      <div class="plate"><div class="bt">T1</div><div class="bm">T1 · 11月 · 2 项</div></div>
+      <span class="add">+</span>
+    </div>
+    <div class="block t4" id="b4" data-parent="root" style="left:278px;top:358px">
+      <canvas class="mos" data-c="229,161,111"></canvas>
+      <div class="plate"><div class="bt">方向探索</div><div class="bm">T4→T1 · 未配月</div></div>
+      <span class="add">+</span>
+    </div>
+    <div class="block t2" id="b5" data-parent="root" style="left:278px;top:468px">
+      <canvas class="mos" data-c="159,180,232"></canvas>
+      <div class="plate"><div class="bt">验证巷道</div><div class="bm">T2 · 2月 · 1 项</div></div>
+      <span class="add">+</span>
+    </div>
+
+    <!-- T2 详情：探索区 / 执行区 -->
+    <div class="block t2" id="zx" data-parent="b1" style="left:548px;top:10px">
+      <canvas class="mos" data-c="159,180,232" data-a="0.18"></canvas>
+      <div class="plate"><div class="bt">探索区</div><div class="bm">3 项 · 只探索</div></div>
+      <span class="add">+</span>
+    </div>
+    <div class="block t2" id="zy" data-parent="b1" style="left:548px;top:300px">
+      <canvas class="mos" data-c="159,180,232" data-a="0.18"></canvas>
+      <div class="plate"><div class="bt">执行区</div><div class="bm">7 项 · 照 T1 管</div></div>
+      <span class="add">+</span>
+    </div>
+
+    <!-- 探针 -->
+    <div class="block probe" id="p1" data-parent="zx" style="left:808px;top:0">
+      <canvas class="mos" data-c="201,160,232" data-a="0.20"></canvas>
+      <div class="plate"><div class="bt">◇ 哪条实验路线可行？</div><div class="bm">✓ 已落定（继续） · 买方法</div></div>
+    </div>
+    <div class="block probe" id="p2" data-parent="zx" style="left:808px;top:96px">
+      <canvas class="mos" data-c="201,160,232" data-a="0.20"></canvas>
+      <div class="plate"><div class="bt">◇ 方法A还是方法B？</div><div class="bm">✓ 已落定（继续） · 买方法</div></div>
+    </div>
+
+    <!-- 第三个探针（未落定） -->
+    <div class="block probe" id="p3" data-parent="zx" style="left:808px;top:192px">
+      <canvas class="mos" data-c="201,160,232" data-a="0.20"></canvas>
+      <div class="plate"><div class="bt">◇ baseline 多少分算过关？</div><div class="bm">探索中 · 买方法 · 子探针×1</div></div>
+      <span class="add">+</span>
+    </div>
+
+    <!-- 执行 Wood -->
+    <div class="block t2" id="w1" data-parent="zy" style="left:808px;top:290px">
+      <canvas class="mos" data-c="159,180,232" data-a="0.18"></canvas>
+      <div class="plate"><div class="bt">▣ 复现baseline</div><div class="bm">2h · 第2周</div></div>
+    </div>
+    <div class="block t2" id="w2" data-parent="zy" style="left:808px;top:366px">
+      <canvas class="mos" data-c="159,180,232" data-a="0.18"></canvas>
+      <div class="plate"><div class="bt">▣ 装数据库</div><div class="bm">2h · 第3周</div></div>
+    </div>
+
+    <!-- T3 版本组 -->
+    <div class="block t3" id="vg" data-parent="b2" style="left:548px;top:462px">
+      <canvas class="mos" data-c="185,166,240" data-a="0.20"></canvas>
+      <div class="plate"><div class="bt">v3 · v3</div><div class="bm">4 项 · 当前目标</div></div>
+      <span class="add">+</span>
+    </div>
+    <div class="block t3" id="t1" data-parent="vg" style="left:808px;top:452px">
+      <canvas class="mos" data-c="185,166,240" data-a="0.16"></canvas>
+      <div class="plate"><div class="bt">▣ 1</div><div class="bm">2h · 第3周</div></div>
+    </div>
+    <div class="block t3" id="t2" data-parent="vg" style="left:808px;top:528px">
+      <canvas class="mos" data-c="185,166,240" data-a="0.16"></canvas>
+      <div class="plate"><div class="bt">▣ 23</div><div class="bm">2h · 第2周</div></div>
+    </div>
+
+    <!-- 右键菜单（示意：对「论文实验」右键） -->
+    <div class="menu" id="menu" style="left:34px;top:520px">
+      <canvas class="mos" data-c="159,180,232" data-a="0.16"></canvas>
+      <div class="mh">对象菜单 · 论文实验</div>
+      <div class="mi">✎ 改名</div>
+      <div class="mi">🗑 删除</div>
+      <div class="mi">⊘ 放弃（保留在树中）</div>
+      <div class="mi">⟐ 依赖…</div>
+      <div class="mi">⏳ 标外部等待</div>
+      <div class="mi">➜ 回转型（T4→T1/T2/T3）</div>
+    </div>
+    <div class="hint" style="left:34px;top:500px">右键任意块 → 对象菜单（同一材质）</div>
+    <div class="hint" style="left:548px;top:602px">T2 先展开「探索区 / 执行区」 · T3 按版本组</div>
+  </div>
+
+  <p class="note" style="max-width:1160px;margin:16px auto 0">
+    <b>组合关系</b>：根 → 分支（曲线连接，颜色随分支）；分支展开 → 探索区/执行区（T2）或版本组（T3）→ 探针/ Wood。
+    块与块之间只有连接线，没有箭头和底框；名称前的 <span class="k">◇</span> 探针 / <span class="k">▣</span> Wood 保持文字符号。
+    <b>交互</b>：整块点击（分支展开/折叠）、悬停右侧 <span class="k">+</span> 加子级、右键菜单、拖拽到月船配月、探针单击开悬浮窗——全部保留。
+  </p>
+</div>
+
+<script>
+  /* 逐块绘制底纹（像素海面：波场明暗，色相随型） */
+  document.querySelectorAll('.mos').forEach(function(cv){
+    var host=cv.closest('.block,.menu');
+    var w=host.clientWidth||200, h=host.clientHeight||70;
+    var d2=Math.min(window.devicePixelRatio||1,2);
+    cv.width=Math.round(w*d2);cv.height=Math.round(h*d2);
+    var ctx=cv.getContext('2d');ctx.scale(d2,d2);
+    var rgb=(cv.dataset.c||'159,180,232');
+    var maxA=parseFloat(cv.dataset.a||'0.22');
+    var cell=5;
+    for(var y=0;y<h;y+=cell){
+      for(var x=0;x<w;x+=cell){
+        var v=0.5+0.32*Math.sin(x*0.11+y*0.06)+0.18*Math.sin(y*0.27-x*0.04);
+        var a=0.04+maxA*Math.max(0,v);
+        ctx.fillStyle='rgba('+rgb+','+a.toFixed(3)+')';
+        ctx.fillRect(x+0.5,y+0.5,cell-1,cell-1);
+      }
+    }
+  });
+
+  /* 连接线：从父块右缘到子块左缘的细曲线（颜色随分支） */
+  (function(){
+    var scene=document.getElementById('scene');
+    var svg=document.getElementById('links');
+    var sr=scene.getBoundingClientRect();
+    var palette={t1:'rgba(201,168,106,.55)',t2:'rgba(159,180,232,.55)',t3:'rgba(185,166,240,.55)',
+                 t4:'rgba(229,161,111,.55)',probe:'rgba(201,160,232,.55)'};
+    function colorOf(el){return el.classList.contains('probe')?palette.probe:
+      el.classList.contains('t1')?palette.t1:el.classList.contains('t3')?palette.t3:
+      el.classList.contains('t4')?palette.t4:palette.t2;}
+    document.querySelectorAll('.block[data-parent]').forEach(function(el){
+      var p=document.getElementById(el.dataset.parent);
+      if(!p)return;
+      var a=p.getBoundingClientRect(), b=el.getBoundingClientRect();
+      var x1=a.right-sr.left, y1=a.top+a.height/2-sr.top;
+      var x2=b.left-sr.left, y2=b.top+b.height/2-sr.top;
+      var dx=Math.max(24,(x2-x1)*0.55);
+      var path=document.createElementNS('http://www.w3.org/2000/svg','path');
+      path.setAttribute('d','M'+x1+','+y1+' C'+(x1+dx)+','+y1+' '+(x2-dx)+','+y2+' '+x2+','+y2);
+      path.setAttribute('fill','none');
+      path.setAttribute('stroke',colorOf(el));
+      path.setAttribute('stroke-width','1');
+      svg.appendChild(path);
+    });
+  })();
+</script>
+</body>
+</html>

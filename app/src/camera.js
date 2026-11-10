@@ -30,9 +30,11 @@ export function resetCam(){
   if(camHome)camHome();else tgtGoal.set(0,150,0);
 }
 export function flyTo(n){cancelCamFly();tgtGoal.copy(n.pos);sphGoal.r=clamp(n.radius*10+170,180,640)}
-/* 今日小岛固定机位（与 Esc 回机位共用同一取景） */
+/* 今日小岛固定机位（与 Esc 回机位共用同一取景）。
+   树高随本周节点数增长，机位按树高适度后退并略微抬高目标，
+   让大树占据更大画面，同时树顶不超出视野。 */
 let todayCamInit=false;
-export function frameToday(){
+export function frameToday(treeH){
   /* 今日页 = 世界岛右下方那座石环卫星岛；只改目标/距离，不改当前视角。
      首次进入今日时，初始视角正对心形底部尖尖（local +Z）。 */
   if(!todayCamInit){
@@ -40,7 +42,8 @@ export function frameToday(){
     sphGoal.p=.85;
     todayCamInit=true;
   }
-  sphGoal.r=500;
-  tgtGoal.set(STAGE.tipX,STAGE.tipY,STAGE.tipZ);
+  const H=treeH||STAGE.treeH||170;
+  sphGoal.r=clamp(500+(H-170)*.8,500,700);
+  tgtGoal.set(STAGE.tipX,STAGE.tipY+(H-170)*.45,STAGE.tipZ);
   startCamEase(2200);
 }

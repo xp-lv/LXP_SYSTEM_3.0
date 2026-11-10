@@ -9,10 +9,11 @@ import {renderCrumb} from './ui.js';
 import {allocateTreeSlot,slotOf,releaseTreeSlot,TREE_CAP,crownScaleOf,islandRadiusOf} from './slots.js';
 import {buildIslandMesh,getTreeWorldPos} from './island.js';
 import {setTreeResolver,touch} from './mutations.js';
-import {treeLeaves} from './queries.js';
+import {treeLeaves,isTreeComplete} from './queries.js';
 import * as persist from './persistence.js';
 import {setEnvFocus} from './demo/env.js';
 import {notify} from './notify.js';
+import {setWorldApi} from './world-api.js';
 
 /* ================= 世界管理（world.js）——单岛 + 领域=数据分组 =================
    redesign《0/1》岛屿模块：一座岛承载所有树；领域只作数据分组（选择框/规划页可见，
@@ -280,30 +281,36 @@ export function removeTree(tree){
   commit('已删除「'+tree.title+'」');
   return true;
 }
-/* 自动归档（A3/R30）：整树完成 → 记录入 orchard（呈现去处 ⚖️），树离场 */
-export function autoArchive(){
-  const acts=[];
-  trees.slice().forEach(function(t){
-    const ls=treeLeaves(t);
-    if(!ls.length)return;
-    const done=ls.every(l=>l.progress>=1);
-    const justDone=done&&!t._wasDone;
-    t._wasDone=done;
-    if(justDone){
-      data.orchard=data.orchard||[];
-      data.orchard.push({id:t.id,title:t.title,domainId:t.domainId,
-        archivedAt:Date.now(),tree:persist.serializeTree(t)});
-      releaseTreeSlot(island,t);
-      trees.splice(trees.indexOf(t),1);
-      buildIslandMesh(island);
-      acts.push(t.title);
-    }
+/* 手动归档（替代旧自动归档）：只有用户点树顶“归档”并确认后才调用。
+   归档前树必须所有叶子已完成/已放弃；完整树快照与分配写入 orchard，树离场。 */
+export function archiveTree(tree){
+  if(!tree||trees.indexOf(tree)<0)return null;
+  if(!isTreeComplete(tree))return null;
+  const ls=treeLeaves(tree);
+  let hours=0,doneHours=0,doneLeaves=0,lastCompletedAt=0;
+  ls.forEach(function(l){
+    const h=l.hours||0;
+    hours+=h;
+    if(l.progress>=1){doneHours+=h;doneLeaves++;}
+    if(l.completedAt&&l.completedAt>lastCompletedAt)lastCompletedAt=l.completedAt;
   });
-  if(acts.length){
-    resolveActive();
-    commit('🎉 「'+acts.join('」「')+'」全部完成 · 已归档离场（A3）');   /* 机制 B：归档有反馈（#15） */
-  }
-  return acts;
+  const slot=slotOf(island,tree);
+  const entry={
+    id:tree.id,title:tree.title,domainId:tree.domainId,
+    archivedAt:Date.now(),
+    tree:persist.serializeTree(tree),
+    slot:slot?{x:slot.x,z:slot.z,h:slot.h,r:slot.r}:null,
+    stats:{leaves:ls.length,doneLeaves:doneLeaves,hours:hours,doneHours:doneHours,lastCompletedAt:lastCompletedAt||null},
+    source:'manual'
+  };
+  data.orchard=data.orchard||[];
+  data.orchard.push(entry);
+  releaseTreeSlot(island,tree);
+  trees.splice(trees.indexOf(tree),1);
+  buildIslandMesh(island);
+  resolveActive();
+  commit('已归档「'+tree.title+'」');
+  return entry;
 }
 /* ================= 领域（纯数据分组） ================= */
 export function addDomain(name,color){
@@ -316,6 +323,8 @@ export function renameDomain(d,name){if(d)d.name=name||d.name;commit('领域已�
 
 /* ================= 树色变体（周/今日分组可区分） ================= */
 var colorCache=new Map();
+/* 数据访问注入 world-api（P2 拆环：tree/week-vtree 经 world-api 取数，不 import 本模块） */
+setWorldApi({getIslands:getIslands,getTrees:getTrees,getWorldIsland:getWorldIsland,treeColorOf:treeColorOf});
 export function treeColorOf(tree){
   if(colorCache.has(tree))return colorCache.get(tree);
   var out='#64748b';

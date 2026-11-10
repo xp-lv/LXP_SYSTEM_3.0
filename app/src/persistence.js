@@ -1,15 +1,17 @@
 import {derive} from './data.js';
+import {validateDocDeep} from './schema.js';
 
-/* ================= 持久化（schema v2，redesign《6-数据契约》） =================
-   存档根 = { schema:2, savedAt,
+/* ================= 持久化（schema v3，redesign《6-数据契约》§J） =================
+   存档根 = { schema:3, savedAt,
      domains:[{id,name,color}],            领域=纯数据分组
-     trees:[nodePlain…(根带 domainId)],     全部树平铺
+     trees:[nodePlain…(根带 domainId/goalVersions/events)],  全部树平铺
      island:{ treeSlots:[{x,z,h,r,treeId}] },  单岛坑位表（treeId=null 墓碑）
      active:{domainId,treeId},             id 引用（弃用旧数组下标）
      temps, caps, orchard, exec }          exec=执行区状态（05.6 v10，随文档同步）
 
-   序列化为纯函数（派生字段不入档）；localStorage 读写含错误路径
-   （损坏→备份 .bak + 全新初始；版本高→拒载；写失败保留旧档）。 */
+   v3 相对 v2（R82/H4）：节点/树根增治理扩展（§J1/§J2，全部可缺省）；
+   v2 存档兼容载入（治理字段全缺省=未定型/普通任务，不迁移），程序写出升 schema=3；
+   版本更高仍拒载（H1）。序列化为纯函数（派生字段不入档）。 */
 
 const KEY='lxp_redesign';
 const PREF='lxp_redesign.prefs';
@@ -36,17 +38,50 @@ export function serializeTree(root){
     if(n.order!=null)o.order=n.order;
     if(n.wOrder!=null)o.wOrder=n.wOrder;
     if(n.checklist)o.checklist=n.checklist.map(c=>({t:c.t,done:!!c.done}));
+    /* 治理扩展（§J1/§J4，falsy-omit，旧数据零负担） */
+    if(n.kind)o.kind=n.kind;
+    if(n.zone)o.zone=n.zone;
+    if(n.inc)o.inc={verify:n.inc.verify};
+    if(n.gov)o.gov={type:n.gov.type,typedAt:n.gov.typedAt,
+      goal:n.gov.goal&&n.gov.goal.slice(),method:n.gov.method&&n.gov.method.slice(),
+      due:!!n.gov.due,retypedFrom:n.gov.retypedFrom||undefined};
+    if(n.frozen)o.frozen=n.frozen;
+    if(n.contract)o.contract={end:n.contract.end,due:n.contract.due||undefined,
+      nonGoals:n.contract.nonGoals&&n.contract.nonGoals.slice()};
+    if(n.lock)o.lock={scope:n.lock.scope,mode:n.lock.mode,reason:n.lock.reason||undefined};
+    if(n.probe)o.probe=JSON.parse(JSON.stringify(n.probe));
+    if(n.dependsOn&&n.dependsOn.length)o.dependsOn=n.dependsOn.slice();
+    if(n.extWait)o.extWait=true;
+    if(n.extWaitState)o.extWaitState=n.extWaitState;
+    if(n.due)o.due=n.due;
+    if(n.wlane)o.wlane=n.wlane;                                  /* 探针 Wood 巷道 */
+    if(n.goalRef)o.goalRef=n.goalRef;                            /* T3 Wood 归属目标 */
+    if(n.goalTree)o.goalTree=JSON.parse(JSON.stringify(n.goalTree)); /* T3 目标版本树 */
+    if(n.closed)o.closed={kind:n.closed.kind,at:n.closed.at,note:n.closed.note||undefined};
+    if(n.closeNote)o.closeNote=n.closeNote;
     if(n.children&&n.children.length)o.children=n.children.map(plain);
     return o;
   }
   const o=plain(root);
   if(root.domainId!=null)o.domainId=root.domainId;
+  if(root.goalVersions&&root.goalVersions.length)
+    o.goalVersions=root.goalVersions.map(v=>({id:v.id, v:v.v,at:v.at,goal:v.goal,verify:v.verify||''}));
+  if(root.events&&root.events.length)
+    o.events=root.events.map(e=>({id:e.id,type:e.type,nid:e.nid!=null?e.nid:undefined,
+      at:e.at,note:e.note||undefined,
+      ref:e.ref?{id:e.ref.id,title:e.ref.title,kind:e.ref.kind||undefined,effType:e.ref.effType||undefined}:undefined}));
   return o;
 }
 export function deserializeTree(p){
   const root=revive(p,null,0);
   derive(root);
   if(p.domainId!=null)root.domainId=p.domainId;
+  /* 治理账本载入：goalVersions 按 v、events 按 at+序 回填确定性 id——
+     多设备三向合并按 id 求并集（R76：事件只追加不覆盖） */
+  if(p.goalVersions)root.goalVersions=p.goalVersions.map(v=>
+    Object.assign({},v,{id:v.id!=null?v.id:('gv-'+v.v)}));
+  if(p.events)root.events=p.events.map((e,i)=>
+    Object.assign({},e,{id:e.id!=null?e.id:((e.at||0)+'-'+i)}));
   return root;
 }
 function revive(p,parent,depth){
@@ -64,6 +99,27 @@ function revive(p,parent,depth){
   if(p.order!=null)n.order=p.order;
   if(p.wOrder!=null)n.wOrder=p.wOrder;
   if(p.checklist)n.checklist=p.checklist.map(c=>({t:c.t,done:!!c.done}));
+  /* 治理扩展（§J1/§J4；缺省=普通任务·未治理） */
+  if(p.kind)n.kind=p.kind;
+  if(p.zone)n.zone=p.zone;
+  if(p.inc)n.inc={verify:p.inc.verify};
+  if(p.gov)n.gov={type:p.gov.type,typedAt:p.gov.typedAt||null,
+    goal:p.gov.goal||[0,0,0],method:p.gov.method||[0,0,0],due:!!p.gov.due,
+    retypedFrom:p.gov.retypedFrom||null};
+  if(p.frozen)n.frozen=p.frozen;
+  if(p.contract)n.contract={end:p.contract.end,due:p.contract.due||null,
+    nonGoals:p.contract.nonGoals||null};
+  if(p.lock)n.lock={scope:p.lock.scope,mode:p.lock.mode,reason:p.lock.reason||null};
+  if(p.probe)n.probe=JSON.parse(JSON.stringify(p.probe));
+  if(p.dependsOn&&p.dependsOn.length)n.dependsOn=p.dependsOn.slice();
+  if(p.extWait)n.extWait=true;
+  if(p.extWaitState)n.extWaitState=p.extWaitState;
+  if(p.due)n.due=p.due;
+  if(p.wlane)n.wlane=p.wlane;
+  if(p.goalRef)n.goalRef=p.goalRef;
+  if(p.goalTree)n.goalTree=JSON.parse(JSON.stringify(p.goalTree));
+  if(p.closed)n.closed={kind:p.closed.kind,at:p.closed.at,note:p.closed.note||''};
+  if(p.closeNote)n.closeNote=p.closeNote;
   (p.children||[]).forEach(c=>{n.children.push(revive(c,n,depth+1))});
   if(n.children.length)n.leaf=false;
   return n;
@@ -99,7 +155,7 @@ export function reviveTemp(p,parent,depth){
 
 /* —— 文档组装/校验 —— */
 export function serializeWorld(doc){
-  return{schema:2,savedAt:Date.now(),
+  return{schema:3,savedAt:Date.now(),
     domains:doc.domains,active:doc.active,
     trees:doc.trees,island:doc.island,
     temps:(doc.temps||[]).map(serializeTemp),
@@ -107,7 +163,9 @@ export function serializeWorld(doc){
     exec:doc.exec||null};
 }
 function validate(doc){
-  return!!(doc&&doc.schema===2&&Array.isArray(doc.domains)&&doc.domains.length
+  /* R82/H4：v2 兼容载入（治理字段全缺省）；写出升 v3 */
+  return!!(doc&&(doc.schema===2||doc.schema===3)
+    &&Array.isArray(doc.domains)&&doc.domains.length
     &&Array.isArray(doc.trees)&&doc.island&&Array.isArray(doc.island.treeSlots));
 }
 
@@ -156,11 +214,11 @@ export function readDoc(){
         out.notice='存档损坏——已自动备份（.bak），现以全新状态启动';
         return out;
       }
-      if(doc&&doc.schema>2){                         /* 版本高：拒载 + 提示（F 表） */
+      if(doc&&doc.schema>3){                         /* 版本高：拒载 + 提示（F 表） */
         out.notice='存档由更新版本创建，本程序无法读取——请升级程序';
         return out;
       }
-      if(!doc||doc.schema!==2){                      /* 低版本：H1 已定不迁移，明确告知 */
+      if(!doc||(doc.schema!==2&&doc.schema!==3)){    /* 未知版本：H1 已定不迁移，明确告知 */
         out.notice='检测到未知/旧版存档，已忽略（不支持迁移）——旧数据未被删除';
         return out;
       }
@@ -183,6 +241,13 @@ export function importJSON(text){
   try{
     const doc=JSON.parse(text);
     if(!validate(doc))return null;
+    if(doc.schema===3){                    /* P3：导入边界做字段级深校验（坏档拒载并留原因） */
+      const issues=validateDocDeep(doc);
+      if(issues.length){
+        console.warn('[schema] 导入被拒，'+issues.length+' 处问题：'+'\n  '+issues.slice(0,8).join('\n  '));
+        return null;
+      }
+    }
     doc.trees=doc.trees.map(deserializeTree);
     doc.temps=(doc.temps||[]).map(reviveTemp);
     return doc;

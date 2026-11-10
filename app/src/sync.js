@@ -1,21 +1,27 @@
 /**
- * sync.js · 云端同步模块 v3（单用户多设备）
+ * sync.js · 全量实时同步 v4（单用户多设备）
  *
- * v3 修复：
- *   1. 合并本地新建的临时任务——整包推拉不再把刚建的临时任务覆盖掉
- *   2. 启动时本地较新 → 主动推送（此前只保留不推送，换设备即丢）
- *   3. 推送进行中不再丢弃变更（重新排队）
- *   4. 定期拉取避让本地待推送变更，减少无谓重载
+ * 与 v3 的区别：
+ *   - 不再“只合并本地新增临时任务”；本地/云端整包做三向合并（base 为共同祖先）
+ *   - 本地变更整包 push（400ms 防抖），冲突时自动拉取 → 合并 → 重试，不丢树改动
+ *   - 云端变更每 1s 通过 /api/meta 检查，自动拉取合并并应用到当前页面，不刷新页面
+ *   - 同浏览器多标签用 BroadcastChannel + storage 事件即时触发
+ *   - 每次应用前备份本地；冲突时另存云端版本；服务端 PUT 前也保留旧档
  *
- * 合并口径：临时任务按 id 做“只补新增”——云端已有的 id 不覆盖；
- * 上次同步时已知、云端已不存在的 id 视为远端删除，不复活。
- * 树/领域/岛等其余字段仍以云端为准。
+ * 合并口径见 sync-merge.js：单边改动自动采用；双方改同一字段保留本地并记录冲突；
+ * 删除/修改冲突本地优先。冲突不会静默丢弃：云端原值写入 lxp_redesign.conflict.*。
  */
+
+import { merge3, docEqual } from './sync-merge.js';
 
 const TOKEN_KEY = 'lxp_token';
 const DATA_KEY = 'lxp_redesign';
-const PULL_INTERVAL = 5000;   /* 每 5 秒检查一次服务器是否有更新 */
-const PUSH_DEBOUNCE = 2000;   /* 数据变更后 2 秒防抖推送 */
+const BASE_KEY = 'lxp_redesign.base';
+const BAK_KEY = 'lxp_redesign.bak';
+const CONFLICT_PREFIX = 'lxp_redesign.conflict.';
+const PULL_INTERVAL = 1000;   /* 云端版本检查间隔（毫秒） */
+const PUSH_DEBOUNCE = 400;    /* 本地变更推送防抖（毫秒） */
+const SYNC_CHANNEL = 'lxp-system-sync';
 
 /* ── 令牌管理 ── */
 export function getToken() {
@@ -29,221 +35,245 @@ export function getToken() {
   }
   return localStorage.getItem(TOKEN_KEY);
 }
-export function setToken(t) {
-  localStorage.setItem(TOKEN_KEY, t);
-}
+export function setToken(t) { localStorage.setItem(TOKEN_KEY, t); }
 
-/* ── 版本/同步状态 ── */
-let lastSavedAt = 0;          /* 我已知的最新服务器版本 */
-let isPushing = false;        /* 推送锁（防止推送期间拉取触发刷新） */
+/* ── 状态 ── */
+let lastSavedAt = 0;          /* 已知的服务端版本 */
+let baseDoc = null;           /* 上次与云端一致的完整文档 */
+let baseServerSavedAt = 0;
 let pushTimer = null;
-let _exportFn = null;         /* 当前内存文档导出函数（冲突合并用） */
-let _knownTempIds = new Set();/* 上次同步时云端已知的临时任务 id（含子级） */
-let lastChangeAt = 0;         /* 最近一次本地变更时间（拉取避让） */
-let _remotePending = false;   /* 检测到其他标签/设备更新：暂停自动重载 */
-let _pendingMeta = null;      /* 待应用的最新云端版本 */
-let _applying = false;
-let _syncBar = null;
+let pullTimer = null;
+let isPushing = false;
+let _applying = false;        /* 正在把合并结果导入页面 */
+let _syncing = false;         /* 正在拉取/合并 */
+let _exportFn = null;         /* 从内存导出整包文档 */
+let _applyFn = null;          /* 把整包文档应用回页面 */
+let _migrationPending = false;
+let _bc = null;
+let _started = false;
 
 /* ── API ── */
-async function fetchCloudMeta() {
+async function fetchMeta() {
   const token = getToken();
   if (!token) return null;
-  const r = await fetch('/api/data', {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (r.status === 401) return { error: 401 };
-  if (!r.ok) return null;
-  const json = await r.json();
-  return { savedAt: json.savedAt, data: json.data };
+  try {
+    const r = await fetch('/api/meta', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    });
+    if (r.status === 401) return { error: 401 };
+    if (r.status === 404) {                 /* 旧服务端兜底 */
+      const c = await fetchCloud();
+      return c ? { savedAt: c.savedAt } : null;
+    }
+    if (!r.ok) return null;
+    return await r.json();
+  } catch (e) { return null; }
 }
-
-async function pushCloud(data) {
+async function fetchCloud() {
+  const token = getToken();
+  if (!token) return null;
+  try {
+    const r = await fetch('/api/data', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    });
+    if (r.status === 401) return { error: 401 };
+    if (!r.ok) return null;
+    const json = await r.json();
+    return { savedAt: json.savedAt, data: json.data };
+  } catch (e) { return null; }
+}
+async function pushCloud(data, baseVersion) {
   const token = getToken();
   if (!token) return { ok: false };
-  const r = await fetch('/api/data', {
-    method: 'PUT',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ data, baseVersion: lastSavedAt || null }),
-  });
-  if (r.status === 409) {
-    return { ok: false, conflict: true };
-  }
-  if (!r.ok) return { ok: false };
-  return await r.json().catch(() => ({ ok: false }));
+  try {
+    const r = await fetch('/api/data', {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ data, baseVersion: baseVersion != null ? baseVersion : null }),
+    });
+    if (r.status === 409) {
+      const j = await r.json().catch(() => ({}));
+      return { ok: false, conflict: true, serverVersion: j.serverVersion };
+    }
+    if (!r.ok) return { ok: false };
+    return await r.json().catch(() => ({ ok: false }));
+  } catch (e) { return { ok: false }; }
+}
+function prepare(doc) { doc.schema = 3; doc.savedAt = Date.now(); return doc; }
+
+/* ── 本地存档/备份 ── */
+function readLocal() {
+  try {
+    const raw = localStorage.getItem(DATA_KEY);
+    if (!raw) return null;
+    const doc = JSON.parse(raw);
+    /* schema 3 为现行写出版本（prepare()），2 为兼容读入——只认 2 会导致
+       本地档永远被判"无本地"，定时拉取用服务器旧档覆盖本地（改动"被还原"） */
+    return doc && (doc.schema === 2 || doc.schema === 3) ? doc : null;
+  } catch (e) { return null; }
+}
+function readBase() {
+  try {
+    const raw = localStorage.getItem(BASE_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    if (p && p.doc && (p.doc.schema === 2 || p.doc.schema === 3)) {
+      baseDoc = p.doc;
+      baseServerSavedAt = p.serverSavedAt || 0;
+      return p;
+    }
+  } catch (e) {}
+  return null;
+}
+function saveBase(doc, serverSavedAt) {
+  baseDoc = doc;
+  baseServerSavedAt = serverSavedAt || 0;
+  try {
+    localStorage.setItem(BASE_KEY, JSON.stringify({ serverSavedAt: baseServerSavedAt, doc: doc }));
+  } catch (e) {}
+}
+function setLocal(doc) {
+  try { localStorage.setItem(DATA_KEY, JSON.stringify(doc)); } catch (e) {}
+}
+function pruneKeys(prefix, keep) {
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.indexOf(prefix) === 0) keys.push(k);
+    }
+    keys.sort();
+    while (keys.length > keep) localStorage.removeItem(keys.shift());
+  } catch (e) {}
+}
+function backupLocal(doc) {
+  if (!doc) return;
+  try {
+    localStorage.setItem(BAK_KEY, JSON.stringify(doc));
+    localStorage.setItem('lxp_redesign.bak.' + Date.now(), JSON.stringify(doc));
+    pruneKeys('lxp_redesign.bak.', 3);
+  } catch (e) { console.warn('[sync:backup]', e.message); }
+}
+function backupConflict(remote, conflicts) {
+  try {
+    const key = CONFLICT_PREFIX + Date.now();
+    localStorage.setItem(key, JSON.stringify({ conflicts: conflicts, remote: remote }));
+    pruneKeys(CONFLICT_PREFIX, 3);
+    showConflictBar(conflicts.length, key);
+  } catch (e) { console.warn('[sync:conflict]', e.message); }
 }
 
-/* ── 临时任务合并（只补本地新增，不覆盖云端已有） ── */
-function collectTempIds(list, out) {
-  (list || []).forEach(function (t) {
-    out.add(t.id);
-    collectTempIds(t.children, out);
-  });
-  return out;
-}
-function knownTempIdsOf(list) {
-  return collectTempIds(list, new Set());
-}
-function setKnownTempIds(list) {
-  _knownTempIds = knownTempIdsOf(list);
-}
-function cloneTemp(t) {
-  const o = {};
-  for (const k in t) if (k !== 'parent' && k !== 'children') o[k] = t[k];
-  o.children = (t.children || []).map(cloneTemp);
-  return o;
-}
-/* 把 local 中“云端没有、且不是上次同步已知”的临时任务补进 cloud。
-   新增子级会挂回云端已有的父级；整棵新增子树原样保留。 */
-function mergeNewTemps(cloudList, localList) {
-  const out = (cloudList || []).map(cloneTemp);
-  const cloudById = new Set();
-  const outById = new Map();
-  const handled = new Set();
-  (function idxCloud(list) {
-    (list || []).forEach(function (t) {
-      cloudById.add(t.id);
-      idxCloud(t.children);
-    });
-  })(cloudList);
-  (function idxOut(list) {
-    (list || []).forEach(function (t) {
-      outById.set(t.id, t);
-      idxOut(t.children);
-    });
-  })(out);
-  function mark(t) {
-    handled.add(t.id);
-    (t.children || []).forEach(mark);
+/* ── 页面应用（由 main 注册；未启动时只写 localStorage，boot 会读取） ── */
+export function setDocApplier(fn) { _applyFn = fn; }
+/* boot 完成后注册实时导出函数：即使本标签没有本地改动，也能用内存状态做合并，
+   避免把别的标签写进 localStorage 的文档误当成“本地已经是新状态”。 */
+export function setDocExporter(fn) { if (fn) _exportFn = fn; }
+function applyDoc(doc) {
+  if (_applyFn) {
+    _applying = true;
+    try { return !!_applyFn(doc); }
+    catch (e) { console.warn('[sync:apply]', e.message); return false; }
+    finally { _applying = false; }
   }
-  function attach(copy, parentId) {
-    const parent = parentId != null ? outById.get(parentId) : null;
-    if (parent) {
-      parent.children = parent.children || [];
-      parent.children.push(copy);
-      parent.leaf = false;
-    } else {
-      out.push(copy);
-    }
-    (function idxNew(x) {
-      outById.set(x.id, x);
-      (x.children || []).forEach(idxNew);
-    })(copy);
-    mark(copy);
-  }
-  (function walk(list, parentId) {
-    (list || []).forEach(function (t) {
-      if (handled.has(t.id)) return;
-      if (cloudById.has(t.id)) { walk(t.children, t.id); return; }
-      /* 上次同步已知、云端已无 → 远端删除，不复活 */
-      if (_knownTempIds.has(t.id)) return;
-      /* 父级被远端删除时，不把新子级提升成孤立任务 */
-      if (parentId != null && _knownTempIds.has(parentId) && !cloudById.has(parentId)) return;
-      attach(cloneTemp(t), parentId);
-    });
-  })(localList, null);
-  return out;
+  setLocal(doc);
+  return true;
 }
-function hasUnsyncedTemps(local) {
-  const ids = knownTempIdsOf(local && local.temps);
-  for (const id of ids) if (!_knownTempIds.has(id)) return true;
+
+/* ── 输入中/弹层打开时暂不应用远端更新，避免打断输入 ── */
+function uiBusy() {
+  const a = document.activeElement;
+  if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable)) return true;
+  if (document.querySelector('.pt-ov')) return true;
+  if (document.getElementById('syncBar') && _migrationPending) return true;
   return false;
 }
-function mergeDocs(cloud, local) {
-  const out = JSON.parse(JSON.stringify(cloud || {}));
-  out.temps = mergeNewTemps((cloud && cloud.temps) || [], (local && local.temps) || []);
-  return out;
-}
-function prepare(doc) {
-  doc.schema = 2;               /* 服务器校验必需（exportDoc 不含 schema） */
-  doc.savedAt = Date.now();
-  return doc;
-}
 
-/* ── 对外接口 ── */
-
-/** 启动时调用：拉取云端数据 → 合并本地新建临时任务 → 初始化版本号 */
-export async function pullOnBoot() {
+/* ── 多标签广播 ── */
+function initChannel() {
+  if (_bc) return;
   try {
-    const meta = await fetchCloudMeta();
-    if (meta && meta.error === 401) {
-      promptToken();
-      return { hasCloud: false };
+    if (typeof BroadcastChannel !== 'undefined') {
+      _bc = new BroadcastChannel(SYNC_CHANNEL);
+      _bc.onmessage = function (e) {
+        const d = e.data || {};
+        if (d.type === 'pushed') setTimeout(pullNow, 0);
+        else if (d.type === 'changed') setTimeout(pullNow, PUSH_DEBOUNCE + 250);
+      };
     }
-    let localDoc = null;
-    try {
-      const raw = localStorage.getItem(DATA_KEY);
-      if (raw) localDoc = JSON.parse(raw);
-    } catch (e) { localDoc = null; }
+  } catch (e) {}
+  try {
+    window.addEventListener('storage', function (e) {
+      if (e.key === DATA_KEY) setTimeout(pullNow, 80);
+    });
+  } catch (e) {}
+}
+function bcPost(msg) { try { if (_bc) _bc.postMessage(msg); } catch (e) {} }
 
-    /* 云端为空：把本地存档推上去（首次部署 / 重建服务器后恢复） */
-    if (!meta || !meta.data) {
-      if (localDoc) {
-        try {
-          const r = await pushCloud(prepare(localDoc));
-          if (r && r.ok) {
-            lastSavedAt = r.savedAt;
-            setKnownTempIds(localDoc.temps);
-          }
-        } catch (e) { /* 离线 */ }
-      }
-      return { hasCloud: false };
-    }
-
-    if (meta.savedAt) lastSavedAt = meta.savedAt;
-    const cloud = meta.data;
-    setKnownTempIds(cloud.temps);
-
-    if (!localDoc) {
-      localStorage.setItem(DATA_KEY, JSON.stringify(cloud));
-      return { hasCloud: true, replaced: true };
-    }
-
-    /* 本地更新：保留本地并推送（此前只保留不推送，换设备即丢） */
-    if ((localDoc.savedAt || 0) > (cloud.savedAt || 0)) {
-      try {
-        const r = await pushCloud(prepare(localDoc));
-        if (r && r.ok) {
-          lastSavedAt = r.savedAt;
-          setKnownTempIds(localDoc.temps);
-        }
-      } catch (e) { /* 离线 */ }
-      return { hasCloud: true, replaced: false, localNewer: true };
-    }
-
-    /* 云端更新：把本地新建、云端没有的临时任务并回去 */
-    const merged = mergeDocs(cloud, localDoc);
-    const unsynced = hasUnsyncedTemps(localDoc);
-    if (unsynced) {
-      prepare(merged);
-      localStorage.setItem(DATA_KEY, JSON.stringify(merged));
-      try {
-        const r = await pushCloud(merged);
-        if (r && r.ok) {
-          lastSavedAt = r.savedAt;
-          setKnownTempIds(merged.temps);
-        }
-      } catch (e) { /* 离线 */ }
-    } else {
-      localStorage.setItem(DATA_KEY, JSON.stringify(merged));
-      setKnownTempIds(merged.temps);
-    }
-    return { hasCloud: true, replaced: true, merged: unsynced };
-  } catch (e) {
-    return { hasCloud: false, error: e.message };
+/* ── 合并后推送 ── */
+async function pushPrepared(doc, baseVersion) {
+  const d = JSON.parse(JSON.stringify(doc));
+  prepare(d);
+  const r = await pushCloud(d, baseVersion != null ? baseVersion : lastSavedAt);
+  if (r.ok) {
+    lastSavedAt = r.savedAt;
+    setLocal(d);
+    saveBase(d, r.savedAt);
+    bcPost({ type: 'pushed', savedAt: r.savedAt });
+    return true;
   }
+  if (r.conflict) return { conflict: true };
+  return false;
 }
 
-/** 数据变更时调用（防抖推送，携带版本号做乐观锁） */
+/* ── 三向合并并应用 ── */
+async function reconcile(local, cloud, serverAt, opts) {
+  const applyLive = !opts || opts.applyLive !== false;
+  const { doc, conflicts } = merge3(baseDoc || {}, local, cloud);
+  const localDiffers = !docEqual(doc, local);
+  const cloudDiffers = !docEqual(doc, cloud);
+
+  if (!localDiffers && !cloudDiffers) {
+    lastSavedAt = serverAt;
+    saveBase(doc, serverAt);
+    return { ok: true, doc: doc, conflicts: conflicts };
+  }
+
+  if (localDiffers) {
+    backupLocal(local);
+    if (conflicts.length) backupConflict(cloud, conflicts);
+    if (applyLive) {
+      if (!applyDoc(doc)) return { ok: false, doc: doc, conflicts: conflicts };
+    }
+    setLocal(doc);
+  } else if (conflicts.length) {
+    backupConflict(cloud, conflicts);
+  }
+
+  if (cloudDiffers) {
+    lastSavedAt = serverAt;
+    const r = await pushPrepared(doc, serverAt);
+    if (r === true) return { ok: true, doc: doc, conflicts: conflicts };
+    if (r && r.conflict) return { ok: false, conflictAgain: true, doc: doc, conflicts: conflicts };
+    return { ok: false, doc: doc, conflicts: conflicts };
+  }
+
+  lastSavedAt = serverAt;
+  saveBase(doc, serverAt);
+  return { ok: true, doc: doc, conflicts: conflicts };
+}
+
+/* ── 本地变更 → 整包推送 ── */
 export function pushOnChange(exportFn) {
   if (exportFn) _exportFn = exportFn;
-  lastChangeAt = Date.now();
+  if (_migrationPending) return;
+  bcPost({ type: 'changed' });
   schedulePush();
 }
-
 function schedulePush() {
   if (pushTimer) clearTimeout(pushTimer);
   pushTimer = setTimeout(function () {
@@ -251,26 +281,33 @@ function schedulePush() {
     flushPush();
   }, PUSH_DEBOUNCE);
 }
-
 async function flushPush() {
-  if (!_exportFn) return;
-  if (_remotePending) return;   /* 等用户手动应用云端版本，避免反复冲突/自动刷新 */
-  if (isPushing) {              /* 推送进行中：排队重试，不丢变更 */
-    schedulePush();
-    return;
-  }
+  if (!_exportFn || _applying || _migrationPending) return;
+  if (isPushing) { schedulePush(); return; }
   isPushing = true;
   try {
-    const doc = _exportFn();
-    prepare(doc);
-    const result = await pushCloud(doc);
-    if (result.ok) {
-      lastSavedAt = result.savedAt;
-      setKnownTempIds(doc.temps);
-      localStorage.setItem(DATA_KEY, JSON.stringify(doc));
-    } else if (result.conflict) {
-      console.warn('[sync] 服务器有更新版本——暂停自动刷新，等待手动同步');
-      await markRemotePending();
+    const local = _exportFn();
+    const d = JSON.parse(JSON.stringify(local));
+    prepare(d);
+    const r = await pushCloud(d, lastSavedAt || null);
+    if (r.ok) {
+      lastSavedAt = r.savedAt;
+      setLocal(d);
+      saveBase(d, r.savedAt);
+      bcPost({ type: 'pushed', savedAt: r.savedAt });
+      return;
+    }
+    if (!r.conflict) return;
+    if (uiBusy()) { schedulePush(); return; }
+    let cloud = await fetchCloud();
+    if (!cloud || !cloud.data) return;
+    let res = await reconcile(local, cloud.data, cloud.savedAt, { applyLive: true });
+    if (res && res.conflictAgain) {
+      cloud = await fetchCloud();
+      if (cloud && cloud.data) {
+        const local2 = _exportFn ? _exportFn() : local;
+        await reconcile(local2, cloud.data, cloud.savedAt, { applyLive: true });
+      }
     }
   } catch (e) {
     console.warn('[sync:push]', e.message);
@@ -279,92 +316,217 @@ async function flushPush() {
   }
 }
 
-/** 定期拉取：每 5 秒检查服务器是否有更新（其他设备的变更） */
-export function startPeriodicPull() {
-  setInterval(async () => {
-    if (isPushing || _remotePending) return;
-    if (Date.now() - lastChangeAt < PUSH_DEBOUNCE + 1500) return;  /* 本地变更待推送，本轮避让 */
-    try {
-      const meta = await fetchCloudMeta();
-      if (!meta || !meta.savedAt) return;
-      /* 服务器版本比我已知的新 → 其他设备推了新数据；提示用户，不自动重载 */
-      if (meta.savedAt > lastSavedAt) {
-        console.log('[sync] 检测到其他设备的更新:', new Date(meta.savedAt).toLocaleString());
-        markRemotePending(meta);
-      }
-    } catch (e) {
-      /* 网络不可达 → 静默跳过本轮 */
-    }
-  }, PULL_INTERVAL);
-}
-
-/** 检测到其他标签/设备的更新：只提示，不自动刷新页面 */
-async function markRemotePending(meta) {
-  if (_remotePending) {
-    if (meta) _pendingMeta = meta;
-    return;
-  }
-  _remotePending = true;
-  _pendingMeta = meta || null;
-  if (!_pendingMeta) {
-    try { _pendingMeta = await fetchCloudMeta(); } catch (e) { _pendingMeta = null; }
-  }
-  showSyncBar();
-}
-
-/** 用户点击「刷新应用」：合并本地新建临时任务 → 应用云端最新版本 */
-async function applyPending() {
-  if (_applying) return;
-  _applying = true;
-  let meta = _pendingMeta;
+/* ── 云端变更 → 拉取合并（自动应用，不刷新页面） ── */
+async function pullNow() {
+  if (_applying || _syncing || _migrationPending) return;
+  if (uiBusy()) return;
+  _syncing = true;
   try {
-    const fresh = await fetchCloudMeta();
-    if (fresh && fresh.data) meta = fresh;
-  } catch (e) { /* 离线：用上次拿到的 meta */ }
-  if (!meta || !meta.data) {
-    _applying = false;
-    location.reload();
-    return;
-  }
-  const local = _exportFn ? _exportFn() : null;
-  const merged = local ? mergeDocs(meta.data, local) : meta.data;
-  const unsynced = local ? hasUnsyncedTemps(local) : false;
-  if (unsynced) prepare(merged);
-  localStorage.setItem(DATA_KEY, JSON.stringify(merged));
-  if (unsynced) {
-    try {
-      const r = await pushCloud(merged);
-      if (r && r.ok) {
-        lastSavedAt = r.savedAt;
-        setKnownTempIds(merged.temps);
+    const meta = await fetchMeta();
+    if (!meta || meta.error) return;
+    const serverAt = meta.savedAt;
+    if (!serverAt || serverAt <= lastSavedAt) return;
+    const cloud = await fetchCloud();
+    if (!cloud || !cloud.data) return;
+    const local = _exportFn ? _exportFn() : readLocal();
+    if (!local) {
+      if (applyDoc(cloud.data)) {
+        setLocal(cloud.data);
+        lastSavedAt = serverAt;
+        saveBase(cloud.data, serverAt);
       }
-    } catch (e) { /* 离线：本地已含合并结果，下轮再推 */ }
+      return;
+    }
+    if (!baseDoc) {
+      handleNoBase(local, cloud.data, serverAt);
+      return;
+    }
+    await reconcile(local, cloud.data, serverAt, { applyLive: true });
+  } catch (e) {
+    console.warn('[sync:pull]', e.message);
+  } finally {
+    _syncing = false;
   }
-  location.reload();
 }
 
-/** 非阻塞同步提示条：不自动刷新，用户决定何时应用 */
-function showSyncBar() {
-  if (_syncBar) return;
-  const bar = document.createElement('div');
+export function startPeriodicPull() {
+  initChannel();
+  if (pullTimer) return;
+  _started = true;
+  pullTimer = setInterval(pullNow, PULL_INTERVAL);
+  pullNow();
+}
+
+/* ── 首次升级：没有 base 时的迁移处理 ── */
+function handleNoBase(local, cloud, serverAt) {
+  if (docEqual(local, cloud)) {
+    setLocal(cloud);
+    lastSavedAt = serverAt;
+    saveBase(cloud, serverAt);
+    return;
+  }
+  /* 首次升级且没有 base：不自动覆盖任何一边，交给用户选择；两份都会备份 */
+  showMigrationBar(local, cloud, serverAt);
+}
+
+/* ── 提示条 ── */
+function barEl() {
+  let bar = document.getElementById('syncBar');
+  if (bar) return bar;
+  bar = document.createElement('div');
   bar.id = 'syncBar';
   bar.style.cssText = 'position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:97;' +
     'display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:10px;' +
     'background:rgba(28,22,12,.96);border:1px solid rgba(217,161,62,.55);' +
     'font:600 12px/1.5 "Microsoft YaHei",sans-serif;color:#F2D8A0;' +
-    'box-shadow:0 12px 40px rgba(0,0,0,.5)';
-  const txt = document.createElement('span');
-  txt.textContent = '检测到其他标签/设备更新';
-  const btn = document.createElement('button');
-  btn.textContent = '刷新应用';
-  btn.style.cssText = 'height:26px;padding:0 12px;border-radius:7px;cursor:pointer;' +
-    'border:1px solid rgba(217,161,62,.55);background:rgba(217,161,62,.12);' +
-    'color:#F2D8A0;font:600 11.5px/1 inherit';
-  btn.onclick = applyPending;
-  bar.appendChild(txt);
-  bar.appendChild(btn);
+    'box-shadow:0 12px 40px rgba(0,0,0,.5);max-width:calc(100vw - 40px)';
   document.body.appendChild(bar);
-  _syncBar = bar;
+  return bar;
+}
+function clearBar() {
+  const b = document.getElementById('syncBar');
+  if (b) b.remove();
+}
+function showMigrationBar(local, cloud, serverAt) {
+  if (_migrationPending) return;
+  _migrationPending = true;
+  const bar = barEl();
+  bar.innerHTML = '';
+  const txt = document.createElement('span');
+  txt.textContent = '本地与云端内容不同（首次升级同步）。请选择；两份都会备份。';
+  bar.appendChild(txt);
+  const mk = function (label, fn) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.style.cssText = 'height:26px;padding:0 10px;border-radius:7px;cursor:default;' +
+      'border:1px solid rgba(217,161,62,.55);background:rgba(217,161,62,.12);' +
+      'color:#F2D8A0;font:600 11.5px/1 inherit;white-space:nowrap';
+    b.onclick = fn;
+    bar.appendChild(b);
+  };
+  mk('保留本地', function () {
+    const cur = _exportFn ? _exportFn() : local;
+    backupLocal(cur);
+    pushPrepared(cur, serverAt).then(function (ok) {
+      if (ok === true) saveBase(cur, lastSavedAt);
+      finishMigration();
+    });
+  });
+  mk('使用云端', function () {
+    const cur = _exportFn ? _exportFn() : local;
+    backupLocal(cur);
+    if (applyDoc(cloud)) {
+      setLocal(cloud);
+      lastSavedAt = serverAt;
+      saveBase(cloud, serverAt);
+    }
+    finishMigration();
+  });
+  mk('本地优先合并', function () {
+    const cur = _exportFn ? _exportFn() : local;
+    backupLocal(cur);
+    const r = merge3({}, cur, cloud);
+    if (r.conflicts.length) backupConflict(cloud, r.conflicts);
+    if (applyDoc(r.doc)) {
+      setLocal(r.doc);
+      pushPrepared(r.doc, serverAt).then(function (ok) {
+        if (ok === true) saveBase(r.doc, lastSavedAt);
+        finishMigration();
+      });
+    } else {
+      finishMigration();
+    }
+  });
+}
+function finishMigration() {
+  _migrationPending = false;
+  clearBar();
+  pullNow();
+}
+function showConflictBar(count, key) {
+  if (_migrationPending) return;
+  const bar = barEl();
+  bar.innerHTML = '';
+  const txt = document.createElement('span');
+  txt.textContent = '检测到同时修改，已按本地优先合并（' + count + ' 处冲突）';
+  bar.appendChild(txt);
+  const btn = document.createElement('button');
+  btn.textContent = '下载云端备份';
+  btn.style.cssText = 'height:26px;padding:0 10px;border-radius:7px;cursor:default;' +
+    'border:1px solid rgba(217,161,62,.55);background:rgba(217,161,62,.12);' +
+    'color:#F2D8A0;font:600 11.5px/1 inherit;white-space:nowrap';
+  btn.onclick = function () { downloadKey(key, 'lxp-conflict.json'); };
+  bar.appendChild(btn);
+  const close = document.createElement('button');
+  close.textContent = '知道了';
+  close.style.cssText = 'height:26px;padding:0 10px;border-radius:7px;cursor:default;' +
+    'border:1px solid rgba(255,255,255,.16);background:transparent;color:#F2D8A0;' +
+    'font:600 11.5px/1 inherit';
+  close.onclick = clearBar;
+  bar.appendChild(close);
+}
+function downloadKey(key, name) {
+  try {
+    const text = localStorage.getItem(key) || '';
+    const blob = new Blob([text], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 800);
+  } catch (e) {}
+}
+
+/* ── 启动：拉取 → 合并（只写 localStorage，boot 读取） → 初始化 base ── */
+export async function pullOnBoot() {
+  try {
+    const cloud = await fetchCloud();
+    if (cloud && cloud.error === 401) {
+      promptToken();
+      return { hasCloud: false };
+    }
+    const local = readLocal();
+    readBase();
+
+    if (!cloud || !cloud.data) {
+      if (local) {
+        const d = JSON.parse(JSON.stringify(local));
+        prepare(d);
+        const r = await pushCloud(d, null);
+        if (r.ok) {
+          lastSavedAt = r.savedAt;
+          setLocal(d);
+          saveBase(d, r.savedAt);
+        }
+      }
+      return { hasCloud: false };
+    }
+
+    lastSavedAt = cloud.savedAt || 0;
+
+    if (!local) {
+      setLocal(cloud.data);
+      saveBase(cloud.data, lastSavedAt);
+      return { hasCloud: true, replaced: true };
+    }
+
+    if (!baseDoc) {
+      if (docEqual(local, cloud.data)) {
+        setLocal(cloud.data);
+        saveBase(cloud.data, lastSavedAt);
+        return { hasCloud: true, replaced: false };
+      }
+      /* 首次升级且内容不同：备份由按钮执行，不自动覆盖 */
+      showMigrationBar(local, cloud.data, lastSavedAt);
+      return { hasCloud: true, migration: true };
+    }
+
+    const res = await reconcile(local, cloud.data, lastSavedAt, { applyLive: false });
+    return { hasCloud: true, replaced: !!(res && res.ok), merged: true };
+  } catch (e) {
+    return { hasCloud: false, error: e.message };
+  }
 }
 
 /* ── 令牌弹窗 ── */

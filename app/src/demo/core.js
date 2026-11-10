@@ -1,9 +1,10 @@
 import THREE from '../three.js';
+import {mulberry32} from '../utils.js';
+export {mulberry32};   /* P4 去重：demo/core 与 utils 的双实现合一 */
 
 /* ================= demo 美术核心（移植自 demo/tree-proj/js/00-bootstrap.js） =================
    确定性随机 + Simplex 噪声 + Canvas 程序化贴图。纯函数集合，无副作用。 */
-export function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);
-  t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+
 var SEED=20260930;
 var F2=0.5*(Math.sqrt(3)-1),G2=(3-Math.sqrt(3))/6;
 var GRAD=[[1,1],[-1,1],[1,-1],[-1,-1],[1,0],[-1,0],[0,1],[0,-1]];

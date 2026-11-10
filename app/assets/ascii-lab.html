@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ASCII 造型实验室 · 码头 / 货船 / 单人小船</title>
+<style>
+  :root{
+    --bg:#070A11; --bg2:#0E1119; --line:rgba(255,255,255,.09); --line2:rgba(255,255,255,.16);
+    --tx:#EDEFF7; --tx2:#A7AEC0; --tx3:#6E7689; --accent:#8B96F8; --green:#4CC38A;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:
+      radial-gradient(1200px 600px at 70% -10%, rgba(139,150,248,.10), transparent 60%),
+      radial-gradient(900px 500px at 10% 110%, rgba(76,195,138,.07), transparent 60%),
+      var(--bg);
+    color:var(--tx);font:13px/1.6 "Microsoft YaHei",system-ui,sans-serif;min-height:100vh}
+  header{padding:34px 34px 10px}
+  .hrow{display:flex;align-items:center;gap:12px}
+  .badge{font:700 9.5px/1 Consolas,monospace;letter-spacing:.18em;color:#0B0E16;background:var(--accent);
+    padding:5px 8px;border-radius:5px}
+  h1{margin:0;font-size:19px;font-weight:650;letter-spacing:-.01em}
+  header p{margin:8px 0 0;color:var(--tx2);font-size:11.5px;max-width:760px}
+  header a{color:var(--accent);text-decoration:none}
+  header a:hover{text-decoration:underline}
+  main{padding:16px 34px 60px;display:grid;grid-template-columns:1fr;gap:18px;max-width:1180px;margin:0 auto}
+  .card{background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.015));
+    border:1px solid var(--line);border-radius:14px;padding:14px 14px 12px;display:flex;flex-direction:column;gap:10px;
+    box-shadow:0 16px 48px rgba(0,0,0,.35)}
+  .ch{display:flex;align-items:baseline;gap:10px}
+  .ch h2{margin:0;font-size:14.5px;font-weight:650}
+  .tag{font-size:9.5px;color:var(--tx3);border:1px solid var(--line);border-radius:999px;padding:1px 8px;white-space:nowrap}
+  .artrow{display:flex;gap:12px;align-items:flex-start}
+  .artwrap{flex:1;min-width:0}
+  pre.art{overflow:visible;margin:0;padding:10px 12px;border-radius:10px;background:#0A0D15;border:1px solid var(--line);
+    color:#D7DCEA;overflow:auto;font-family:Consolas,"Courier New",monospace;font-weight:600;
+    text-shadow:0 0 14px rgba(139,150,248,.18);white-space:pre;tab-size:2}
+  pre.art.big{font-size:12.5px;line-height:1.12}
+  pre.art.sm{font-size:11px;line-height:1.08}
+  .cap{font-size:9.5px;color:var(--tx3);margin-top:5px;letter-spacing:.05em}
+  .refs{display:flex;gap:10px}
+  .refs figure{margin:0;flex:1;min-width:0}
+  .refs img{width:100%;height:74px;object-fit:cover;border-radius:8px;border:1px solid var(--line);
+    filter:grayscale(1) contrast(1.05) brightness(.8)}
+  .refs figcaption{font-size:9px;color:var(--tx3);margin-top:4px;line-height:1.35}
+  .note{margin:0;font-size:10.5px;color:var(--tx2);border-left:2px solid var(--line2);padding-left:9px}
+  .note b{color:var(--tx);font-weight:600}
+  .kbd{font:600 9.5px/1 Consolas,monospace;color:var(--tx3);border:1px solid var(--line);border-radius:4px;padding:1px 4px}
+  footer{padding:0 34px 30px;color:var(--tx3);font-size:10px}
+</style>
+</head>
+<body>
+<header>
+  <div class="hrow">
+    <span class="badge">ASCII LAB</span>
+    <h1>码头 · 货船 · 单人小船</h1>
+  </div>
+  <p>按参考图重绘的三套 ASCII 造型：<b>大图</b>看结构，<b>小图</b>看落地尺寸（周视图 7 座码头 / P1·P2 左下货船 / 返回键小船）。
+    右边是找来的参考图（灰度缩略，仅本地对照）。直接在下方批注要改的地方，我按版本迭代。 ·
+    <a href="./">← 回应用</a></p>
+</header>
+
+<main>
+  <!-- ================= 码头 ================= -->
+  <section class="card" id="dock">
+    <div class="ch"><h2>① 码头</h2><span class="tag">周视图底部 · 7 座</span><span class="tag">v1</span></div>
+    <div class="artrow">
+      <div class="artwrap">
+        <pre class="art big">        (o)
+        |
+  |_|_|_|_|_|_|_|_|
+ |===================|
+ |___________________|
+   ||     ||     ||
+   ||     ||     ||
+~~~~~~~~~~~~~~~~~~~~~~
+     .      .      .</pre>
+        <div class="cap">大 · 结构稿（甲板/栏杆/灯柱/桩柱/水线）</div>
+      </div>
+      <div class="artwrap" style="max-width:170px">
+        <pre class="art sm">   (o)
+   ||
+ |_|_|_|
+ =======
+  || ||
+ ~~~~~~</pre>
+        <div class="cap">小 · 落地稿（约 7×6 字符）</div>
+      </div>
+    </div>
+    <div class="refs">
+      <figure><img src="refs/dock-pier.jpg" alt="栈桥"><figcaption>参考：木栈桥——长甲板、桩柱、水线倒影</figcaption></figure>
+      <figure><img src="refs/dock-float.jpg" alt="浮码头"><figcaption>参考：浮码头——木甲板边梁、桩柱、栏杆框架</figcaption></figure>
+    </div>
+    <p class="note">要点：<b>甲板 2 行厚度</b>（上层 plank＝=，下层边梁）；<b>栏杆在甲板之上</b>（立柱＋横杆）；<b>3 根桩柱</b>入水；灯柱 1 根；水线只留一行。</p>
+  </section>
+
+  <!-- ================= 货船 ================= -->
+  <section class="card" id="cargo">
+    <div class="ch"><h2>② 货船</h2><span class="tag">P1 月度分配 · P2 左下</span><span class="tag">v1</span></div>
+    <div class="artrow">
+      <div class="artwrap">
+        <pre class="art big">          o                             ____  ~~|
+           \                            |  |    |
+            \                  /o       |__|    |
+             \                /     _______________
+              \              /      |  o   o   o  |
+               |            /       |  o   o   o  |
+       o       |           |        |  o   o   o  |
+    |      |   |           |        |  o   o   o  |
+    ________|__|__|__|__|__|__|__|__|  o   o   o  |
+  ____________________________________________________
+  \__________________________________________________/
+   \_________________________________________________/
+    \________________________________________________/
+~~~~   ~~~~   ~~~~   ~~~~   ~~~~   ~~~~   ~~~~   ~~~~</pre>
+        <div class="cap">大 · 结构稿（艏楼/双吊杆/货舱栏杆/艉楼/烟囱）</div>
+      </div>
+      <div class="artwrap" style="max-width:170px">
+        <pre class="art sm">        |\      ____
+  ______|_\____|____|__
+  \___________________/
+   ~~~~~~~~~~~~~~~~~</pre>
+        <div class="cap">小 · 落地稿（约 22×5 字符）</div>
+      </div>
+    </div>
+    <div class="refs">
+      <figure><img src="refs/cargo-silhouette.jpg" alt="货船剪影"><figcaption>参考：杂货船侧影——艏斜桅、双吊杆、艉楼窗排、烟囱</figcaption></figure>
+      <figure><img src="refs/cargo-bulk.jpg" alt="散货船"><figcaption>参考：散货船侧视——低长船体＋单吊杆＋艉楼</figcaption></figure>
+    </div>
+    <p class="note">要点：<b>低长船体</b>（艏斜、艉圆）；<b>双吊杆</b>一左一右＋滑轮 o；<b>艉楼 4 层窗排</b>＋烟囱＋雷达桅；水线分段、甲板栏杆贯通。</p>
+  </section>
+
+  <!-- ================= 单人小船 ================= -->
+  <section class="card" id="boat">
+    <div class="ch"><h2>③ 单人小船</h2><span class="tag">返回键 · 月分配小船</span><span class="tag">v1</span></div>
+    <div class="artrow">
+      <div class="artwrap">
+        <pre class="art big">                             '
+                   o        /
+     ====          |       /
+      ---------o-----     /
+    ______________________
+    \ - - - - - - - - - -\
+     \- - - - - - - - - -\
+      ___________________
+  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~</pre>
+        <div class="cap">大 · 结构稿（划艇：艏翘起、舷缘、桨架、桨、划手）</div>
+      </div>
+      <div class="artwrap" style="max-width:170px">
+        <pre class="art sm">       o
+    __/|____
+    \_______/
+     ~~~~~~~</pre>
+        <div class="cap">小 · 落地稿（约 12×5 字符）</div>
+      </div>
+    </div>
+    <div class="refs">
+      <figure><img src="refs/rowboat.jpg" alt="划艇"><figcaption>参考：木划艇侧视——艏翘、搭桨、舷板线条</figcaption></figure>
+    </div>
+    <p class="note">要点：<b>艏高艉平</b>；舷缘一条实线；船身 2 条板缝；桨横搭＋桨架 o；划手简化为 o/| 两字符。</p>
+  </section>
+</main>
+
+<footer>ASCII LAB · v1 · 2026-11-07 · 定稿后再接入 ascii-sea.js（码头/货船）与返回键小船绘制；参考图仅作本地对照。</footer>
+</body>
+</html>

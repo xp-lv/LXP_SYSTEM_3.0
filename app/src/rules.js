@@ -12,7 +12,10 @@
 export function assertInvariant(node,patch){
   if(!node)return;
   const p=patch||{};
-  if(p.lvl==='top'&&node.depth>=2)
+  /* ~~顶层3级封顶~~（R2，2026-11-05 移除）：四页面化后 P1 画布只呈现分支层，
+     深度封顶失去场景；Wood 分解深度不限——粒度底线是 0.5–8h 带宽（R24 提示），
+     不是层数。分支详情下探逐层可建可操作。 */
+  if(false&&p.lvl==='top'&&node.depth>=2)
     throw new Error('顶级目标最多3级（当前深度'+node.depth+'），请在月度详情做月度分解');
   if(node.lvl==='month'&&p.assignM!==undefined&&node.assignM&&p.assignM!==node.assignM)
     throw new Error('月度任务的月份锚点已冻结为 '+node.assignM);
@@ -24,6 +27,23 @@ export function assertInvariant(node,patch){
      不影响对已存在二层节点的普通修改（工时/进度/补点） */
   if(p.lvl==='week'&&node.lvl==='week'&&node.parent&&node.parent.lvl==='week')
     throw new Error('周度分解最多两层');
+  /* —— 方法论治理（模块 12 一期）—— */
+  /* R59（管线细化）：定型作用于分支——一级分支可为未分解空壳（建分支→定型→配月后
+     才 Wood 分解）；树根、特殊叶（探针/里程碑）、更深的叶任务不可 */
+  if(p.gov!==undefined){
+    let d=0;for(let x=node.parent;x;x=x.parent)d++;
+    if(!(node.parent&&!node.kind&&(d===1||!node.leaf)))
+      throw new Error('定型只作用于分支：一级分支（可为空壳）或更深的容器（树根/叶任务/探针不可，R59）');
+  }
+  /* R77：里程碑零工时状态锚，progress 写入拒绝（无"完成"语义） */
+  if(node.kind==='milestone'&&(p.progress!==undefined||p.hours!==undefined))
+    throw new Error('里程碑是派生点亮的状态锚，不可勾选完成或改工时');
+  /* 探针以「落定」为唯一完成通道（AI-DOC/11 M3：结论必填），不直接勾选 */
+  if(node.kind==='probe'&&p.progress!==undefined)
+    throw new Error('探针以「落定」结束（结论+继续/放弃），不直接勾选完成');
+  /* 探针建卡走专门入口（名额与必填校验在 addProbe） */
+  if(p.kind==='probe')
+    throw new Error('探针卡请用「建探针卡」入口创建（校验问题/放弃条件与名额）');
 }
 
 /**
@@ -78,6 +98,17 @@ export function snapNode(n){
     makeup:n.makeup||null,order:n.order!=null?n.order:null,
     wOrder:n.wOrder!=null?n.wOrder:null,
     checklist:(n.checklist||null)&&n.checklist.map(c=>({t:c.t,done:!!c.done})),
+    /* 治理扩展（schema v3 §J1/§J4；可缺省） */
+    kind:n.kind||null,gov:n.gov||null,frozen:n.frozen||null,
+    contract:n.contract||null,lock:n.lock||null,zone:n.zone||null,
+    inc:n.inc?{verify:n.inc.verify}:null,
+    probe:n.probe?JSON.parse(JSON.stringify(n.probe)):null,
+    dependsOn:(n.dependsOn&&n.dependsOn.length)?n.dependsOn.slice():null,
+    extWait:!!n.extWait,extWaitState:n.extWaitState||null,due:n.due||null,
+    wlane:n.wlane||null,                            /* 探针下 Wood：'try'探索期 / 'exec'落定后执行 */
+    goalRef:n.goalRef||null,                        /* T3：Wood 卡所属的目标版本 id */
+    goalTree:n.goalTree?JSON.parse(JSON.stringify(n.goalTree)):null,  /* T3 目标版本树（分支持有） */
+    closed:n.closed||null,closeNote:n.closeNote||null,
     children:(n.children||[]).map(snapNode)};
 }
 
@@ -96,6 +127,17 @@ export function reviveNode(snap){
     order:snap.order!=null?snap.order:null,
     wOrder:snap.wOrder!=null?snap.wOrder:null,
     checklist:(snap.checklist||null)&&snap.checklist.map(c=>({t:c.t,done:!!c.done})),
+    /* 治理扩展（schema v3 §J1/§J4；缺省=普通任务·未治理） */
+    kind:snap.kind||null,gov:snap.gov||null,frozen:snap.frozen||null,
+    contract:snap.contract||null,lock:snap.lock||null,zone:snap.zone||null,
+    inc:snap.inc?{verify:snap.inc.verify}:null,
+    probe:snap.probe?JSON.parse(JSON.stringify(snap.probe)):null,
+    dependsOn:(snap.dependsOn&&snap.dependsOn.length)?snap.dependsOn.slice():null,
+    extWait:!!snap.extWait,extWaitState:snap.extWaitState||null,due:snap.due||null,
+    wlane:snap.wlane||null,
+    goalRef:snap.goalRef||null,
+    goalTree:snap.goalTree?JSON.parse(JSON.stringify(snap.goalTree)):null,
+    closed:snap.closed||null,closeNote:snap.closeNote||null,
     children:[]};
   (snap.children||[]).forEach(c=>{
     const child=reviveNode(c);child.parent=n;n.children.push(child);

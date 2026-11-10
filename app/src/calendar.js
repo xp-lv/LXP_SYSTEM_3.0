@@ -57,17 +57,57 @@ function shift(n){const s=new Date(n);s.setHours(s.getHours()-DAY_SPLIT);return 
 export function today(){const n=shift(new Date());
   return{m:mstr(n),w:weekKeyOf(n),d:dstr(n)}}
 
-/* —— 有效分配解析（沿父链取最近显式分配）—— */
-function eff(n,f){for(let x=n;x;x=x.parent){const v=f(x);if(v)return v}return null}
-export const effM=n=>eff(n,x=>x.assignM);
-export const effW=n=>eff(n,x=>x.assignW);
-export const effD=n=>eff(n,x=>x.assignD);
+/* —— 有效分配解析（沿父链取最近显式分配）——
+   effD 对“未完成后代”不再穿过已完成的祖先：完成父节点旧日期属于已完成的工作，
+   新加子任务不应继承它变成逾期。已完成节点自身仍可取到祖先日（历史展示）。
+   周/月视图统一改走 effTimeline，不再分别使用 effW/effM。 */
+export const effD=n=>{
+  const incomplete=(n.progress||0)<1;
+  for(let x=n;x;x=x.parent){
+    if(incomplete&&x!==n&&(x.progress||0)>=1)break;
+    if(x.assignD)return x.assignD;
+  }
+  return null;
+};
+
+/* 统一时间线（叶子唯一排期主体）：
+   day 优先级：自身 makeup → 自身 assignD → 最近祖先 makeup → 最近祖先 assignD
+   week：有 day 取 day 所属周；否则自身/最近祖先 assignW
+   month：自身/最近祖先 assignM
+   所有周/日/月视图都应以此为准，容器不单独决定自己属于哪一周。 */
+export function effTimeline(n){
+  let day=null,daySource=null;
+  if(n){
+    if(n.makeup){day=n.makeup;daySource='makeup'}
+    else if(n.assignD){day=n.assignD;daySource='assignD'}
+    else{
+      const incomplete=(n.progress||0)<1;
+      for(let x=n.parent;x;x=x.parent){
+        if(incomplete&&(x.progress||0)>=1)break;
+        if(x.makeup){day=x.makeup;daySource='makeup';break}
+        if(x.assignD){day=x.assignD;daySource='assignD';break}
+      }
+    }
+  }
+  let week=null,weekSource=null;
+  if(day){week=weekKeyOf(parse(day));weekSource='day'}
+  else{
+    for(let x=n;x;x=x.parent){
+      if(x.assignW){week=x.assignW;weekSource='assignW';break}
+    }
+  }
+  let month=null,monthSource=null;
+  for(let x=n;x;x=x.parent){
+    if(x.assignM){month=x.assignM;monthSource='assignM';break}
+  }
+  return {day,week,month,daySource,weekSource,monthSource};
+}
 
 /** 展示层逾期：有效落日（补点优先）早于 dayKey，且未完成/未放弃。
  *  n.overdue 是历史事实标志（R16/R17），不作为展示/统计口径。 */
 export function isOverdue(n,dayKey){
   if(!n||!n.leaf||n.progress>=1||n.abandoned)return false;
-  const d=n.makeup||effD(n);
+  const d=effTimeline(n).day;
   return !!d&&d<(dayKey||today().d);
 }
 

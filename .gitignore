@@ -36,3 +36,6 @@ dist/
 Thumbs.db
 /.vscode/
 /.idea/
+
+# ── 数据快照 / 恢复导出（运行时数据，绝不提交）──
+deploy/lxp-*.json
