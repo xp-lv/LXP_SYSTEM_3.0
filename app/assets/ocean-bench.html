@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>ocean bench</title>
+<style>
+  html,body{margin:0;height:100%;background:#05060A;font-family:Consolas,monospace;color:#9BA3B8}
+  #plannerOcean{position:fixed;inset:0;width:100vw;height:100vh;display:block}
+  #hud{position:fixed;right:10px;top:10px;z-index:9;background:rgba(10,12,18,.85);border:1px solid rgba(255,255,255,.12);
+       border-radius:8px;padding:10px 14px;font-size:12px;line-height:1.8;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="plannerOcean"></canvas>
+<div id="hud">ocean bench · 等待测量</div>
+<script type="module">
+  import { initOcean } from '../src/ocean.js';
+  initOcean();
+
+  /* 采样器 + 指纹：只有「指纹在变」的采样才算数（防 IO 暂停的假读数） */
+  window.__sample = (n) => new Promise((resolve) => {
+    const cv = document.getElementById('plannerOcean');
+    const ctx = cv.getContext('2d');
+    const dts = []; let last = 0;
+    let fpA = 0, fpB = 0;
+    const fp = () => { try { const d = ctx.getImageData(0, 0, 400, 260).data; let s = 0; for (let i = 3; i < d.length; i += 24) s += d[i]; return s; } catch (e) { return -1; } };
+    fpA = fp();
+    function f(t) {
+      if (last) dts.push(t - last);
+      last = t;
+      if (dts.length >= n) {
+        dts.sort((a, b) => a - b);
+        fpB = fp();
+        const q = (p) => dts[Math.min(dts.length - 1, Math.floor(p * dts.length))];
+        resolve({ fps: Math.round(1000 / (dts.reduce((a, b) => a + b, 0) / dts.length)),
+                  p50: Math.round(q(.5)), p95: Math.round(q(.95)), max: Math.round(dts[dts.length - 1]),
+                  long: dts.filter((d) => d > 34).length, painting: fpA !== fpB });
+      } else requestAnimationFrame(f);
+    }
+    requestAnimationFrame(f);
+  });
+
+  const hud = document.getElementById('hud');
+  hud.textContent = 'ocean bench · 就绪（window.__sample(n)）';
+</script>
+</body>
+</html>

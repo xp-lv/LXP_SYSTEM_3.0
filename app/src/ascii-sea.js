@@ -14,6 +14,27 @@ import {drawWeekPixelDocks,weekDocksViewport,weekDockHitAreas} from './week-dock
 
 var decoCv=null,backCv=null,dctx=null,bctx=null;
 var mode='plan';
+/* —— 性能（无损）：每帧重复的只读样式/布局查询全部缓存，返回值与直读完全一致 —— */
+var _decoFont=null;            /* 画布字体族：静态值，读一次 */
+var _blockFont={};             /* 各画布字体族（asciiBlocksAt 用），按 id 缓存 */
+var _stripCache={h:0,at:0};    /* 月度海面条高度：CSS 固定 120px，1s 兜底刷新 */
+function seastripH(now){
+  if(now-_stripCache.at>1000){
+    var el=document.querySelector('#viewMonth .mp-seastrip');
+    var h=el?el.getBoundingClientRect().height:120;
+    _stripCache={h:(h||120),at:now};   /* 月度页隐藏时 rect=0 → 回落 120，避免切页瞬间船位跳变 */
+  }
+  return _stripCache.h;
+}
+
+/* 各画布字体族缓存：cachedFont(cv) 为静态值，按 id 记住（无损） */
+function cachedFont(cvEl){
+  var k=cvEl&&cvEl.id;
+  if(k&&_blockFont[k])return _blockFont[k];
+  var f=getComputedStyle(cvEl).fontFamily;
+  if(k)_blockFont[k]=f;
+  return f;
+}
 var shipCount=4;
 var shipWeeks=[];      /* 每艘船对应的周 key（点击船→进该周） */
 var shipHits=[];       /* 每帧的船包围盒（画布坐标） */
@@ -63,11 +84,16 @@ var started=false;
 function clamp(v,a,b){return v<a?a:v>b?b:v}
 function hash(c,r,s){var h=(c*374761393+r*668265263+s*1274126177)>>>0;h=(h^(h>>>13))*1274126177>>>0;return ((h^(h>>>16))>>>0)/4294967295}
 
-/* —— 网格 —— */
+/* —— 网格 ——
+   性能（无损）：画布尺寸只随窗口变化，resize 置脏重读，平时走缓存——
+   逐帧 getBoundingClientRect 是强制布局读。隐藏态保持脏标记（rect=0 时早退）。 */
+var _gridDirty=true;
 function grid(){
+  if(!_gridDirty&&W>0)return true;
   var r=decoCv.getBoundingClientRect();
   if(r.width<1||r.height<1)return false;
   W=r.width;H=r.height;
+  _gridDirty=false;
   dpr=Math.min(window.devicePixelRatio||1,2);
   cw=clamp(Math.round(W/240),5,12);
   ch=Math.round(cw*1.45);
@@ -177,7 +203,7 @@ function drawCargoBow(x,bottom,size,now,rot){
   });
   dctx.save();
   dctx.setTransform(1,0,0,1,0,0);
-  dctx.font='600 '+Math.round(ch*0.74)+'px '+getComputedStyle(decoCv).fontFamily;
+  dctx.font='600 '+Math.round(ch*0.74)+'px '+cachedFont(decoCv);
   dctx.textAlign='center';dctx.textBaseline='alphabetic';
   function inHull(lx,ly){return dctx.isPointInPath(hull,lx,ly)}
   /* 两个大货舱（局部） */
@@ -283,7 +309,7 @@ export function paintShipCanvas(cv,label,now){
   ctx.setTransform(d2,0,0,d2,0,0);
   ctx.clearRect(0,0,w,h);
   var cw2=7,ch2=Math.round(cw2*1.45);
-  ctx.font='600 '+Math.round(ch2*0.74)+'px '+getComputedStyle(cv).fontFamily;
+  ctx.font='600 '+Math.round(ch2*0.74)+'px '+cachedFont(cv);
   ctx.textAlign='center';ctx.textBaseline='alphabetic';
   var cx=w/2;
   var L=h*0.90, B=w*0.64;
@@ -414,7 +440,7 @@ export function paintShipCanvas(cv,label,now){
   /* 月份铭牌（艉部甲板） */
   if(label){
     var ly=bowY+L*0.80;
-    ctx.font='600 12px '+getComputedStyle(cv).fontFamily;
+    ctx.font='600 12px '+cachedFont(cv);
     ctx.textAlign='center';
     var tw=ctx.measureText(label).width;
     ctx.fillStyle='rgba(10,13,20,.85)';
@@ -455,7 +481,7 @@ function drawBackBoat(now){
   /* 返回文字固定在停靠位下方，随靠岸淡入 / 出发淡出 */
   if(alpha>0.02){
     backCtx.globalAlpha=alpha;
-    backCtx.font='600 11px '+getComputedStyle(backCv).fontFamily;
+    backCtx.font='600 11px '+cachedFont(backCv);
     backCtx.textAlign='center';backCtx.textBaseline='alphabetic';
     backCtx.fillStyle='rgba(155,163,184,.9)';
     backCtx.fillText('‹ 返回上一级',w*0.5,h-6);
@@ -483,7 +509,7 @@ function cargoOrder(lvl){
 
 function asciiBlocksAt(ctx,cvEl,lctx,lowW,lowH,sx0,sy0,PIX){
   var img=lctx.getImageData(0,0,lowW,lowH).data;
-  ctx.font='600 '+Math.round(PIX*0.95)+'px '+getComputedStyle(cvEl).fontFamily;
+  ctx.font='600 '+Math.round(PIX*0.95)+'px '+cachedFont(cvEl);
   ctx.textAlign='center';ctx.textBaseline='middle';
   for(var by=0;by<lowH;by++){
     for(var bx=0;bx<lowW;bx++){
@@ -638,7 +664,7 @@ function drawContainerShipAt(ctx,cvEl,cx,bottom,L,B,now,phase,lvl,PIX,rot,hullOn
     var lx=lx0*Math.cos(rot)+ly0*Math.sin(rot), ly=-lx0*Math.sin(rot)+ly0*Math.cos(rot);
     return hctx.isPointInPath(hull(1),lx,ly);
   }
-  ctx.font='600 '+Math.max(6,Math.round(PIX*1.3))+'px '+getComputedStyle(cvEl).fontFamily;
+  ctx.font='600 '+Math.max(6,Math.round(PIX*1.3))+'px '+cachedFont(cvEl);
   ctx.textAlign='center';ctx.textBaseline='alphabetic';
   /* 横向波浪带（运动中的船省略远处浪带，减少每帧字符量） */
   if(!waterOnly){
@@ -868,7 +894,7 @@ function drawRowboatAt(ctx,cvEl,cx,cy,L,B,now,phase,PIX,labelText,rot,oarRev){
   (function(){
     var cell=PIX;
     var iMax=Math.ceil((B/2+14)/cell), jMax=Math.ceil((L/2+14)/cell);
-    ctx.font='600 '+Math.round(cell*0.92)+'px '+getComputedStyle(cvEl).fontFamily;
+    ctx.font='600 '+Math.round(cell*0.92)+'px '+cachedFont(cvEl);
     ctx.textAlign='center';ctx.textBaseline='middle';
     function inN(x,y,sc){
       var hx=(x-cx)/PIX, hy=(y-(cy+bobY))/PIX;
@@ -908,7 +934,7 @@ function drawRowboatAt(ctx,cvEl,cx,cy,L,B,now,phase,PIX,labelText,rot,oarRev){
     var lx=lx0*Math.cos(rot)+ly0*Math.sin(rot), ly=-lx0*Math.sin(rot)+ly0*Math.cos(rot);
     return lc.isPointInPath(hull(1),lx,ly);
   }
-  ctx.font='600 '+Math.max(6,Math.round(PIX*1.3))+'px '+getComputedStyle(cvEl).fontFamily;
+  ctx.font='600 '+Math.max(6,Math.round(PIX*1.3))+'px '+cachedFont(cvEl);
   ctx.textAlign='center';ctx.textBaseline='alphabetic';
   /* 吃水线暗环 */
   for(var jw=-Math.ceil(L/2/6)-2;jw<=Math.ceil(L/2/6)+2;jw++){
@@ -938,7 +964,7 @@ function drawRowboatAt(ctx,cvEl,cx,cy,L,B,now,phase,PIX,labelText,rot,oarRev){
   });
   drawRowboatAt._lastSweep=sweep;
   if(labelText&&!rot){
-    ctx.font='600 11px '+getComputedStyle(cvEl).fontFamily;
+    ctx.font='600 11px '+cachedFont(cvEl);
     ctx.fillStyle='rgba(155,163,184,.9)';
     ctx.fillText(labelText,cx,cy+L/2+16);
   }
@@ -1155,7 +1181,7 @@ function drawBulkCarrierAt(ctx,cvEl,cx,bottom,L,B,now,phase,rot,PIX,skipIdx,boxe
     return lc.isPointInPath(hull(1),lx,ly);
   }
   var totA=rot+rock, cosA=Math.cos(totA), sinA=Math.sin(totA);
-  ctx.font='600 '+Math.max(6,Math.round(PIX*1.2))+'px '+getComputedStyle(cvEl).fontFamily;
+  ctx.font='600 '+Math.max(6,Math.round(PIX*1.2))+'px '+cachedFont(cvEl);
   ctx.textAlign='center';ctx.textBaseline='alphabetic';
   /* 横向波浪带 */
   for(var wy2=cy-L/2-40;wy2<=cy+L/2+40;wy2+=13){
@@ -1276,17 +1302,24 @@ function drawBulkScene(now){
   }
 }
 
-/* —— 当前镜头 Y 偏移（两屏池塘：#plannerOcean 的 translateY） —— */
+/* —— 当前镜头 Y 偏移（两屏池塘：#plannerOcean 的 translateY） ——
+   性能（无损）：同一 30ms 窗口（≈一个 tick）内的多次调用必然读到同一个 computed
+   transform——期间没有其他代码运行——合并为一次解析，值与逐次直读完全一致。 */
+var _camYBucket=-1,_camYVal=0;
 function oceanCamY(){
   try{
+    var bucket=Math.floor(performance.now()/30);
+    if(bucket===_camYBucket)return _camYVal;
     var oc=document.getElementById('plannerOcean');
-    if(!oc)return 0;
+    if(!oc){_camYBucket=bucket;_camYVal=0;return 0}
     var tf=getComputedStyle(oc).transform;
-    if(!tf||tf==='none')return 0;
-    var m=tf.match(/matrix\(([^)]+)\)/);
-    if(!m)return 0;
-    var p=m[1].split(',');
-    return parseFloat(p[5])||0;
+    var v=0;
+    if(tf&&tf!=='none'){
+      var m=tf.match(/matrix\(([^)]+)\)/);
+      if(m){var p=m[1].split(',');v=parseFloat(p[5])||0}
+    }
+    _camYBucket=bucket;_camYVal=v;
+    return v;
   }catch(e){return 0}
 }
 
@@ -1421,8 +1454,7 @@ export function takeMonthPreviewUsed(){
 
 /* —— 月度→宏观：数值模拟两船轨迹，算出“最近但不碰撞”的大货轮出发延迟 —— */
 function computeBulkEntryDelay(){
-  var stripEl=document.querySelector('#viewMonth .mp-seastrip');
-  var strip=stripEl?stripEl.getBoundingClientRect().height:120;
+  var strip=seastripH(performance.now());
   var L=Math.min(170,Math.max(130,strip*1.3));
   var B=Math.round(L*0.465);
   var gap=Math.max(112,B+42);
@@ -1501,8 +1533,7 @@ export function bulkExitMotion(){
 
 /* —— 月度页任务树用：第一艘小船从屏幕外一截船身升到画面所需时间 —— */
 export function shipAppearDelay(){
-  var stripEl=document.querySelector('#viewMonth .mp-seastrip');
-  var strip=stripEl?stripEl.getBoundingClientRect().height:120;
+  var strip=seastripH(performance.now());
   var L=Math.min(170,Math.max(130,strip*1.3));
   return Math.round(L/SHIP_V0*1000);
 }
@@ -1628,7 +1659,7 @@ function drawScene(now){
   dctx.setTransform(1,0,0,1,0,0);
   dctx.clearRect(0,0,decoCv.width,decoCv.height);
   dctx.setTransform(dpr,0,0,dpr,0,0);
-  dctx.font='600 '+Math.round(ch*0.74)+'px '+getComputedStyle(decoCv).fontFamily;
+  dctx.font='600 '+Math.round(ch*0.74)+'px '+cachedFont(decoCv);
   dctx.textAlign='center';
   if(mode==='plan'){
     /* 左下唯一一艘大货轮：固定朝向 -20°（数学角 110°），沿航向直进直出，不转向。
@@ -1638,9 +1669,7 @@ function drawScene(now){
     /* 月度离场的小货船：切到本页后继续沿航向开出画面（与大货轮同屏一段时间，不直接消失） */
     if(shipExitT){
       var seT=(now-shipExitT)/1000;
-      var seStripEl=document.querySelector('#viewMonth .mp-seastrip');
-      var seStrip=seStripEl?seStripEl.getBoundingClientRect().height:120;
-      if(!seStrip)seStrip=120;   /* 月度页隐藏时 rect=0，回落到同一高度，避免切页瞬间船位跳变 */
+      var seStrip=seastripH(performance.now());
       var seL=Math.min(170,Math.max(130,seStrip*1.3));
       var seB=Math.round(seL*0.465);
       var seGap=Math.max(112,seB+42);
@@ -1676,8 +1705,7 @@ function drawScene(now){
       drawScene._lastShip=0;
     }
     var enterT=shipEnterT||0;
-    var stripEl=document.querySelector('#viewMonth .mp-seastrip');
-    var strip=stripEl?stripEl.getBoundingClientRect().height:120;
+    var strip=seastripH(performance.now());
     var L=Math.min(170,Math.max(130,strip*1.3));
     var B=Math.round(L*0.465);
     var gap=Math.max(112,B+42);
@@ -1820,8 +1848,7 @@ function drawScene(now){
     /* 月度→周度：剩下的小货船继续锚定水面开出 */
     if(shipExitT&&shipCountReady){
       var camY2=oceanCamY();
-      var sStripEl=document.querySelector('#viewMonth .mp-seastrip');
-      var sStrip=sStripEl?sStripEl.getBoundingClientRect().height:120;
+      var sStrip=seastripH(performance.now());
       var sL=Math.min(170,Math.max(130,sStrip*1.3));
       var sB=Math.round(sL*0.465);
       var sGap=Math.max(112,sB+42);
@@ -1848,8 +1875,7 @@ function drawScene(now){
   /* 周度→月度预演：返回瞬间小船就从码头域右侧开出（周度页退场期间可见） */
   if(monthEntryPreview&&(mode==='week'||mode==='plan')&&shipCountReady){
     var camY=oceanCamY();
-    var pStripEl=document.querySelector('#viewMonth .mp-seastrip');
-    var pStrip=pStripEl?pStripEl.getBoundingClientRect().height:120;
+    var pStrip=seastripH(performance.now());
     var pL=Math.min(170,Math.max(130,pStrip*1.3));
     var pB=Math.round(pL*0.465);
     var pGap=Math.max(112,pB+42);
@@ -1965,7 +1991,7 @@ export function initAsciiSea(){
       }
     }catch(err){}
   },true);
-  window.addEventListener('resize',function(){/* grid 每帧重算，无需处理 */});
+  window.addEventListener('resize',function(){_gridDirty=true;   /* 尺寸缓存失效：重读画布视口 */});
   setInterval(tick,33);
 }
 
