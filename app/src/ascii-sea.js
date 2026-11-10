@@ -37,17 +37,19 @@ function cachedFont(cvEl){
 }
 
 /* 复用式离屏画布（无损）：船体低分辨率栅格化不再逐帧 createElement——分配+GC 是帧尖刺来源。
-   槽 0=运动货船路径，槽 1=返回小船/大货轮（互不嵌套，防踩踏）。只增不减尺寸；
-   调用方在同一函数内消费完毕（asciiBlocksAt 立即读取），无跨帧持有。 */
-var _scratch=[null,null];
+   槽 0=运动货船路径，槽 1=返回小船/大货轮（互不嵌套，防踩踏）。
+   ⚠ 尺寸必须精确等于 w×h（与原「每帧新建画布」语义一致）：调用方用 5 参
+   drawImage(low, dx,dy, dw,dh) 会绘制**整张源画布**——画布若大于 w×h，
+   旧内容会被一起压进船位（曾导致船模型错乱）。尺寸不变时手动整幅清空。 */
+var _scratch=[null,null,null];
 function scratchCv(slot){return _scratch[slot]}
 function scratchLow(slot,w,h){
   var cv=_scratch[slot];
   if(!cv){cv=document.createElement('canvas');_scratch[slot]=cv;}
-  if(cv.width<w||cv.height<h){cv.width=Math.max(w,cv.width);cv.height=Math.max(h,cv.height);}
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}   /* 赋值即清空+重置上下文 */
   var c=cv.getContext('2d');
   c.setTransform(1,0,0,1,0,0);
-  c.clearRect(0,0,w,h);
+  c.clearRect(0,0,w,h);                                      /* 尺寸未变时也要清掉上一帧内容 */
   c.imageSmoothingEnabled=false;
   return c;
 }
@@ -788,7 +790,7 @@ function drawRowboatAt(ctx,cvEl,cx,cy,L,B,now,phase,PIX,labelText,rot,oarRev){
   var bobY=Math.sin(now*0.0013+phase*1.7)*1.5;
   var cosR=Math.cos(rock),sinR=Math.sin(rock);
   var lowW=Math.ceil((B+56)/PIX), lowH=Math.ceil((L+40)/PIX);
-  var lc=scratchLow(1,lowW,lowH),low=scratchCv(1);   /* 复用离屏槽 1（无损） */
+  var lc=scratchLow(2,lowW,lowH),low=scratchCv(2);   /* 复用离屏槽 2（无损） */
   var ox=Math.round(lowW/2), oy=Math.round(lowH/2);
   var b=Math.round(B/2/PIX), l=Math.round(L/2/PIX);
   function hull(sc){

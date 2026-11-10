@@ -354,7 +354,11 @@ export class AsciiRenderer {
     this.width = width;
     this.height = height;
     this.dpr = dpr;
-    this.cw = clamp(Math.round(width / 124), 8, 13);
+    // [patched] finer grid (was: width/124 clamp 8..13) — smaller glyphs so each
+    // shark is drawn with far more ASCII characters (higher-res character art);
+    // column target host-tunable via (globalThis as any).__sharkCols.
+    const colsTarget = (globalThis as any).__sharkCols;
+    this.cw = clamp(Math.round(width / (typeof colsTarget === "number" ? colsTarget : 240)), 5, 12);
     this.ch = Math.round(this.cw * 1.45);
     this.cols = Math.ceil(width / this.cw);
     this.rows = Math.ceil(height / this.ch);
@@ -412,11 +416,16 @@ export class AsciiRenderer {
     const { ctx, dpr, cols, ch } = this;
     if (cols === 0) return;
     const t = world.time;
+    const prof = (globalThis as any).__sharkProfile;
+    const mark = (k: string, t0: number) => { if (prof) (globalThis as any).__sp[k] = performance.now() - t0; };
+    let ph = prof ? performance.now() : 0;
 
     this.consumeEvents(world);
     this.rasterizeSharks(world.sharks, t);
+    mark("raster", ph); ph = prof ? performance.now() : 0;
     this.depositWake(world);
     this.diffuse(dt);
+    mark("wake", ph); ph = prof ? performance.now() : 0;
 
     // [patched] diff render (lossless): the old code blitted the full static bg every
     // frame, dirtying the whole texture (multi-MB upload + full-screen recomposite per
@@ -429,11 +438,13 @@ export class AsciiRenderer {
     const diffOn = (globalThis as any).__sharkDiff !== false;
     const n = this.cols * this.rows;
     const cur = this.paintedCur, prev = this.paintedPrev;
+    mark("mark", ph); ph = prof ? performance.now() : 0;
     cur.fill(0);
     for (let i = 0; i < n; i++) {
       if (this.sharkFlag[i] || this.heat[i] >= 0.08 || this.fishStamp[i] === this.frameId) { cur[i] = 1; continue; }
       if (this.dotKind[i] !== 0 || this.energy[i] >= 0.45) cur[i] = 1;
     }
+    mark("diffmark", ph); ph = prof ? performance.now() : 0;
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (!diffOn || !this.diffReady || cur.length !== n || prev.length !== n) {
@@ -460,10 +471,12 @@ export class AsciiRenderer {
         }
       }
     }
+    mark("restore", ph); ph = prof ? performance.now() : 0;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     prev.set(cur);
 
     this.drawDots(t);
+    mark("dots", ph); ph = prof ? performance.now() : 0;
 
     ctx.font = `600 ${Math.round(ch * 0.74)}px ${this.fontFamily}`;
     ctx.textAlign = "center";
@@ -472,6 +485,8 @@ export class AsciiRenderer {
     this.drawHeat();
     this.drawFish();
     this.drawSharks(t);
+    mark("glyphs", ph);
+    if (prof) { const sp = (globalThis as any).__sp; sp.frames = (sp.frames || 0) + 1; }
   }
 
   // ── simulation → field ──────────────────────────────────────────────
@@ -817,14 +832,14 @@ export class AsciiRenderer {
       // __sharkShimmer (default: on) so the app can A/B it.
       const shimmer = (globalThis as any).__sharkShimmer !== false;
       const tick = Math.floor(t * 2.4 + (key % 997) / 97);
-      const roll = shimmer ? hash3(key, tick, 7) : 0.5;
+      const roll = hash3(key, tick, 7);
 
       if (flag === FLAG_EDGE) {
         // Soft, anti-aliased silhouette: no block, just a light glyph.
         const set = shade >= 0.5 ? EDGE_HEAVY : EDGE_LIGHT;
         const g = (70 + shade * 80) * dim;
         ctx.fillStyle =
-          roll < 0.07
+          shimmer && roll < 0.07
             ? ACCENTS[key % ACCENTS.length]
             : `rgb(${Math.round(g * tr)},${Math.round(g * tg)},${Math.min(255, Math.round(g * tb + 6))})`;
         ctx.fillText(set[(key >>> 8) % set.length], x + cw / 2, y + ch / 2 + 1);

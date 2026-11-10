@@ -14,13 +14,12 @@
 <canvas id="plannerOcean"></canvas>
 <div id="hud">ocean bench</div>
 <script type="module">
-  /* 基准：用「带分相计时的同源构建」驱动与本页同尺寸的画布，读各阶段毫秒数。
-     生产 ocean.js 走 app/vendor/ascii-sharks.esm.js；这里手动复刻其装配（同参数）。 */
+  /* 基准：带分相计时的构建驱动同尺寸画布。__benchRun(ms) 用 setInterval 驱动。 */
   window.__sp = {};
   window.__sharkProfile = true;
   window.__sharkShimmer = false;
-  window.__sharkCols = 240;                 /* 与生产一致的列密度 */
-  const m = await import('../vendor/ascii-sharks-prof.esm.js');
+  window.__sharkCols = 240;
+  const m = await import('../vendor/ascii-sharks-prof2.esm.js');
   const cv = document.getElementById('plannerOcean');
   const renderer = new m.AsciiRenderer(cv);
   renderer.setFontFamily(getComputedStyle(cv).fontFamily);
@@ -38,7 +37,6 @@
   window.addEventListener('resize', resize);
   resize();
 
-  /* 固定步进驱动：不依赖 rAF（IAB 会冻结），用 setInterval 逐帧推进并渲染 */
   let acc = 0, last = performance.now();
   window.__benchRun = (ms) => new Promise((resolve) => {
     const t0 = performance.now();
@@ -46,28 +44,21 @@
     const iv = setInterval(() => {
       const now = performance.now();
       const dt = Math.min(0.1, (now - last) / 1000); last = now; acc += dt;
-      const __s0 = performance.now();
       let n = 0;
+      const s0 = performance.now();
       while (acc >= 1 / 60 && n < 4) { world.step(1 / 60); acc -= 1 / 60; n++; }
       if (n === 4) acc = 0;
-      if (window.__sp) { window.__sp.step = (window.__sp.step||0) + (performance.now()-__s0); }
+      window.__sp.step = (window.__sp.step || 0) + (performance.now() - s0);
       renderer.render(world, dt);
       if (now - t0 >= ms) {
         clearInterval(iv);
         const sp = window.__sp;
         const f = sp.frames || 1;
-        resolve({
-          frames: f,
-          perFrame: {
-            raster: +(sp.raster / f).toFixed(2),
-            wake: +(sp.wake / f).toFixed(2),
-            bg: +(sp.bg / f).toFixed(2),
-            dots: +(sp.dots / f).toFixed(2),
-            glyphs: +(sp.glyphs / f).toFixed(2)
-          },
-          total: +((sp.raster + sp.wake + sp.bg + sp.dots + sp.glyphs) / f).toFixed(2),
-          step: +((sp.step || 0) / f).toFixed(2)
-        });
+        const keys = ['raster','wake','mark','diffmark','restore','dots','glyphs'];
+        const perFrame = {};
+        let total = 0;
+        for (const k of keys) { const v = +(((sp[k] || 0)) / f).toFixed(2); perFrame[k] = v; total += v; }
+        resolve({ frames: f, perFrame, step: +(((sp.step || 0)) / f).toFixed(2), renderTotal: +total.toFixed(2) });
       }
     }, 16);
   });
