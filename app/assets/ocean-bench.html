@@ -7,41 +7,71 @@
   html,body{margin:0;height:100%;background:#05060A;font-family:Consolas,monospace;color:#9BA3B8}
   #plannerOcean{position:fixed;inset:0;width:100vw;height:100vh;display:block}
   #hud{position:fixed;right:10px;top:10px;z-index:9;background:rgba(10,12,18,.85);border:1px solid rgba(255,255,255,.12);
-       border-radius:8px;padding:10px 14px;font-size:12px;line-height:1.8;pointer-events:none}
+       border-radius:8px;padding:10px 14px;font-size:12px;line-height:1.8;pointer-events:none;white-space:pre}
 </style>
 </head>
 <body>
 <canvas id="plannerOcean"></canvas>
-<div id="hud">ocean bench · 等待测量</div>
+<div id="hud">ocean bench</div>
 <script type="module">
-  import { initOcean } from '../src/ocean.js';
-  initOcean();
+  /* 基准：用「带分相计时的同源构建」驱动与本页同尺寸的画布，读各阶段毫秒数。
+     生产 ocean.js 走 app/vendor/ascii-sharks.esm.js；这里手动复刻其装配（同参数）。 */
+  window.__sp = {};
+  window.__sharkProfile = true;
+  window.__sharkShimmer = false;
+  window.__sharkCols = 240;                 /* 与生产一致的列密度 */
+  const m = await import('../vendor/ascii-sharks-prof.esm.js');
+  const cv = document.getElementById('plannerOcean');
+  const renderer = new m.AsciiRenderer(cv);
+  renderer.setFontFamily(getComputedStyle(cv).fontFamily);
+  const world = new m.World([
+    {kind:'hammerhead',size:1},{kind:'hammerhead',size:.85},{kind:'classic',size:.8},{kind:'classic',size:.55},
+    {kind:'classic',size:.6},{kind:'classic',size:.7},{kind:'classic',size:.5},{kind:'classic',size:.65}
+  ], 0);
+  function resize() {
+    const r = cv.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    renderer.resize(r.width, r.height, dpr);
+    world.resize(r.width, r.height, renderer.cellWidth, renderer.cellHeight);
+  }
+  window.addEventListener('resize', resize);
+  resize();
 
-  /* 采样器 + 指纹：只有「指纹在变」的采样才算数（防 IO 暂停的假读数） */
-  window.__sample = (n) => new Promise((resolve) => {
-    const cv = document.getElementById('plannerOcean');
-    const ctx = cv.getContext('2d');
-    const dts = []; let last = 0;
-    let fpA = 0, fpB = 0;
-    const fp = () => { try { const d = ctx.getImageData(0, 0, 400, 260).data; let s = 0; for (let i = 3; i < d.length; i += 24) s += d[i]; return s; } catch (e) { return -1; } };
-    fpA = fp();
-    function f(t) {
-      if (last) dts.push(t - last);
-      last = t;
-      if (dts.length >= n) {
-        dts.sort((a, b) => a - b);
-        fpB = fp();
-        const q = (p) => dts[Math.min(dts.length - 1, Math.floor(p * dts.length))];
-        resolve({ fps: Math.round(1000 / (dts.reduce((a, b) => a + b, 0) / dts.length)),
-                  p50: Math.round(q(.5)), p95: Math.round(q(.95)), max: Math.round(dts[dts.length - 1]),
-                  long: dts.filter((d) => d > 34).length, painting: fpA !== fpB });
-      } else requestAnimationFrame(f);
-    }
-    requestAnimationFrame(f);
+  /* 固定步进驱动：不依赖 rAF（IAB 会冻结），用 setInterval 逐帧推进并渲染 */
+  let acc = 0, last = performance.now();
+  window.__benchRun = (ms) => new Promise((resolve) => {
+    const t0 = performance.now();
+    window.__sp.frames = 0;
+    const iv = setInterval(() => {
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - last) / 1000); last = now; acc += dt;
+      const __s0 = performance.now();
+      let n = 0;
+      while (acc >= 1 / 60 && n < 4) { world.step(1 / 60); acc -= 1 / 60; n++; }
+      if (n === 4) acc = 0;
+      if (window.__sp) { window.__sp.step = (window.__sp.step||0) + (performance.now()-__s0); }
+      renderer.render(world, dt);
+      if (now - t0 >= ms) {
+        clearInterval(iv);
+        const sp = window.__sp;
+        const f = sp.frames || 1;
+        resolve({
+          frames: f,
+          perFrame: {
+            raster: +(sp.raster / f).toFixed(2),
+            wake: +(sp.wake / f).toFixed(2),
+            bg: +(sp.bg / f).toFixed(2),
+            dots: +(sp.dots / f).toFixed(2),
+            glyphs: +(sp.glyphs / f).toFixed(2)
+          },
+          total: +((sp.raster + sp.wake + sp.bg + sp.dots + sp.glyphs) / f).toFixed(2),
+          step: +((sp.step || 0) / f).toFixed(2)
+        });
+      }
+    }, 16);
   });
-
-  const hud = document.getElementById('hud');
-  hud.textContent = 'ocean bench · 就绪（window.__sample(n)）';
+  document.getElementById('hud').textContent = 'ocean bench · __benchRun(ms) 就绪';
 </script>
 </body>
 </html>
