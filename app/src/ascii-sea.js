@@ -35,6 +35,22 @@ function cachedFont(cvEl){
   if(k)_blockFont[k]=f;
   return f;
 }
+
+/* 复用式离屏画布（无损）：船体低分辨率栅格化不再逐帧 createElement——分配+GC 是帧尖刺来源。
+   槽 0=运动货船路径，槽 1=返回小船/大货轮（互不嵌套，防踩踏）。只增不减尺寸；
+   调用方在同一函数内消费完毕（asciiBlocksAt 立即读取），无跨帧持有。 */
+var _scratch=[null,null];
+function scratchCv(slot){return _scratch[slot]}
+function scratchLow(slot,w,h){
+  var cv=_scratch[slot];
+  if(!cv){cv=document.createElement('canvas');_scratch[slot]=cv;}
+  if(cv.width<w||cv.height<h){cv.width=Math.max(w,cv.width);cv.height=Math.max(h,cv.height);}
+  var c=cv.getContext('2d');
+  c.setTransform(1,0,0,1,0,0);
+  c.clearRect(0,0,w,h);
+  c.imageSmoothingEnabled=false;
+  return c;
+}
 var shipCount=4;
 var shipWeeks=[];      /* 每艘船对应的周 key（点击船→进该周） */
 var shipHits=[];       /* 每帧的船包围盒（画布坐标） */
@@ -545,10 +561,8 @@ function drawContainerShipAt(ctx,cvEl,cx,bottom,L,B,now,phase,lvl,PIX,rot,hullOn
   var lowW=Math.ceil((B+48)/PIX), lowH=Math.ceil((L+36)/PIX);
   var low=null,lc=null;
   if(!waterOnly){
-    low=document.createElement('canvas');
-    low.width=lowW; low.height=lowH;
-    lc=low.getContext('2d');
-    lc.imageSmoothingEnabled=false;
+    lc=scratchLow(0,lowW,lowH);   /* 复用离屏槽 0（无损） */
+    low=scratchCv(0);
   }
   var ox=Math.round(lowW/2), oy=Math.round(lowH/2);
   var b=Math.round(B/2/PIX), l=Math.round(L/2/PIX);
@@ -774,10 +788,7 @@ function drawRowboatAt(ctx,cvEl,cx,cy,L,B,now,phase,PIX,labelText,rot,oarRev){
   var bobY=Math.sin(now*0.0013+phase*1.7)*1.5;
   var cosR=Math.cos(rock),sinR=Math.sin(rock);
   var lowW=Math.ceil((B+56)/PIX), lowH=Math.ceil((L+40)/PIX);
-  var low=document.createElement('canvas');
-  low.width=lowW; low.height=lowH;
-  var lc=low.getContext('2d');
-  lc.imageSmoothingEnabled=false;
+  var lc=scratchLow(1,lowW,lowH),low=scratchCv(1);   /* 复用离屏槽 1（无损） */
   var ox=Math.round(lowW/2), oy=Math.round(lowH/2);
   var b=Math.round(B/2/PIX), l=Math.round(L/2/PIX);
   function hull(sc){
@@ -985,10 +996,7 @@ function drawBulkCarrierAt(ctx,cvEl,cx,bottom,L,B,now,phase,rot,PIX,skipIdx,boxe
   var cosR=Math.cos(rock),sinR=Math.sin(rock),cosT=Math.cos(rot),sinT=Math.sin(rot);
   var b=Math.round(B/2/PIX), l=Math.round(L/2/PIX);
   var lowW=Math.ceil((B+56)/PIX), lowH=Math.ceil((L+40)/PIX);
-  var low=document.createElement('canvas');
-  low.width=lowW; low.height=lowH;
-  var lc=low.getContext('2d');
-  lc.imageSmoothingEnabled=false;
+  var lc=scratchLow(1,lowW,lowH),low=scratchCv(1);   /* 复用离屏槽 1（无损） */
   var ox=Math.round(lowW/2), oy=Math.round(lowH/2);
   function hull(sc){
     var bb=b*sc, ll=l*sc;
