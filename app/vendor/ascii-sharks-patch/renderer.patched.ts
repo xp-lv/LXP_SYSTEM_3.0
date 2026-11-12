@@ -302,6 +302,10 @@ export class AsciiRenderer {
   private segB = new Float32Array((SHARK_NODES - 1) * 4);
   // [patched] AABBs of groups of 4 spine segments (exact cell-level lower bound)
   private grpB = new Float32Array(5 * 4);
+  // [patched] spatial-coherence hint: winner segment of the previous sample.
+  // Neighbouring samples almost always share the nearest segment, so evaluating it
+  // first yields a tight `best` that lets the group/segment bounds prune the rest.
+  private hintK = 0;
   private arcTotal = 1;
   private shape = SHAPES.classic;
   private sharkId = 0;
@@ -603,34 +607,70 @@ export class AsciiRenderer {
     let bestSign = 1;
     let bestNx = 0;
     let bestNy = 0;
+    let bestK = -1;
     const segB = this.segB;
-    for (let k = 0; k < N - 1; k++) {
-      // [patched] exact lower-bound rejection: bbox distance² >= best means this
-      // segment cannot beat the current best (original used strict <), so skip the
-      // projection math entirely — identical results, far fewer flops.
-      const bi = k * 4;
-      const lx = segB[bi], ly = segB[bi + 1], hx = segB[bi + 2], hy = segB[bi + 3];
-      const ddx = px < lx ? lx - px : px > hx ? px - hx : 0;
-      const ddy = py < ly ? ly - py : py > hy ? py - hy : 0;
-      if (ddx * ddx + ddy * ddy >= best) continue;
-      const ax = spine[k * 2];
-      const ay = spine[k * 2 + 1];
-      const sx = spine[(k + 1) * 2] - ax;
-      const sy = spine[(k + 1) * 2 + 1] - ay;
+    const grpB = this.grpB;
+    const hk = this.hintK;
+    // [patched] spatial index, exact:
+    //  1) evaluate the previous winner first (tight best, near-zero extra cost)
+    //  2) prune whole groups of 4 segments whose AABB lower bound is > best
+    //  3) prune individual segments by their own AABB bound
+    //  4) ties resolve to the lowest segment index — bit-identical to the
+    //     original left-to-right scan (first minimum wins).
+    // All bounds are lower bounds on the true segment distance, so pruning never
+    // changes the winner.
+    if (hk >= 0 && hk < N - 1) {
+      const ax = spine[hk * 2];
+      const ay = spine[hk * 2 + 1];
+      const sx = spine[(hk + 1) * 2] - ax;
+      const sy = spine[(hk + 1) * 2 + 1] - ay;
       const len2 = sx * sx + sy * sy || 1;
       const u = clamp(((px - ax) * sx + (py - ay) * sy) / len2, 0, 1);
       const qx = ax + sx * u;
       const qy = ay + sy * u;
-      const d2 = (px - qx) ** 2 + (py - qy) ** 2;
-      if (d2 < best) {
-        best = d2;
-        const len = Math.sqrt(len2);
-        bestS = (arc[k] + u * len) / this.arcTotal;
-        bestSign = sx * (py - ay) - sy * (px - ax) >= 0 ? 1 : -1;
-        bestNx = (-sy / len) * bestSign;
-        bestNy = (sx / len) * bestSign;
+      best = (px - qx) ** 2 + (py - qy) ** 2;
+      bestK = hk;
+      const len = Math.sqrt(len2);
+      bestS = (arc[hk] + u * len) / this.arcTotal;
+      bestSign = sx * (py - ay) - sy * (px - ax) >= 0 ? 1 : -1;
+      bestNx = (-sy / len) * bestSign;
+      bestNy = (sx / len) * bestSign;
+    }
+    for (let g = 0; g < 5; g++) {
+      const gi = g * 4;
+      const gx0 = grpB[gi], gy0 = grpB[gi + 1], gx1 = grpB[gi + 2], gy1 = grpB[gi + 3];
+      const gdx = px < gx0 ? gx0 - px : px > gx1 ? px - gx1 : 0;
+      const gdy = py < gy0 ? gy0 - py : py > gy1 ? py - gy1 : 0;
+      if (gdx * gdx + gdy * gdy > best) continue;   // strict: keep tie candidates
+      const k0 = g * 4, k1 = Math.min(g * 4 + 4, N - 1);
+      for (let k = k0; k < k1; k++) {
+        if (k === hk) continue;
+        const bi = k * 4;
+        const lx = segB[bi], ly = segB[bi + 1], hx = segB[bi + 2], hy = segB[bi + 3];
+        const ddx = px < lx ? lx - px : px > hx ? px - hx : 0;
+        const ddy = py < ly ? ly - py : py > hy ? py - hy : 0;
+        if (ddx * ddx + ddy * ddy > best) continue;   // strict: keep tie candidates
+        const ax = spine[k * 2];
+        const ay = spine[k * 2 + 1];
+        const sx = spine[(k + 1) * 2] - ax;
+        const sy = spine[(k + 1) * 2 + 1] - ay;
+        const len2 = sx * sx + sy * sy || 1;
+        const u = clamp(((px - ax) * sx + (py - ay) * sy) / len2, 0, 1);
+        const qx = ax + sx * u;
+        const qy = ay + sy * u;
+        const d2 = (px - qx) ** 2 + (py - qy) ** 2;
+        if (d2 < best || (d2 === best && k < bestK)) {
+          best = d2;
+          bestK = k;
+          const len = Math.sqrt(len2);
+          bestS = (arc[k] + u * len) / this.arcTotal;
+          bestSign = sx * (py - ay) - sy * (px - ax) >= 0 ? 1 : -1;
+          bestNx = (-sy / len) * bestSign;
+          bestNy = (sx / len) * bestSign;
+        }
       }
     }
+    this.hintK = bestK >= 0 ? bestK : 0;
 
     const a = Math.sqrt(best);
     const s = bestS;

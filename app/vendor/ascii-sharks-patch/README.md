@@ -40,6 +40,13 @@
   可见区逐像素零差异（assets/ocean-band-ab.html）。
 - 宿主：ocean.js 每帧由 `__oceanAnim`/`__oceanTy` 计算带；router.moveOceanCamera 盖章平移窗口。
 
+### 段级空间索引（2026-11-12，严格无损）
+- sampleShark 的最近段搜索：先用上一采样的获胜段作 hint 求出紧下界，再按组 AABB
+  （5 组×4 段）与单段 AABB 双重剪枝；剪枝条件用严格 `>`（保留平局候选），
+  平局按原索引序裁决——结果与原左→右全扫描逐位一致。
+- 实测（基准页）：可见带模式 35.5 → 21.1ms/帧（−41%）；全量 43.8 → 39.4ms/帧。
+- A/B：新旧 bundle 同世界同帧序 40 帧逐帧全画布零差异（assets/ocean-spatial-ab.html）。
+
 ## 相关文件
 - `app/src/ocean.js`：装配（World 阵容、IntersectionObserver 暂停、饿死兜底）
 - `app/assets/ocean-bench.html`：渲染成本基准页
