@@ -298,6 +298,10 @@ export class AsciiRenderer {
   private sharkShadow = new Uint8Array(0);
   private spine = new Float32Array(SHARK_NODES * 2);
   private arc = new Float32Array(SHARK_NODES);
+  // [patched] per-segment AABB for exact lower-bound rejection in sampleShark
+  private segB = new Float32Array((SHARK_NODES - 1) * 4);
+  // [patched] AABBs of groups of 4 spine segments (exact cell-level lower bound)
+  private grpB = new Float32Array(5 * 4);
   private arcTotal = 1;
   private shape = SHAPES.classic;
   private sharkId = 0;
@@ -317,6 +321,27 @@ export class AsciiRenderer {
   private paintedPrev = new Uint8Array(0);
   private paintedCur = new Uint8Array(0);
   private diffReady = false;
+  // [patched] visible-band rendering: the ocean canvas is a two-screen pond but only
+  // one screen is visible at rest (the camera pans between domains). Rows outside the
+  // visible band are skipped entirely — invisible pixels cannot differ. During camera
+  // pans the host sets the band to the full canvas, so revealed rows are always fresh.
+  private bandR0 = 0;
+  private bandR1 = -1;          // -1 → full canvas
+  private bandKey = "";
+  /** Restrict rendering to the row band covering canvas-y [y0, y1] (CSS px).
+   *  Out-of-range or full-height requests mean "render everything". */
+  setBand(y0: number, y1: number) {
+    const { rows, ch } = this;
+    if (rows <= 0) return;
+    if (!(y1 > y0) || y0 <= 0 && y1 >= rows * ch) { this.bandR0 = 0; this.bandR1 = rows - 1; return; }
+    let r0 = Math.floor(y0 / ch);
+    let r1 = Math.ceil(y1 / ch);
+    if (r0 < 0) r0 = 0;
+    if (r1 > rows - 1) r1 = rows - 1;
+    if (r0 > r1) { r0 = 0; r1 = rows - 1; }
+    this.bandR0 = r0;
+    this.bandR1 = r1;
+  }
   /** Fish cells bucketed by brightness, so each bucket is one fillStyle. */
   private fishBuckets: number[][] = FISH_ALPHAS.map(() => []);
   private fishStyles = FISH_ALPHAS.map((a) => `rgba(230,238,255,${a})`);
@@ -416,16 +441,11 @@ export class AsciiRenderer {
     const { ctx, dpr, cols, ch } = this;
     if (cols === 0) return;
     const t = world.time;
-    const prof = (globalThis as any).__sharkProfile;
-    const mark = (k: string, t0: number) => { if (prof) (globalThis as any).__sp[k] = performance.now() - t0; };
-    let ph = prof ? performance.now() : 0;
 
     this.consumeEvents(world);
     this.rasterizeSharks(world.sharks, t);
-    mark("raster", ph); ph = prof ? performance.now() : 0;
     this.depositWake(world);
     this.diffuse(dt);
-    mark("wake", ph); ph = prof ? performance.now() : 0;
 
     // [patched] diff render (lossless): the old code blitted the full static bg every
     // frame, dirtying the whole texture (multi-MB upload + full-screen recomposite per
@@ -438,21 +458,30 @@ export class AsciiRenderer {
     const diffOn = (globalThis as any).__sharkDiff !== false;
     const n = this.cols * this.rows;
     const cur = this.paintedCur, prev = this.paintedPrev;
-    mark("mark", ph); ph = prof ? performance.now() : 0;
-    cur.fill(0);
-    for (let i = 0; i < n; i++) {
+    // [patched] band-limited frame range (defaults to the full canvas)
+    const bR0 = this.bandR1 < 0 ? 0 : this.bandR0;
+    const bR1 = this.bandR1 < 0 ? this.rows - 1 : this.bandR1;
+    const n0 = bR0 * this.cols;
+    const n1 = (bR1 + 1) * this.cols;
+    const bandKey = bR0 + ":" + bR1;
+    if (bandKey !== this.bandKey) { this.bandKey = bandKey; this.diffReady = false; }
+    cur.fill(0, n0, n1);
+    for (let i = n0; i < n1; i++) {
       if (this.sharkFlag[i] || this.heat[i] >= 0.08 || this.fishStamp[i] === this.frameId) { cur[i] = 1; continue; }
       if (this.dotKind[i] !== 0 || this.energy[i] >= 0.45) cur[i] = 1;
     }
-    mark("diffmark", ph); ph = prof ? performance.now() : 0;
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (!diffOn || !this.diffReady || cur.length !== n || prev.length !== n) {
-      ctx.drawImage(this.bg, 0, 0);            // full repaint: first frame / resize / A-B off-switch
+      // [patched] repaint only the band rect (outside rows are invisible; a later
+      // full-band frame repaints them before they can become visible)
+      const bw = Math.min(this.cols * this.cw * dpr, this.canvas.width);
+      const bh = Math.min((bR1 - bR0 + 1) * this.ch * dpr, this.canvas.height - bR0 * this.ch * dpr);
+      ctx.drawImage(this.bg, 0, bR0 * this.ch * dpr, bw, bh, 0, bR0 * this.ch * dpr, bw, bh);
       this.diffReady = true;
     } else {
       const { cols, rows, cw, ch } = this;
-      for (let r = 0; r < rows; r++) {
+      for (let r = bR0; r <= bR1; r++) {
         let run = -1;
         const base = r * cols;
         for (let c = 0; c <= cols; c++) {
@@ -471,12 +500,10 @@ export class AsciiRenderer {
         }
       }
     }
-    mark("restore", ph); ph = prof ? performance.now() : 0;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    prev.set(cur);
+    prev.set(cur.subarray(n0, n1), n0);
 
     this.drawDots(t);
-    mark("dots", ph); ph = prof ? performance.now() : 0;
 
     ctx.font = `600 ${Math.round(ch * 0.74)}px ${this.fontFamily}`;
     ctx.textAlign = "center";
@@ -485,8 +512,6 @@ export class AsciiRenderer {
     this.drawHeat();
     this.drawFish();
     this.drawSharks(t);
-    mark("glyphs", ph);
-    if (prof) { const sp = (globalThis as any).__sp; sp.frames = (sp.frames || 0) + 1; }
   }
 
   // ── simulation → field ──────────────────────────────────────────────
@@ -578,7 +603,16 @@ export class AsciiRenderer {
     let bestSign = 1;
     let bestNx = 0;
     let bestNy = 0;
+    const segB = this.segB;
     for (let k = 0; k < N - 1; k++) {
+      // [patched] exact lower-bound rejection: bbox distance² >= best means this
+      // segment cannot beat the current best (original used strict <), so skip the
+      // projection math entirely — identical results, far fewer flops.
+      const bi = k * 4;
+      const lx = segB[bi], ly = segB[bi + 1], hx = segB[bi + 2], hy = segB[bi + 3];
+      const ddx = px < lx ? lx - px : px > hx ? px - hx : 0;
+      const ddy = py < ly ? ly - py : py > hy ? py - hy : 0;
+      if (ddx * ddx + ddy * ddy >= best) continue;
       const ax = spine[k * 2];
       const ay = spine[k * 2 + 1];
       const sx = spine[(k + 1) * 2] - ax;
@@ -764,19 +798,66 @@ export class AsciiRenderer {
       const reach = L * 0.36;
       const c0 = Math.max(0, Math.floor((minX - reach) / cw));
       const c1 = Math.min(cols - 1, Math.floor((maxX + reach) / cw));
-      const r0 = Math.max(0, Math.floor((minY - reach) / ch));
-      const r1 = Math.min(rows - 1, Math.floor((maxY + reach) / ch));
+      let r0 = Math.max(0, Math.floor((minY - reach) / ch));
+      let r1 = Math.min(rows - 1, Math.floor((maxY + reach) / ch));
+      // [patched] band-limited rows (skip sharks entirely outside the visible band)
+      const bbR0 = this.bandR1 < 0 ? 0 : this.bandR0;
+      const bbR1 = this.bandR1 < 0 ? rows - 1 : this.bandR1;
+      if (r0 < bbR0) r0 = bbR0;
+      if (r1 > bbR1) r1 = bbR1;
       if (c0 > c1 || r0 > r1) continue;
 
       const skipBeyond = reach + Math.hypot(cw, ch);
       const shadowDc = Math.round((L * 0.035) / cw) + 1;
       const shadowDr = Math.round((L * 0.02) / ch) + 1;
+      // [patched] fill per-segment AABBs once per shark (used by sampleShark)
+      const segB = this.segB;
+      for (let k = 0; k < N - 1; k++) {
+        const ax = spine[k * 2], ay = spine[k * 2 + 1];
+        const bx = spine[(k + 1) * 2], by = spine[(k + 1) * 2 + 1];
+        segB[k * 4] = ax < bx ? ax : bx;
+        segB[k * 4 + 1] = ay < by ? ay : by;
+        segB[k * 4 + 2] = ax > bx ? ax : bx;
+        segB[k * 4 + 3] = ay > by ? ay : by;
+      }
+      // [patched] group AABBs over runs of 4 segments: min over groups of
+      // dist(cell, groupAABB) is an exact lower bound for dist(cell, spine).
+      const grpB = this.grpB;
+      for (let g = 0; g < 5; g++) {
+        const k0 = g * 4, k1 = Math.min(g * 4 + 4, N - 1);
+        let gx0 = Infinity, gy0 = Infinity, gx1 = -Infinity, gy1 = -Infinity;
+        for (let k = k0; k < k1; k++) {
+          const ax = spine[k * 2], ay = spine[k * 2 + 1];
+          const bx = spine[(k + 1) * 2], by = spine[(k + 1) * 2 + 1];
+          if (ax < gx0) gx0 = ax; if (ax > gx1) gx1 = ax;
+          if (ay < gy0) gy0 = ay; if (ay > gy1) gy1 = ay;
+          if (bx < gx0) gx0 = bx; if (bx > gx1) gx1 = bx;
+          if (by < gy0) gy0 = by; if (by > gy1) gy1 = by;
+        }
+        grpB[g * 4] = gx0; grpB[g * 4 + 1] = gy0; grpB[g * 4 + 2] = gx1; grpB[g * 4 + 3] = gy1;
+      }
 
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
           const x = c * cw;
           const y = r * ch;
-          const centerHit = this.sampleShark(x + cw / 2, y + ch / 2, L);
+          // [patched] exact cell pre-reject via group AABBs: if the cell center is
+          // farther than skipBeyond from every group AABB, it is farther than
+          // skipBeyond from every spine segment — the original would sample, find
+          // !centerHit && hitDist > skipBeyond, and leave the cell at 0. Skip it.
+          const pcx = x + cw / 2, pcy = y + ch / 2;
+          let gMin2 = Infinity;
+          for (let g = 0; g < 5; g++) {
+            const gi = g * 4;
+            const gx0 = grpB[gi], gy0 = grpB[gi + 1], gx1 = grpB[gi + 2], gy1 = grpB[gi + 3];
+            const gdx = pcx < gx0 ? gx0 - pcx : pcx > gx1 ? pcx - gx1 : 0;
+            const gdy = pcy < gy0 ? gy0 - pcy : pcy > gy1 ? pcy - gy1 : 0;
+            const gd2 = gdx * gdx + gdy * gdy;
+            if (gd2 < gMin2) gMin2 = gd2;
+            if (gMin2 === 0) break;
+          }
+          if (gMin2 > skipBeyond * skipBeyond) { continue; }
+          const centerHit = this.sampleShark(pcx, pcy, L);
           if (!centerHit && this.hitDist > skipBeyond) continue;
           const flag = this.hitFlag;
           const shade = this.hitShade;
@@ -784,8 +865,10 @@ export class AsciiRenderer {
           const v = this.hitV;
 
           let hits = centerHit ? 1 : 0;
+
           for (let k = 0; k < SUBSAMPLES.length; k += 2) {
             if (this.sampleShark(x + SUBSAMPLES[k] * cw, y + SUBSAMPLES[k + 1] * ch, L)) hits++;
+            if (centerHit && hits >= 3) break;
           }
           if (hits === 0) continue;
           const coverage = hits / 5;
@@ -816,7 +899,10 @@ export class AsciiRenderer {
   private drawSharks(t: number) {
     const { ctx, cols, rows, cw, ch, sharkFlag, sharkShade, sharkKey, sharkDepth, sharkKind } = this;
     const n = cols * rows;
-    for (let i = 0; i < n; i++) {
+    // [patched] band-limited cell range
+    const n0 = (this.bandR1 < 0 ? 0 : this.bandR0) * cols;
+    const n1 = ((this.bandR1 < 0 ? rows - 1 : this.bandR1) + 1) * cols;
+    for (let i = n0; i < n1; i++) {
       const flag = sharkFlag[i];
       if (!flag) continue;
       const col = i % cols;
@@ -924,7 +1010,10 @@ export class AsciiRenderer {
 
   private drawHeat() {
     const { ctx, heat, cols, cw, ch } = this;
-    for (let i = 0; i < heat.length; i++) {
+    // [patched] band-limited cell range
+    const n0 = (this.bandR1 < 0 ? 0 : this.bandR0) * cols;
+    const n1 = ((this.bandR1 < 0 ? this.rows - 1 : this.bandR1) + 1) * cols;
+    for (let i = n0; i < n1; i++) {
       const h = heat[i];
       if (h < 0.08) continue;
       const col = i % cols;
@@ -946,8 +1035,11 @@ export class AsciiRenderer {
     const n = cols * rows;
     const SKIP = bucketCounts.length - 1;
     bucketCounts.fill(0);
+    // [patched] band-limited cell range
+    const n0 = (this.bandR1 < 0 ? 0 : this.bandR0) * cols;
+    const n1 = ((this.bandR1 < 0 ? rows - 1 : this.bandR1) + 1) * cols;
 
-    for (let i = 0; i < n; i++) {
+    for (let i = n0; i < n1; i++) {
       const e = energy[i];
       const kind = dotKind[i];
       if (sharkFlag[i] || fishStamp[i] === frameId || (kind === 0 && e < 0.45)) {
@@ -976,7 +1068,7 @@ export class AsciiRenderer {
     const starts = new Int32Array(bucketCounts.length);
     for (let b = 1; b < bucketCounts.length; b++) starts[b] = starts[b - 1] + bucketCounts[b - 1];
     const cursor = starts.slice();
-    for (let i = 0; i < n; i++) {
+    for (let i = n0; i < n1; i++) {
       const b = bucketOf[i];
       if (b !== SKIP) bucketOrder[cursor[b]++] = i;
     }

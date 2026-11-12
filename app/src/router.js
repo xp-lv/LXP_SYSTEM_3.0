@@ -184,6 +184,8 @@ function moveOceanCamera(targetView,dur){
         try{oc.animate([{transform:'translateY('+from+'px)'},{transform:'translateY('+ty+'px)'}],
           {duration:dur||SEA_T.cam,easing:'cubic-bezier(.42,0,.58,1)',fill:'forwards'});}catch(e){}
         oc.__oceanTy=ty;
+        /* 平移窗口：期间海洋渲染全量（可见带渲染的无损前提——露出的行必须是最新的） */
+        oc.__oceanAnim={t0:performance.now(),dur:dur||SEA_T.cam};
       }
     }
   }catch(e){}

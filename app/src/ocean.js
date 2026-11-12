@@ -58,11 +58,25 @@ function buildSea(m,cv){
   document.documentElement.addEventListener('pointerleave',function(){world.pointer.active=false;});
   /* 涟漪交互已按需求撤除（纯净鱼塘不要波纹）；world.splash 接口保留，需要时再加回。 */
 
+  /* 可见带渲染（严格无损）：画布是两屏池塘，静止时只有一屏可见——
+     只渲染可见行带（±48px 余量）；镜头平移期间（router.moveOceanCamera 盖章
+     __oceanAnim）渲染全量，保证平移中露出的行永远是最新的。屏外像素不可见，
+     跳过它们不改变屏幕上的任何像素。 */
+  function updateBand(){
+    var anim=cv.__oceanAnim;
+    var animating=anim&&performance.now()-anim.t0<anim.dur+60;
+    if(animating){renderer.setBand(0,0);return;}          /* 0,0 = 全量 */
+    var camY=parseFloat(cv.__oceanTy)||0;
+    var top=54+camY;                                       /* 画布 y=0 在视口 y=54+camY */
+    renderer.setBand(-top-48,window.innerHeight-top+48);
+  }
+
   function frame(now){
     if(!running)return;
     var dt=Math.min(0.1,(now-last)/1000);last=now;acc+=dt;
     var n=0;while(acc>=1/60&&n<4){world.step(1/60);acc-=1/60;n++;}
     if(n===4)acc=0;
+    updateBand();
     renderer.render(world,dt);
     frames++;rafProbe++;
     raf=requestAnimationFrame(frame);

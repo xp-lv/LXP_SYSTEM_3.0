@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>ocean band A/B</title>
+<style>
+  html,body{margin:0;height:100%;background:#05060A;font-family:Consolas,monospace;color:#9BA3B8}
+  canvas{position:fixed;left:0;top:0;width:100vw;height:100vh}
+  #cvA{display:none}
+  #hud{position:fixed;right:10px;top:10px;z-index:9;background:rgba(10,12,18,.9);border:1px solid rgba(255,255,255,.12);
+       border-radius:8px;padding:10px 14px;font-size:12px;line-height:1.8;pointer-events:none;white-space:pre}
+</style>
+</head>
+<body>
+<canvas id="cvA"></canvas>
+<canvas id="cvB"></canvas>
+<div id="hud">ocean band A/B</div>
+<script type="module">
+  /* 可见带无损性验证：A=全量渲染，B=可见带渲染。
+     场景：①静态船域带 ②切到码头域带 ③切回全量（模拟镜头平移）。
+     每个场景结束只比对 B 的可见带区域——必须逐像素一致。 */
+  window.__sharkShimmer = false;
+  window.__sharkCols = 240;
+  const m = await import('../vendor/ascii-sharks.esm.js');
+  const cvA = document.getElementById('cvA');
+  const cvB = document.getElementById('cvB');
+  function mk(cv) {
+    const r = new m.AsciiRenderer(cv);
+    r.setFontFamily(getComputedStyle(cv).fontFamily);
+    return r;
+  }
+  const rA = mk(cvA);
+  const rB = mk(cvB);
+  const world = new m.World([
+    {kind:'hammerhead',size:1},{kind:'hammerhead',size:.85},{kind:'classic',size:.8},{kind:'classic',size:.55},
+    {kind:'classic',size:.6},{kind:'classic',size:.7},{kind:'classic',size:.5},{kind:'classic',size:.65}
+  ], 0);
+  function sizeAll() {
+    const rect = cvB.getBoundingClientRect();
+    if (rect.width < 1) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    rA.resize(rect.width, rect.height, dpr);
+    rB.resize(rect.width, rect.height, dpr);
+    world.resize(rect.width, rect.height, rA.cellWidth, rA.cellHeight);
+  }
+  window.addEventListener('resize', sizeAll);
+  sizeAll();
+
+  /* 比对指定行区（canvas 设备像素行）两画布是否一致 */
+  function cmpRows(r0px, r1px) {
+    const w = cvA.width, h = cvA.height;
+    const y0 = Math.max(0, r0px | 0), y1 = Math.min(h, r1px | 0);
+    if (y1 <= y0) return { ok: true, note: 'empty region' };
+    const a = cvA.getContext('2d').getImageData(0, y0, w, y1 - y0).data;
+    const b = cvB.getContext('2d').getImageData(0, y0, w, y1 - y0).data;
+    for (let i = 0; i < a.length; i += 4) {
+      if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2] || a[i + 3] !== b[i + 3]) {
+        return { ok: false, px: (i / 4) % w, row: y0 + Math.floor((i / 4) / w),
+                 old: [a[i], a[i+1], a[i+2], a[i+3]], band: [b[i], b[i+1], b[i+2], b[i+3]] };
+      }
+    }
+    return { ok: true };
+  }
+
+  window.__bandRun = (framesPerScene) => new Promise((resolve) => {
+    const out = { scenes: [], failures: 0 };
+    const ch = rA.cellHeight;
+    let f = 0, scene = 0, acc = 0, last = performance.now();
+    const scenes = [
+      { name: 'ship-domain band', bandA: [0, 0], bandB: [-120, innerHeight + 120] },   // camY=0
+      { name: 'dock-domain band', bandA: [0, 0], bandB: [innerHeight - 54 - 220 - 120, 99999] }, // camY=-514
+      { name: 'full (pan)', bandA: [0, 0], bandB: [0, 0] }
+    ];
+    let sceneFrames = 0;
+    const iv = setInterval(() => {
+      const now = performance.now();
+      let dt = Math.min(0.1, (now - last) / 1000); last = now; acc += dt;
+      let n = 0;
+      while (acc >= 1 / 60 && n < 4) { world.step(1 / 60); acc -= 1 / 60; n++; }
+      if (n === 4) acc = 0;
+      const sc = scenes[scene];
+      if (sceneFrames === 0) {
+        rA.setBand(sc.bandA[0], sc.bandA[1]);
+        rB.setBand(sc.bandB[0], sc.bandB[1]);
+      }
+      rA.render(world, dt);
+      rB.render(world, dt);
+      sceneFrames++;
+      if (sceneFrames >= framesPerScene) {
+        /* 场景结束比对：B 的带区域（设备像素） */
+        let res;
+        if (scene === 0) res = cmpRows(0, Math.min(cvB.height, (innerHeight + 120 + 54) * Math.min(devicePixelRatio || 1, 2)));
+        else if (scene === 1) res = cmpRows((innerHeight - 54 - 220 - 120) * Math.min(devicePixelRatio || 1, 2), cvB.height);
+        else res = cmpRows(0, cvB.height);
+        out.scenes.push({ scene: sc.name, ...res });
+        if (!res.ok) out.failures++;
+        scene++;
+        sceneFrames = 0;
+        if (scene >= scenes.length) { clearInterval(iv); resolve(out); }
+      }
+    }, 16);
+  });
+  document.getElementById('hud').textContent = 'ocean band A/B · __bandRun(framesPerScene) 就绪';
+</script>
+</body>
+</html>

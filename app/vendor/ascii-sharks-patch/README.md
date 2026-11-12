@@ -33,6 +33,13 @@
 - 宿主开关：`__sharkDiff=false` 可退回全屏回贴路径（A/B 与回归用）。
 - 首帧/resize 时自动全刷（diffReady 标记）。
 
+### 可见带渲染（2026-11-12，严格无损）
+- renderer.ts 新增 `setBand(y0,y1)`：只渲染画布可见行带（两屏池塘静止时只有一屏可见）；
+  带变化时整带重刷，平移期间宿主置全量——屏幕像素严格不变。
+- 实测：全量 50.2ms/帧 → 可见带 21.6ms/帧（−57%）；A/B 三场景（船域带/码头域带/全量）
+  可见区逐像素零差异（assets/ocean-band-ab.html）。
+- 宿主：ocean.js 每帧由 `__oceanAnim`/`__oceanTy` 计算带；router.moveOceanCamera 盖章平移窗口。
+
 ## 相关文件
 - `app/src/ocean.js`：装配（World 阵容、IntersectionObserver 暂停、饿死兜底）
 - `app/assets/ocean-bench.html`：渲染成本基准页
