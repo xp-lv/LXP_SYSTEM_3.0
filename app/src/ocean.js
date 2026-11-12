@@ -23,7 +23,8 @@ function buildSea(m,cv){
   var renderer=new m.AsciiRenderer(cv);
   renderer.setFontFamily(getComputedStyle(cv).fontFamily);
   /* 混合鱼种：锤头鲨压场 + 经典大白三层深度。
-     第二参 fishCount=0：鱼群清零（鱼塘只要鲨鱼，重生逻辑也随之归零）。
+     第二参省略＝引擎默认鱼群密度（面积换算，约 260 条、按鱼种成群）：
+     鲨鱼有猎物可追，捕猎行为打断巡游绕圈，路径更自然。
      __sharkShimmer=false：关掉鲨鱼皮上的随机闪光字符。 */
   window.__sharkShimmer=false;
   /* 两片池塘（船域 + 码头域，各一屏）共用同一群鲨鱼：数量翻倍 */
@@ -36,7 +37,8 @@ function buildSea(m,cv){
     {kind:'classic',size:.7},
     {kind:'classic',size:.5},
     {kind:'classic',size:.65}
-  ],0);
+  ]);
+  try{window.__oceanWorld=world}catch(e){}   /* 调试句柄：只读引用 */
 
   var running=false,raf=0,acc=0,last=performance.now(),frames=0,rafProbe=0;
   var timer=null,pump=null;
