@@ -49,8 +49,17 @@ app.use((req, res, next) => {
 });
 app.use(express.json({ limit: '10mb' }));
 
-/* ── 鉴权中间件 ── */
+/* ── 鉴权中间件 ──
+   本机回环访问免令牌：任意浏览器打开 127.0.0.1/localhost:PORT 都自动同步
+   （单机多浏览器场景不需要每台浏览器配令牌）。远程/隧道访问仍必须带令牌：
+   隧道（cloudflared 容器）连接来自容器网络地址，且 Host 是公网域名，
+   两个条件都不满足 → 照常鉴权。 */
 function auth(req, res, next) {
+  const ra = req.socket.remoteAddress || '';
+  const loopback = ra === '127.0.0.1' || ra === '::1' || ra === '::ffff:127.0.0.1';
+  const host = (req.headers.host || '').toLowerCase();
+  const localHost = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host);
+  if (loopback && localHost) return next();
   const token = req.headers.authorization?.replace('Bearer ', '');
   if (token !== process.env.TOKEN) {
     return res.status(401).json({ error: 'unauthorized' });

@@ -52,13 +52,17 @@ let _migrationPending = false;
 let _bc = null;
 let _started = false;
 
-/* ── API ── */
-async function fetchMeta() {
+/* ── API ──
+   本机回环访问无需令牌（服务端对 loopback 免鉴权）：不存令牌也能同步——
+   单机任意浏览器打开 127.0.0.1:8081 即自动加入同步。远程部署仍走 Bearer。 */
+function authHeaders(extra) {
   const token = getToken();
-  if (!token) return null;
+  return Object.assign(token ? { Authorization: `Bearer ${token}` } : {}, extra || {});
+}
+async function fetchMeta() {
   try {
     const r = await fetch('/api/meta', {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: authHeaders(),
       cache: 'no-store',
     });
     if (r.status === 401) return { error: 401 };
@@ -71,11 +75,9 @@ async function fetchMeta() {
   } catch (e) { return null; }
 }
 async function fetchCloud() {
-  const token = getToken();
-  if (!token) return null;
   try {
     const r = await fetch('/api/data', {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: authHeaders(),
       cache: 'no-store',
     });
     if (r.status === 401) return { error: 401 };
@@ -85,15 +87,10 @@ async function fetchCloud() {
   } catch (e) { return null; }
 }
 async function pushCloud(data, baseVersion) {
-  const token = getToken();
-  if (!token) return { ok: false };
   try {
     const r = await fetch('/api/data', {
       method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ data, baseVersion: baseVersion != null ? baseVersion : null }),
     });
     if (r.status === 409) {
