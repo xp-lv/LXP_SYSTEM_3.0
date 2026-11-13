@@ -6,6 +6,7 @@ import {hubRegister} from '../hub.js';
 hubRegister('refreshTreePanels',function(){refreshTreePanels();});   /* 供 tree 晚绑定调用（函数声明提升，模块体即可注册） */
 import {data,state} from '../state.js';
 import {clamp,escHtml} from '../utils.js';
+import {govBadge} from '../gov-ui.js';   /* 型徽标（T1-T4）：大纲行与规划页一致显示 TC 类型 */
 
 /* ================= demo 面板（移植自 demo/tree-proj 的树选择框 + 任务树大纲 + HUD） =================
    树选择框 = 全领域目标总览（左上：按领域分组，点选跨领域激活 · W2b）
@@ -109,7 +110,8 @@ function refreshOutline(){
     const lab=done?' · <b style="color:#D9C24A">完成</b>':
       (bare?' · <b style="color:#FF6B5A">断梢</b>':
        (hasKids?'':' · 细枝'));
-    row(pad,dot(c3)+'<b style="color:#c8cede;font-weight:600">'+escHtml(n.title)+'</b> · '+
+    row(pad,dot(c3)+'<b style="color:#c8cede;font-weight:600">'+escHtml(n.title)+'</b> '+
+      govBadge(n)+' · '+
       Math.round(n.H||0)+'h'+(hasKids||n.leaf?' · '+Math.round((n.pct||0)*100)+'%':'')+lab,
       function(){
         if(todayMounted())return;            /* 今日虚拟树期间不进星球 */
