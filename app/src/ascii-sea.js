@@ -1850,11 +1850,14 @@ function drawScene(now){
     }
     /* 左下像素码头群：7 座码头（下排 4 + 左列 3）+ 礁石拍浪 + 今天的小船
        ——移植自 assets/dock-pixel.html，近端埋进屏幕左/下边缘 */
-    /* 码头锚定水面：屏幕位置 = 周度位(H) + 镜头相对周度位的偏移(camY+514)。
-       镜头下拉/上移时码头随水面一起进出画面，不再自己升起/下沉。 */
+    /* 码头锚定水面：屏幕位置 = 周度位 + 镜头相对周度位的偏移。
+       周度位镜头偏移 = H-220（与 router.moveOceanCamera 的
+       -(innerHeight-54-220) 同一量；H=innerHeight-54）。
+       ⚠ 曾写死 514（=开发视口 788 高时的 H-220），窗口高度不同的浏览器
+       （如 Edge）里码头会整体上下错位、贴不住画面底边。 */
     var wCam=oceanCamY();
-    drawWeekPixelDocks(dctx,H+wCam+514,now,H,weekDockLevels);
-    dockHits=weekDockHitAreas(dctx,H+wCam+514,H);
+    drawWeekPixelDocks(dctx,2*H-220+wCam,now,H,weekDockLevels);
+    dockHits=weekDockHitAreas(dctx,2*H-220+wCam,H);
     /* 月度→周度：剩下的小货船继续锚定水面开出 */
     if(shipExitT&&shipCountReady){
       var camY2=oceanCamY();
