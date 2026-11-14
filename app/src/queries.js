@@ -137,7 +137,7 @@ export function monthPlanTree(root,mk){
 export function t3CurrentGoal(branch){
   const gt=branch&&branch.goalTree;
   if(!gt||!gt.goals)return null;
-  if(gt.sel!=null&&gt.goals[gt.sel])return String(gt.sel);
+  /* 最后一个版本永远是当前版本（2026-11-14 拍板）：忽略 sel，取最高 v */
   let best=null;
   Object.keys(gt.goals).forEach(function(id){
     const g=gt.goals[id];

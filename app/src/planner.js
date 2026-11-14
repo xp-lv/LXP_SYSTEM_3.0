@@ -439,16 +439,23 @@ function renderCanvas(){
         if(!n._vzone)return null;
         var rows=(n._vrows||[]).map(function(r){
           return '<div class="vrow'+(r.cur?' cur':'')+(r.view?' vw':'')+
-            (r.cur?'':' lk')+'" data-gid="'+r.ref+'">'+
+            (r.cur?'':' lk')+'" data-gid="'+r.ref+'" title="'+esc2(r.goal||'')+'">'+
             '<span class="vv">v'+esc2(r.v)+'</span>'+
-            '<span class="vg">'+esc2(r.goal||'（未填目标）')+'</span>'+
-            '<span class="vc">'+r.count+' 项'+(r.cur?' · 当前':'')+'</span>'
+            '<span class="vg">'+esc2(r.goal||'（未填目标）')+'</span>'
             +'</div>';
         }).join('');
-        return '<div class="vbox-head">目标版本<span class="vhint">点版本＝展开它的任务</span></div>'+
+        return '<div class="vbox-head">目标版本</div>'+
           '<div class="vrows">'+rows+'</div>';
       },
       /* 版本框的连线起点＝当前选中的版本行（任务块从那一行引出） */
+      /* 版本框 → 任务块：列距额外拉开（用户反馈太贴近） */
+      colGap:function(n){return n&&n._vzone?150:0},
+      /* 固定列距布局下：版本框的子任务额外右移，与框拉开距离 */
+      colXExtra:function(n){
+        var p2=n&&n.parent;
+        while(p2){if(p2._vzone)return 60;p2=p2.parent}
+        return 0;
+      },
       linkFromEl:function(n,c){
         if(!n._vzone||!canvasInst||!canvasInst.elOfNode)return null;
         try{
@@ -674,19 +681,7 @@ function buildInlineDetail(br){
       }
     });
     out.push(zone);
-    if(legacy.length){
-      var lg={id:-(br.id||1)-777777,title:'早期 Wood（未标版本）',
-        depth:2,parent:br,children:[],leaf:false,lvl:br.lvl||'top',
-        _vgroup:true,_vold:true,_inline:true,_real:br};
-      lg._collapsed=!(br._vlegacyOpen===true);
-      legacy.forEach(function(c){
-        var vc=inlineCard(c,3,lg);
-        vc._collapsed=!!c._p1fold;
-        lg.children.push(vc);lg.leaf=false;
-        addInlineWoodTree(vc);
-      });
-      out.push(lg);
-    }
+    /* 早期 Wood（未标版本）区域已删除（2026-11-14 拍板）：无归属版本的旧卡不再展示 */
     probes.forEach(function(p){
       var vc=inlineCard(p,2,br);
       out.push(vc);addInlineProbeTree(vc);

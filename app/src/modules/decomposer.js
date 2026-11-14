@@ -144,9 +144,9 @@ export function createDecomposer(container, opts){
       const ex=(o.colOf&&o.colOf(n))||0;          /* 宿主层级列距（如探针子探针 +1 列） */
       if(o.flowColumns){
         /* 流式列：子卡 x＝父卡右缘＋间隙（父卡长→子卡退得远，不再贴着父卡） */
-        n._colX=n===root?0:(px+estCardW(n.parent||root)+(o.flowGap!=null?o.flowGap:46)+ex*COL_STEP);
+        n._colX=n===root?0:(px+estCardW(n.parent||root)+(o.flowGap!=null?o.flowGap:46)+(o.colGap?(o.colGap(n.parent||root)||0):0)+ex*COL_STEP);
       }else{
-        n._colX=(d+ex)*COL_STEP;
+        n._colX=(d+ex)*COL_STEP+(o.colXExtra?(o.colXExtra(n)||0):0);   /* 宿主逐节点列偏移（如版本框→任务块拉开） */
       }
       if(d+ex>md)md=d+ex;
       const right=n._colX+estCardW(n);
@@ -358,7 +358,7 @@ export function createDecomposer(container, opts){
     const isLane=o.lanes&&d===1;
     const baseX=isLane?26:(o.lanes?L.offsetX+(d-1)*COL_STEP
       :(o.flowColumns?L.offsetX+(n._colX||0)
-      :L.offsetX+(d+((o.colOf&&o.colOf(n))||0))*COL_STEP));
+      :L.offsetX+(d+((o.colOf&&o.colOf(n))||0))*COL_STEP + (o.colXExtra?(o.colXExtra(n)||0):0)));   /* 宿主逐节点列偏移（版本框→任务拉开） */
     const baseY=isLane?(n._laneTop+13):py(n,L);
     n._baseX=baseX;n._baseY=baseY;
     const x=baseX+(n._freeDX||0), y=baseY+(n._freeDY||0);

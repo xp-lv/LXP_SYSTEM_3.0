@@ -1226,16 +1226,16 @@ t('分配继承：探针祖先落周 → 新试探跟随周；兄弟混排则不
   const x3=addSubtask(zx,{title:'混排下的新卡',lvl:'month'});
   if(x3.assignM)throw new Error('兄弟混排不应继承（实际 '+x3.assignM+'）');
 });
-t('t3CurrentGoal：sel 优先，缺省取最高版本；无 goalTree 为 null',()=>{
+t('t3CurrentGoal：最后一个版本永远是当前版本（忽略 sel）；无 goalTree 为 null',()=>{
   const r=mkT1('T3G',['t3']);
   const b=r.children[0];
   setGov(b,{type:'T3',goal:[0,1,1],method:[1,1,1]});
   eq(t3CurrentGoal(b),null);                          /* 还没建目标 */
   b.goalTree={goals:{g1:{v:1,goal:'v1',verify:'',parents:[]},
                     g2:{v:2,goal:'v2',verify:'',parents:['g1']}},sel:null};
-  eq(t3CurrentGoal(b),'g2');                          /* 缺省＝最高版本 */
+  eq(t3CurrentGoal(b),'g2');                          /* 当前＝最高版本 */
   b.goalTree.sel='g1';
-  eq(t3CurrentGoal(b),'g1');                          /* sel 优先 */
+  eq(t3CurrentGoal(b),'g2');                          /* 2026-11-14 拍板：无视 sel，最后版本永远是当前 */
 });
 
 
