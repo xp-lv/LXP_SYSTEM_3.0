@@ -392,39 +392,42 @@
 #viewPlan .month-card.mo-slot.dc-drop-in{background:rgba(139,150,248,.16);box-shadow:inset 0 0 0 1px var(--bd-accent,#8B96F8),inset 0 0 30px rgba(139,150,248,.2)}
 #viewPlan .month-card.mo-slot.dc-drop-in .mo-label{color:#fff}
 
-/* ===== T3 目标版本框（2026-11-14 二版）：一个框，框内列出全部版本 =====
-   T3 分支 → 版本框只有一根连线；框内从上到下是版本行（列表项，不是任务卡）；
-   点某行＝选中该版本，它的任务块（普通任务卡）从这一行横向引出。
-   ⚠ ocean.css 给所有 dc-node 加了 background(!important)——这里用更高优先级覆盖。 */
+/* ===== T3 目标版本框（2026-11-14 三版·融洽）：像一张加高的树卡 =====
+   同款像素底纹（.dc-mos 恢复显示）+ 卡片圆角/细边，无重面板感；
+   框内版本行＝卡片内嵌的小行（中性色靠拢 n-name/n-meta），选中行淡靛蓝高亮，
+   当前版本行版本号绿色。与普通任务卡同一视觉语言。 */
 body.ocean-on #viewPlan .dc-node.dc-vzone{
-  background:linear-gradient(180deg,rgba(18,22,34,.96),rgba(14,17,26,.96))!important;
+  background:transparent!important;
   backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
-  border:1px solid rgba(139,150,248,.5);border-radius:10px;
-  box-shadow:0 0 0 1px rgba(139,150,248,.12),0 14px 36px rgba(0,0,0,.45);
-  padding:8px;min-width:208px;max-width:260px}
-#viewPlan .dc-node.dc-vzone .dc-mos{display:none}
+  border:1px solid rgba(255,255,255,.07);border-radius:9px;
+  box-shadow:none;
+  padding:10px 10px 8px;min-width:196px;max-width:240px}
+/* 恢复像素底纹：与任务卡同质感（.dc-mos 由 decomposer 按分支色绘制） */
+#viewPlan .dc-node.dc-vzone .dc-mos{display:block}
 #viewPlan .dc-node.dc-vzone .vbox-head{
-  display:flex;align-items:baseline;gap:8px;padding:4px 8px 8px;
-  font-size:11px;font-weight:650;color:#C9D0F2;letter-spacing:.04em}
+  display:flex;align-items:baseline;gap:8px;
+  position:relative;z-index:1;   /* 压在像素底纹 canvas 之上（与 n-name 同层语义） */
+  padding:1px 2px 7px;margin-bottom:6px;
+  font-size:10px;font-weight:600;letter-spacing:.08em;
+  color:var(--lx-text-3,#6E7689);
+  border-bottom:1px solid rgba(255,255,255,.05)}
 #viewPlan .dc-node.dc-vzone .vbox-head .vhint{
-  font-size:8.5px;font-weight:400;color:rgba(201,208,242,.4);letter-spacing:0}
-#viewPlan .dc-node.dc-vzone .vrows{display:flex;flex-direction:column;gap:4px}
+  font-size:8.5px;font-weight:400;letter-spacing:0;color:var(--lx-text-4,#5E667C)}
+#viewPlan .dc-node.dc-vzone .vrows{display:flex;flex-direction:column;gap:3px;position:relative;z-index:1}
 #viewPlan .dc-node.dc-vzone .vrow{
-  display:flex;align-items:center;gap:7px;padding:6px 9px;border-radius:6px;
-  background:rgba(255,255,255,.03);border:1px solid transparent;
-  border-left:3px solid rgba(139,150,248,.35);cursor:default;
-  transition:background .12s,border-color .12s}
-#viewPlan .dc-node.dc-vzone .vrow:hover{background:rgba(139,150,248,.12)}
-#viewPlan .dc-node.dc-vzone .vrow .vv{font:650 11px/1 inherit;color:#AEB4D9;flex:none;min-width:20px}
-#viewPlan .dc-node.dc-vzone .vrow .vg{flex:1;min-width:0;font-size:10.5px;color:var(--bd-text-2,#A7AEC0);
+  display:flex;align-items:center;gap:7px;padding:6px 8px;border-radius:6px;
+  background:rgba(255,255,255,.035);border:1px solid transparent;
+  cursor:default;transition:background .12s,border-color .12s}
+#viewPlan .dc-node.dc-vzone .vrow:hover{background:rgba(255,255,255,.075)}
+#viewPlan .dc-node.dc-vzone .vrow .vv{
+  font:650 11px/1 inherit;color:var(--lx-text-2,#A7AEC0);flex:none;min-width:20px}
+#viewPlan .dc-node.dc-vzone .vrow .vg{
+  flex:1;min-width:0;font-size:10.5px;color:var(--lx-text-2,#A7AEC0);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#viewPlan .dc-node.dc-vzone .vrow .vc{flex:none;font-size:8.5px;color:rgba(174,180,217,.5)}
-#viewPlan .dc-node.dc-vzone .vrow.lk{opacity:.68}
-#viewPlan .dc-node.dc-vzone .vrow.cur{border-left-color:#8CAF6E}
-#viewPlan .dc-node.dc-vzone .vrow.cur .vv{color:#B6D89A}
+#viewPlan .dc-node.dc-vzone .vrow .vc{flex:none;font-size:8.5px;color:var(--lx-text-4,#5E667C)}
+#viewPlan .dc-node.dc-vzone .vrow.lk{opacity:.7}
+#viewPlan .dc-node.dc-vzone .vrow.cur .vv{color:var(--lx-ph-sprout,#8CAF6E)}
 #viewPlan .dc-node.dc-vzone .vrow.vw{
-  background:rgba(139,150,248,.16);border-color:rgba(139,150,248,.45);border-left-color:#8B96F8;
-  box-shadow:0 0 0 1px rgba(139,150,248,.18)}
-#viewPlan .dc-node.dc-vzone .vrow.vw .vv{color:#EDF0FF}
-#viewPlan .dc-node.dc-vzone .vrow.cur.vw{border-left-color:#8CAF6E}
-#viewPlan .dc-node.dc-vzone .vrow.cur.vw .vv{color:#D6F0B8}
+  background:rgba(139,150,248,.13);border-color:rgba(139,150,248,.30)}
+#viewPlan .dc-node.dc-vzone .vrow.vw .vv{color:var(--bd-text,#E9ECF4)}
+#viewPlan .dc-node.dc-vzone .vrow.vw .vg{color:var(--bd-text,#E9ECF4)}
