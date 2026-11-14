@@ -31,6 +31,7 @@ export function serializeTree(root){
     if(n.progress){o.progress=1;if(n.completedAt)o.completedAt=n.completedAt;}
     if(n.overdue)o.overdue=true;
     if(n.abandoned)o.abandoned=true;
+    if(n.t3drop)o.t3drop=true;   /* T3 出新版放弃的旧版已排期任务（留档标记） */
     if(n.assignM)o.assignM=n.assignM;
     if(n.assignW)o.assignW=n.assignW;
     if(n.assignD)o.assignD=n.assignD;
@@ -89,6 +90,7 @@ function revive(p,parent,depth){
     children:[],leaf:!!p.leaf,
     progress:p.progress?1:0,overdue:!!p.overdue,
     abandoned:!!p.abandoned,
+    t3drop:!!p.t3drop,
     completedAt:p.completedAt||null,
     hours:p.hours!=null?+p.hours:2};
   if(p.lvl)n.lvl=p.lvl;

@@ -116,24 +116,7 @@
 #viewPlan .pl-stat{display:inline-flex;align-items:baseline;gap:4px;padding:4px 9px;border:1px solid var(--bd-line);border-radius:999px;background:transparent;font-size:9.5px;color:var(--bd-text-3);white-space:nowrap}
 #viewPlan .pl-stat b{font-size:11.5px;font-weight:650;color:var(--bd-text);font-variant-numeric:tabular-nums}
 #viewPlan .pl-stat.warn{border-color:rgba(217,161,62,.30);color:var(--lx-warn)}
-/* T3 目标版本悬浮窗（右上，2026-11-06） */
-.pl-goalwin{position:absolute;right:14px;top:10px;width:240px;max-height:60%;overflow:auto;z-index:8;
-  background:rgba(14,17,25,.72);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
-  border:1px solid var(--bd-line,rgba(255,255,255,.08));border-radius:12px;padding:10px 12px;
-  font-size:11px;box-shadow:0 12px 36px rgba(0,0,0,.45)}
-.pl-goalwin .gw-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
-.pl-goalwin .gw-t{flex:1;font-weight:650;font-size:11.5px;color:var(--bd-text,#E9ECF4)}
-.pl-goalwin .gw-add{cursor:default;color:var(--lx-accent,#8B96F8);padding:0 6px;font-size:14px;line-height:1}
-.pl-goalwin .gw-add:hover{background:rgba(139,150,248,.12);border-radius:6px}
-.pl-goalwin .gw-row{padding:5px 7px;margin-bottom:3px;border-radius:7px;background:rgba(255,255,255,.03);
-  border:1px solid transparent;line-height:1.45;cursor:default;transition:background .12s,border-color .12s}
-.pl-goalwin .gw-row:hover{background:rgba(139,150,248,.16);border-color:rgba(139,150,248,.45)}
-.pl-goalwin .gw-row.cur{border-color:rgba(139,150,248,.45);background:rgba(139,150,248,.10);cursor:default}
-.pl-goalwin .gw-row.cur:hover{background:rgba(139,150,248,.10)}
-.pl-goalwin .gw-v{font-weight:650;color:var(--bd-text,#E9ECF4);margin-right:4px}
-.pl-goalwin .gw-g{color:var(--bd-text-2,#A7AEC0)}
-.pl-goalwin .gw-sub{font-size:9.5px;color:var(--bd-text-3,#6E7689);margin-top:2px}
-.pl-goalwin .gw-empty{color:var(--bd-text-3,#6E7689);font-size:10px;padding:4px 2px}
+/* T3 目标版本悬浮窗已删（2026-11-14 内化进树）：版本交互由树内版本展开块承担 */
 /* 分支卡上的 T3 当前版本小标 */
 #viewPlan .pl-vcur{color:var(--lx-accent,#8B96F8);font-weight:650}
 /* 画布整屏（2026-11-06）：目标画布撑满全屏；月度分配＝底部悬浮条（不占画布高度） */

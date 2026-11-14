@@ -11,7 +11,7 @@ import {renderMonths} from './monthcards.js';
 import {getIslands,getDomains,getActiveIsland,addDomain,renameDomain,activateTree,activateIsland,plantTree,canPlant,TREE_CAP,treeIndexOf,treeColorOf,removeTree} from './world.js';
 import {govBadge,bindGovBadges,govTreeBar,govToast,govTypeDialog,guardMut,
         govContextMenu,closeCtxMenu,govAddProbe,govAddIncrement,govSettle,govT4Spawn,bindNodeCtx,
-        govWoodDialog,govBranchDialog,inheritExecWoodMonth} from './gov-ui.js';
+        govWoodDialog,govBranchDialog,inheritExecWoodMonth,govGoalVersionDialog} from './gov-ui.js';
 import {toggleProbeWin,renderProbeWin} from './probe-win.js';
 import {effLock,isProbe,isSched,effZone,effTypeOf,branchMonths,underT4} from './governance.js';
 
@@ -319,7 +319,7 @@ function renderCanvas(){
     canvasInst=createDecomposer(elCanvas,{
       data:data.root,height:'100%',compact:true,
       pinOrigin:true,   /* 展开分支不重排整张画布（画面不动） */
-      afterRender:function(){renderProbeWin();renderGoalWin()},   /* 内部重绘后复位悬浮窗（拖拽结束等） */
+      afterRender:function(){renderProbeWin()},   /* 内部重绘后复位悬浮窗（拖拽结束等） */
       hint:'点击分支=展开/收起详情 · 点根卡=切换目标 · ＋=建分支 · 右键=对象菜单 · 拖分支/卡到月框=配月',
       hoursEditable:false,   /* P1 画布不展示工时（工时自周度域开始） */
       colOf:function(n){
@@ -328,7 +328,7 @@ function renderCanvas(){
       ops:{
         /* 根＋=建分支；详情卡＋=按型建卡（探针/深拆，自动继承分配） */
         divide:function(parent){
-          if(parent._vgroup)return null;
+          if(parent._vgroup||parent._vro)return null;   /* 版本组/历史版本卡＝呈现容器，不可分解 */
           if(parent===data.root){
             govBranchDialog(data.root,function(node){
               if(node)selectForDetail(node);
@@ -338,6 +338,11 @@ function renderCanvas(){
           }
           var real=inlineReal(parent);
           if(!real||real.abandoned||real.closed)return null;
+          /* T3 分支卡＋＝出下一版（2026-11-14）：从零/继承，新版自动成为当前版本 */
+          if(real.parent===data.root&&real.gov&&real.gov.type==='T3'){
+            govGoalVersionDialog(real,function(){renderPlan()});
+            return null;
+          }
           /* 区卡片＋：探针区（探索/方法/目标）建探针；执行区建 Wood 交付卡 */
           if(parent._zoneNode){
             if(parent._zone==='execute'){govWoodDialog(real,function(){renderPlan()});return null}
@@ -359,15 +364,15 @@ function renderCanvas(){
           return null;
         },
         remove:function(n){
-          if(n._vgroup||n._zoneNode)return false;    /* 呈现容器不可删 */
+          if(n._vgroup||n._zoneNode||n._vro)return false;    /* 呈现容器/历史版本卡不可删 */
           var real=inlineReal(n);
           if((real.children&&real.children.length)&&
             !confirm('删除「'+real.title+'」及其全部子任务？'))return false;
           removeNode(real);
           return true;
         },
-        rename:function(n,t){if(n._zoneNode)return;renameNode(inlineReal(n),t)},
-        setHours:function(n,h){updateTask(inlineReal(n),{hours:h})},
+        rename:function(n,t){if(n._zoneNode||n._vro)return;renameNode(inlineReal(n),t)},
+        setHours:function(n,h){if(n._vro)return;updateTask(inlineReal(n),{hours:h})},
         abandon:function(n,on){
           if(on&&!confirm('放弃「'+inlineReal(n).title+'」？\n将从今日清单、落果/落叶堆和逾期统计中移除；任务保留在树中，可随时恢复。'))return;
           updateTask(inlineReal(n),{abandoned:!!on});
@@ -402,7 +407,7 @@ function renderCanvas(){
       },
       canPlus:function(n){
         if(n===data.root)return true;            /* 根＋=建分支 */
-        if(n._vgroup||n._inlineHint)return false;
+        if(n._vgroup||n._inlineHint||n._vro)return false;
         if(n._zoneNode)return true;              /* 区卡片＋=按区建卡 */
         var real=inlineReal(n);
         if(!real||real.abandoned||real.closed)return false;
@@ -417,7 +422,7 @@ function renderCanvas(){
       onTail:function(n){govT4Spawn(n,function(){renderPlan()})},
       canAbandon:function(n){
         var real=inlineReal(n);
-        return n!==data.root&&!n._vgroup&&real&&!real.abandoned&&!real.closed&&
+        return n!==data.root&&!n._vgroup&&!n._vro&&real&&!real.abandoned&&!real.closed&&
           (!(real.children&&real.children.length)||n.kind==='probe');
       },
       meta:canvasMeta,
@@ -432,17 +437,20 @@ function renderCanvas(){
           toggleTreeMenu(canvasInst&&canvasInst.elOfNode?canvasInst.elOfNode(n):null);
           return;
         }
+        if(n._vro)return;                       /* 历史版本任务卡＝只读，点不出任何操作 */
         if(n._vgroup){
-          /* 版本组＝呈现容器：点＝切到该版本（与右上版本窗同义）；
-             早期 Wood 组没有版本 id——点＝展开/收起 */
+          /* 版本展开块（2026-11-14）：点版本组＝互斥查看该版本（不切换当前版本——
+             当前版本只能靠 T3 的＋出下一版推进）；早期 Wood 组＝展开/收起 */
           if(!selBranch||selBranch!==inlineReal(n))return;
           if(n._goalId){
-            if(selBranch.goalTree&&String(selBranch.goalTree.sel||'')!==String(n._goalId)){
-              selBranch.goalTree.sel=String(n._goalId);
-              touch();
-              toastPlan('已切到 '+n._v+' —— 分支详情按该版本展开，历史版本折叠');
-              renderPlan();
+            var viewing=selBranch._t3view||q.t3CurrentGoal(selBranch);
+            if(String(viewing)===String(n._goalId)){
+              selBranch._t3view=null;            /* 再点＝收起，回落到当前版本 */
+            }else{
+              selBranch._t3view=String(n._goalId);
+              toastPlan('查看 '+n._v+(n._vcur?'（当前版本）':'（历史版本·只读——当前版本不变）'));
             }
+            renderPlan();
           }else{
             selBranch._vlegacyOpen=!(selBranch._vlegacyOpen===true);
             renderPlan();
@@ -493,64 +501,10 @@ function renderCanvas(){
     canvasInst.render();
   }
   renderProbeWin();
-  renderGoalWin();   /* T3：右上「目标版本」悬浮窗（非 T3 自动移除） */
 }
-/* T3 目标版本悬浮窗（2026-11-06）：版本列表（vN·目标·验证点），当前版高亮；
-   ＋＝出下一版（写入 branch.goalTree） */
-function renderGoalWin(){
-  var host=document.getElementById('plCanvas');
-  if(!host)return;
-  var old=host.querySelector('.pl-goalwin');
-  if(old)old.remove();
-  if(!selBranch)return;
-  var t=(selBranch.gov&&selBranch.gov.type)||'';
-  if(t!=='T3')return;
-  var gt=selBranch.goalTree||{goals:{},sel:null};
-  var cur=q.t3CurrentGoal(selBranch);   /* 与画布/月度同口径：sel 优先，缺省最高版本 */
-  var list=Object.keys(gt.goals||{}).map(function(k){var g=gt.goals[k];g._id=k;return g})
-    .sort(function(a,b){return (a.v||0)-(b.v||0)});
-  var win=document.createElement('div');
-  win.className='pl-goalwin';
-  var h='<div class="gw-head"><span class="gw-t">目标版本</span><span class="gw-add" title="出下一版（假设目标）">＋</span></div>';
-  h+=list.length?list.map(function(g){
-    return '<div class="gw-row'+(g._id===cur?' cur':'')+'" data-gid="'+g._id+'" '+
-      'title="点击＝切到该版本：分支详情按此版本展开（历史版本折叠）">'+
-      '<span class="gw-v">v'+(g.v||'?')+'</span><span class="gw-g">'+esc2(g.goal||'')+'</span>'+
-      (g.verify?'<div class="gw-sub">验证点：'+esc2(g.verify)+'</div>':'')+'</div>';
-  }).join(''):'<div class="gw-empty">（还没有目标版本——T3 增量完成后回问出 v1，或点＋直接设定）</div>';
-  win.innerHTML=h;
-  host.appendChild(win);
-  /* 探针悬浮窗与版本窗都在右上：探针窗打开时版本窗让到它左侧（不叠在一起，都能点） */
-  if(host.querySelector('.probe-pwin'))win.style.right='308px';
-  /* 版本行可点（2026-11-06）：切 goalTree.sel＝当前目标版本，画布详情随之分组展开 */
-  win.querySelectorAll('.gw-row[data-gid]').forEach(function(row){
-    row.addEventListener('click',function(e){
-      e.stopPropagation();
-      var id=row.getAttribute('data-gid');
-      if(!selBranch||!selBranch.goalTree)return;
-      if(String(selBranch.goalTree.sel||'')===String(id))return;   /* 已是当前版 */
-      var gd=selBranch.goalTree.goals[id];
-      selBranch.goalTree.sel=id;
-      touch();
-      toastPlan('已切到 v'+((gd&&gd.v)||'?')+' —— 分支详情按该版本展开，历史版本折叠');
-      renderPlan();
-    });
-  });
-  var add=win.querySelector('.gw-add');
-  if(add)add.onclick=function(){
-    inlineText('假设目标一句话（新一轮版本）',function(name){
-      if(!name)return;
-      if(!selBranch.goalTree)selBranch.goalTree={goals:{},sel:null};
-      var g=selBranch.goalTree;
-      var maxV=0;Object.keys(g.goals).forEach(function(k){maxV=Math.max(maxV,g.goals[k].v||0)});
-      var id=String(allocId());
-      g.goals[id]={v:maxV+1,goal:name,verify:'',parents:g.sel?[g.sel]:[]};
-      g.sel=id;
-      touch();
-      renderPlan();
-    });
-  };
-}
+/* T3 目标版本悬浮窗已删（2026-11-14 内化进树）：版本列表/出下一版/切换
+   全部由树内的版本展开块与 T3 分支卡的＋承担（govGoalVersionDialog）。 */
+
 /* 探针悬浮窗开关（plCanvas 挂载，probe-win 共用模块） */
 function isProbeN(n){return !!(n&&n.kind==='probe')}
 function inlineReal(v){return v&&v._real?v._real:v}
@@ -602,7 +556,8 @@ function buildInlineDetail(br){
   /* 收集：区容器（T2 探索/执行、T4 方法/目标）＋直挂内容 */
   var zones=[], probes=[], woods=[];
   (br.children||[]).forEach(function(c){
-    if(c.abandoned||c.closed)return;
+    if(c.closed)return;
+    if(c.abandoned&&!c.t3drop)return;   /* T3已放弃卡留在版本组里供历史查看（只读） */
     if(c.zone)zones.push(c);
     else if(c.kind==='probe')probes.push(c);
     else woods.push(c);                          /* 含遗留 spawn 子分支：以卡片呈现 */
@@ -628,10 +583,12 @@ function buildInlineDetail(br){
     return out;
   }
   if(t==='T3'){
-    /* T3：按目标版本分组（2026-11-06）——当前版展开（Wood 可见），历史版折叠；
-       点右上「目标版本」窗的版本行（或版本组卡）＝切换当前版，本分支展示随之改变 */
+    /* T3：版本展开块（2026-11-14 内化进树）——互斥展开：一次只展开一个版本；
+       展开旧版本＝只读查看（不切换当前版本——当前版本只能靠 T3 的＋出下一版推进）；
+       旧版本的任务卡不可编辑、不可继续展开子级。 */
     var gTree=br.goalTree||{goals:{},sel:null};
     var curGoal=q.t3CurrentGoal(br);
+    var viewGoal=br._t3view||curGoal;         /* 当前查看的版本（默认=当前版本） */
     var byRef={},order=[],legacy=[];
     woods.forEach(function(c){
       var ref=c.goalRef;
@@ -644,16 +601,22 @@ function buildInlineDetail(br){
     order.forEach(function(ref){
       var gd=gTree.goals[ref];
       var isCur=(String(ref)===curGoal);
-      var vg={id:-ref,title:'v'+(gd.v||'?')+(gd.goal?' · '+gd.goal:''),
+      var isView=(String(ref)===String(viewGoal));
+      var vg={id:-ref,title:'v'+(gd.v||'?')+(gd.goal?' · '+gd.goal:'')+(isCur?'':'（历史·只读）'),
         depth:2,parent:br,children:[],leaf:false,lvl:br.lvl||'top',
-        _vgroup:true,_vcur:isCur,_v:'v'+(gd.v||'?'),_goalId:ref,_inline:true,_real:br};
-      vg._collapsed=!isCur;                 /* 当前版展开，历史版折叠 */
+        _vgroup:true,_vcur:isCur,_vview:isView,_v:'v'+(gd.v||'?'),_goalId:ref,_inline:true,_real:br};
+      vg._collapsed=!isView;                /* 互斥：只有查看中的版本展开 */
       byRef[ref].forEach(function(c){
         var vc=inlineCard(c,3,vg);
         vc._vlabel='v'+(gd.v||'?');
-        vc._collapsed=!!c._p1fold;
-        vg.children.push(vc);vg.leaf=false;
-        addInlineWoodTree(vc);
+        if(isCur){
+          vc._collapsed=!!c._p1fold;
+          vg.children.push(vc);vg.leaf=false;
+          addInlineWoodTree(vc);            /* 当前版本：照常可编辑可展开 */
+        }else{
+          vc._vro=true;vc.leaf=true;vc._collapsed=true;   /* 历史版本：只读、不展开子级 */
+          vg.children.push(vc);vg.leaf=false;
+        }
       });
       out.push(vg);
     });
@@ -756,7 +719,9 @@ function canvasMeta(n){
   var h=dot+govBadge(real);
   if(n._inline){
     if(n._vgroup)
-      return (n.children.length+' 项'+(n._vold?' · 早期 Wood':(n._vcur?' · 当前目标':' · 历史版本'))+
+      return (n.children.length+' 项'+(n._vold?' · 早期 Wood':(n._vcur?
+        (n._vview?' · 当前目标':' · 当前目标（点击展开）')
+        :(n._vview?' · 历史·只读（查看中）':' · 历史·只读')))+
         (n._collapsed?' · 点击展开':''));
     if(n._zoneNode)
       return (n.children.length+' 项'+(n._zone==='execute'?' · 照 T1 管':n._zone==='explore'?' · 只探索':' · 只探针'));
@@ -766,6 +731,7 @@ function canvasMeta(n){
       var subs=0;(n.children||[]).forEach(function(c){if(c.kind==='probe')subs++});
       return st+' · 买'+(pr.buy==='goal'?'目标':'方法')+(subs?' · 子探针×'+subs:'');
     }
+    if(real.t3drop){h+=' · <span style="color:var(--lx-warn,#D9A13E)">T3已放弃</span>';}
     var hrs=(n.hours||0)+'h';
     if(n._vlabel)h+=n._vlabel+' · ';
     if(n.assignD)h+=' · '+n.assignD.slice(5);

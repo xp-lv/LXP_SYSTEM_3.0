@@ -9,6 +9,7 @@ import {data} from './state.js';
 import * as M from './mutations.js';
 import {judgeType,lockDesc,probeNeedsJudgment,effLock,isProbe,effTypeOf,underT4} from './governance.js';
 import {today} from './calendar.js';
+import {allocId} from './data.js';   /* 出版本对话框建卡/建版本号用 */
 
 /* ================= 样式（幂等注入） ================= */
 var _cssIn=false;
@@ -576,6 +577,120 @@ export function govWoodDialog(parent,after,opts){
   });
 }
 
+/* ================= GV11·T3 出下一版（内化进树，2026-11-14 拍板） =================
+   T3 分支卡的＋＝出下一版：
+   - 新版本自动成为当前版本（当前版本只能靠新增推进——不再手动切换）
+   - 起点二选一：从零开始 / 从某个已有版本继承（复制该版任务的标题·工时·结构，
+     排期与进度清零——新版本是新的一轮执行）
+   - 出新版时：旧版本里已排期（assignM/W/D）的任务标记「T3已放弃」——
+     脱离排期、脱离今日清单，旧版本整体转为只读历史档案 */
+export function govGoalVersionDialog(br,refresh){
+  injectCSS();
+  var gt=br.goalTree||{goals:{},sel:null};
+  var vers=Object.keys(gt.goals||{}).map(function(k){return {_id:k,v:gt.goals[k].v,goal:gt.goals[k].goal}})
+    .sort(function(a,b){return (a.v||0)-(b.v||0)});
+  var body=
+    '<div class="gv-sec">新一轮的目标一句话</div>'+
+    '<input type="text" id="gvgGoal" placeholder="完成时世界多了什么（可观察终态）">'+
+    '<div class="gv-sec">验证点（可选）</div>'+
+    '<input type="text" id="gvgVerify" placeholder="怎么算验证达成">'+
+    '<div class="gv-sec">起点</div>'+
+    '<div class="gv-type" id="gvgStart">'+
+      '<span data-k="blank" class="on">从零开始<br><small>空版本，重新规划此目标</small></span>'+
+      '<span data-k="inherit">继承已有版本<br><small>复制该版任务（排期清零）</small></span></div>'+
+    '<div id="gvgFromWrap" style="display:none">'+
+      '<div class="gv-sec">继承自哪个版本</div>'+
+      '<div class="gv-list" id="gvgFrom">'+(vers.length?vers.map(function(g,i){
+        return '<div class="gv-item'+(i===vers.length-1?' on':'')+'" data-id="'+g._id+'">v'+(g.v||'?')+' · '+esc(g.goal||'')+'</div>'}).join(''):
+        '<div class="gv-item none">（还没有版本可继承）</div>')+'</div></div>';
+  var ui=overlay('出下一版：'+br.title,body,function(ov){
+    var goal=ov.querySelector('#gvgGoal').value.trim();
+    if(!goal){govToast('目标一句话必填');return false}
+    var verify=ov.querySelector('#gvgVerify').value.trim();
+    var inherit=ov.querySelector('#gvgStart span.on').dataset.k==='inherit';
+    var fromEl=ov.querySelector('#gvgFrom .gv-item.on');
+    var fromId=inherit&&fromEl?String(fromEl.dataset.id):null;
+    if(inherit&&!fromId){govToast('请选择要继承的版本');return false}
+    guardMut(function(){
+      M.snapshot();
+      var g=br.goalTree||(br.goalTree={goals:{},sel:null});
+      var maxV=0;Object.keys(g.goals).forEach(function(k){maxV=Math.max(maxV,g.goals[k].v||0)});
+      var nid=String(allocId());
+      g.goals[nid]={v:maxV+1,goal:goal,verify:verify||'',parents:g.sel?[g.sel]:[]};
+      g.sel=nid;                          /* 当前版本推进（只能靠新增推进） */
+      var made=fromId?copyVersionTasks(br,fromId,nid):0;
+      /* 旧版本里已排期的任务 → T3已放弃（脱离排期，留档只读） */
+      var dropped=0;
+      Object.keys(g.goals).forEach(function(ref){
+        if(ref===nid)return;
+        (br.children||[]).forEach(function(c){
+          if(String(c.goalRef||'')!==ref)return;
+          (function w(x){
+            if((x.assignM||x.assignW||x.assignD)&&!x.abandoned&&!x.closed){x.abandoned=true;x.t3drop=true;dropped++}
+            (x.children||[]).forEach(w);
+          })(c);
+        });
+      });
+      br._t3view=nid;                     /* 新版本展开 */
+      M.touch();
+      govToast('已出 v'+(maxV+1)+'（当前版本）'+
+        (fromId?' · 继承复制 '+made+' 张':'')+
+        (dropped?' · 旧版 '+dropped+' 张已排期任务标为 T3已放弃':''));
+      refresh&&refresh();
+    });
+  },'出下一版');
+  var st=ui.ov.querySelector('#gvgStart');
+  st.querySelectorAll('span').forEach(function(sp){
+    sp.onclick=function(){
+      st.querySelectorAll('span').forEach(function(x){x.classList.remove('on')});
+      sp.classList.add('on');
+      ui.ov.querySelector('#gvgFromWrap').style.display=sp.dataset.k==='inherit'?'':'none';
+    };
+  });
+  var fl=ui.ov.querySelector('#gvgFrom');
+  fl.querySelectorAll('.gv-item[data-id]').forEach(function(it){
+    it.onclick=function(){
+      fl.querySelectorAll('.gv-item').forEach(function(x){x.classList.remove('on')});
+      it.classList.add('on');
+    };
+  });
+}
+/* 版本继承：复制 fromRef 版本的任务树（标题/工时/结构/依赖边；排期·进度清零，
+   探针不随版本复制——探索过程留在旧版档案里）。经 addSubtask 走写管线。 */
+function copyVersionTasks(br,fromRef,newRef){
+  var idMap={},pairs=[];
+  function cp(src,parent){
+    var n=M.addSubtask(parent,{title:src.title,hours:src.hours||0,
+      lvl:src.lvl||'top',
+      kind:src.kind==='increment'?'increment':'task',
+      wlane:src.wlane||undefined,
+      extWait:src.extWait?true:undefined,
+      goalRef:src.goalRef?newRef:undefined},{noUndo:true});
+    /* 排期清零：addSubtask 的「分配继承」会把兄弟/祖先的 assignM/W/D 带上新卡——
+       版本继承只复制结构（标题/工时/依赖），新版本是新的一轮执行（2026-11-14 拍板） */
+    delete n.assignM;delete n.assignW;delete n.assignD;delete n.makeup;
+    idMap[src.id]=n;pairs.push({src:src,node:n});
+    (src.children||[]).forEach(function(ch){
+      if(ch.abandoned||ch.closed)return;
+      if(ch.kind==='probe')return;
+      cp(ch,n);
+    });
+    return n;
+  }
+  var made=0;
+  (br.children||[]).slice().forEach(function(c){    /* slice：边遍历边追加新卡 */
+    if(c.abandoned||c.closed)return;
+    if(String(c.goalRef||'')!==String(fromRef))return;
+    cp(c,br);made++;
+  });
+  /* 依赖边按 idMap 重挂（指向复制集之外的依赖丢弃） */
+  pairs.forEach(function(p){
+    if(!p.src.dependsOn||!p.src.dependsOn.length)return;
+    var ids=p.src.dependsOn.map(function(id){return idMap[id]}).filter(function(x){return !!x});
+    if(ids.length){try{M.setDeps(p.node,ids,{noUndo:true})}catch(e){}}
+  });
+  return made;
+}
 /* ================= 探针执行面（2026-11-05） =================
    探针下引出 Wood 动作不是"分解"——不走三问定刀：轻表单一个个引出（滚动），
    做完看结果再引下一个（✅K 尝试动作=普通交付卡，完成=勾选，为落定提供证据）。
