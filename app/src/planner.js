@@ -429,10 +429,33 @@ function renderCanvas(){
       colorOf:function(n){return n===data.root?null:colorOf(inlineReal(n))},
       isSelected:function(n){return !!(selected&&selected.node===n)},
       nodeClass:function(n){
-        /* 版本区/版本行＝T3 目标层，视觉上与普通任务卡区分（dc-vzone/dc-vitem） */
+        /* 版本框＝T3 目标层，视觉上与普通任务卡区分 */
         if(n._vzone)return 'dc-vzone';
-        if(n._vgroup)return 'dc-vitem'+(n._vcur?' dc-vcur':' dc-vold')+(n._vview?' dc-vview':'');
         return '';
+      },
+      /* 版本框内容（2026-11-14 二版）：框内从上到下列出全部版本行；
+         点行＝框内选中该版本（互斥），任务块从该行引出 */
+      nodeBody:function(n){
+        if(!n._vzone)return null;
+        var rows=(n._vrows||[]).map(function(r){
+          return '<div class="vrow'+(r.cur?' cur':'')+(r.view?' vw':'')+
+            (r.cur?'':' lk')+'" data-gid="'+r.ref+'">'+
+            '<span class="vv">v'+esc2(r.v)+'</span>'+
+            '<span class="vg">'+esc2(r.goal||'（未填目标）')+'</span>'+
+            '<span class="vc">'+r.count+' 项'+(r.cur?' · 当前':'')+'</span>'
+            +'</div>';
+        }).join('');
+        return '<div class="vbox-head">目标版本<span class="vhint">点版本＝展开它的任务</span></div>'+
+          '<div class="vrows">'+rows+'</div>';
+      },
+      /* 版本框的连线起点＝当前选中的版本行（任务块从那一行引出） */
+      linkFromEl:function(n,c){
+        if(!n._vzone||!canvasInst||!canvasInst.elOfNode)return null;
+        try{
+          var el=canvasInst.elOfNode(n);
+          if(!el)return null;
+          return el.querySelector('.vrow.vw')||el.querySelector('.vrow.cur')||null;
+        }catch(e){return null}
       },
       onClick:function(n){
         if(n===data.root){
@@ -440,23 +463,12 @@ function renderCanvas(){
           return;
         }
         if(n._vro)return;                       /* 历史版本任务卡＝只读，点不出任何操作 */
+        if(n._vzone)return;                     /* 版本框：行点击由代理处理（见 bindZoneRows） */
         if(n._vgroup){
-          /* 版本展开块（2026-11-14）：点版本组＝互斥查看该版本（不切换当前版本——
-             当前版本只能靠 T3 的＋出下一版推进）；早期 Wood 组＝展开/收起 */
+          /* 早期 Wood 组（未标版本）：点＝展开/收起 */
           if(!selBranch||selBranch!==inlineReal(n))return;
-          if(n._goalId){
-            var viewing=selBranch._t3view||q.t3CurrentGoal(selBranch);
-            if(String(viewing)===String(n._goalId)){
-              selBranch._t3view=null;            /* 再点＝收起，回落到当前版本 */
-            }else{
-              selBranch._t3view=String(n._goalId);
-              toastPlan('查看 '+n._v+(n._vcur?'（当前版本）':'（历史版本·只读——当前版本不变）'));
-            }
-            renderPlan();
-          }else{
-            selBranch._vlegacyOpen=!(selBranch._vlegacyOpen===true);
-            renderPlan();
-          }
+          selBranch._vlegacyOpen=!(selBranch._vlegacyOpen===true);
+          renderPlan();
           return;
         }
         var real=inlineReal(n);
@@ -502,10 +514,37 @@ function renderCanvas(){
   } else {
     canvasInst.render();
   }
+  bindZoneRows();
   renderProbeWin();
 }
 /* T3 目标版本悬浮窗已删（2026-11-14 内化进树）：版本列表/出下一版/切换
    全部由树内的版本展开块与 T3 分支卡的＋承担（govGoalVersionDialog）。 */
+
+/* 版本行点击代理（2026-11-14）：行在版本框内——点行＝互斥查看该版本的任务；
+   不切换当前版本（当前版本只能靠 T3 的＋出下一版推进）。只绑一次。 */
+function bindZoneRows(){
+  var host=document.getElementById('plCanvas');
+  if(!host||host.__zoneBound)return;
+  host.__zoneBound=true;
+  host.addEventListener('click',function(e){
+    var t=e.target;
+    var row=t&&t.closest?t.closest('.vrow'):null;
+    if(!row||!selBranch)return;
+    var gid=row.getAttribute('data-gid');
+    if(!gid)return;
+    e.stopPropagation();
+    var viewing=selBranch._t3view||q.t3CurrentGoal(selBranch);
+    if(String(viewing)===String(gid)){
+      selBranch._t3view=null;                /* 再点＝收起，回落到当前版本 */
+    }else{
+      selBranch._t3view=String(gid);
+      var vEl=row.querySelector('.vv');
+      var isCurRow=row.classList.contains('cur');
+      toastPlan('查看 '+(vEl?vEl.textContent:'版本')+(isCurRow?'（当前版本）':'（历史版本·只读——当前版本不变）'));
+    }
+    renderPlan();
+  });
+}
 
 /* 探针悬浮窗开关（plCanvas 挂载，probe-win 共用模块） */
 function isProbeN(n){return !!(n&&n.kind==='probe')}
@@ -599,36 +638,42 @@ function buildInlineDetail(br){
         byRef[ref].push(c);
       }else legacy.push(c);
     });
-    /* 版本区（2026-11-14）：陈列 goalTree 里的全部版本（含暂无任务的空版本）；
-       版本项互斥展开——一次只展开一个，展开的版本任务块呈现在版本行右侧 */
+    /* 版本框（2026-11-14 二版）：整个版本域是一个框——T3 只引一根线进框；
+       框内从上到下列出全部版本行（含暂无任务的空版本）；点某行＝框内选中，
+       该版本的任务块从这一行横向引出（连线起点＝版本行）。
+       互斥：一次只展开一个版本；旧版本只读、任务不展开子级。 */
     var refs=Object.keys(gTree.goals||{}).sort(function(a,b){return ((gTree.goals[a].v||0)-(gTree.goals[b].v||0))});
+    var viewRef=null;
+    refs.forEach(function(ref){
+      if(String(ref)===String(viewGoal))viewRef=ref;
+    });
+    if(!viewRef)viewRef=curGoal;
+    var rows=refs.map(function(ref){
+      var gd=gTree.goals[ref];
+      var cards=byRef[ref]||[];
+      return {ref:String(ref),v:gd.v||'?',goal:gd.goal||'',count:cards.length,
+        cur:String(ref)===String(curGoal),view:String(ref)===String(viewRef)};
+    });
     var zone={id:-(br.id||1)-999999,title:'目标版本',
       depth:2,parent:br,children:[],leaf:false,lvl:br.lvl||'top',
-      _vzone:true,_inline:true,_real:br};
-    refs.forEach(function(ref){
-      var gd=gTree.goals[ref];
-      var isCur=(String(ref)===curGoal);
-      var isView=(String(ref)===String(viewGoal));
-      var cards=byRef[ref]||[];
-      var vg={id:-ref,title:'v'+(gd.v||'?')+(gd.goal?' · '+gd.goal:''),
-        depth:3,parent:zone,children:[],leaf:!cards.length,lvl:br.lvl||'top',
-        _vgroup:true,_vcur:isCur,_vview:isView,_v:'v'+(gd.v||'?'),_goalId:ref,_inline:true,_real:br};
-      vg._collapsed=!isView;                /* 互斥：只有查看中的版本展开 */
-      cards.forEach(function(c){
-        var vc=inlineCard(c,4,vg);
-        vc._vlabel='v'+(gd.v||'?');
-        if(isCur){
-          vc._collapsed=!!c._p1fold;
-          vg.children.push(vc);vg.leaf=false;
-          addInlineWoodTree(vc);            /* 当前版本：照常可编辑可展开 */
-        }else{
-          vc._vro=true;vc.leaf=true;vc._collapsed=true;   /* 历史版本：只读、不展开子级 */
-          vg.children.push(vc);vg.leaf=false;
-        }
-      });
-      zone.children.push(vg);zone.leaf=false;
+      _vzone:true,_vrows:rows,_vsel:String(viewRef),_vcurRef:curGoal,_inline:true,_real:br};
+    /* 选中版本的任务卡＝框的子节点（普通任务卡），连线从该版本行引出 */
+    var vcards=byRef[viewRef]||[];
+    var vIsCur=(String(viewRef)===String(curGoal));
+    vcards.forEach(function(c){
+      var vc=inlineCard(c,3,zone);
+      var gd=gTree.goals[viewRef];
+      vc._vlabel='v'+(gd?gd.v:'?');
+      if(vIsCur){
+        vc._collapsed=!!c._p1fold;
+        zone.children.push(vc);zone.leaf=false;
+        addInlineWoodTree(vc);              /* 当前版本：照常可编辑可展开 */
+      }else{
+        vc._vro=true;vc.leaf=true;vc._collapsed=true;   /* 历史版本：只读、不展开子级 */
+        zone.children.push(vc);zone.leaf=false;
+      }
     });
-    if(zone.children.length)out.push(zone);
+    out.push(zone);
     if(legacy.length){
       var lg={id:-(br.id||1)-777777,title:'早期 Wood（未标版本）',
         depth:2,parent:br,children:[],leaf:false,lvl:br.lvl||'top',

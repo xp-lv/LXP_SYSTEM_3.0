@@ -368,6 +368,8 @@ export function createDecomposer(container, opts){
     const broken=!!(o.brokenTip&&o.brokenTip(n));
     const mosC=n.kind==='probe'?'#C9A0E8':(branch||'#8B96F8');
     const mosA=n===root?'0.24':(n.kind==='probe'?'0.20':'0.18');
+    /* 宿主自定义节点内容（如 T3 目标版本框）：返回 HTML 时替换默认 名称/元信息/按钮 区 */
+    const bodyHTML=o.nodeBody?o.nodeBody(n):null;
     return '<div class="dc-node'+(n===root?' root':'')+(n._virtualRoot?' dc-virtual':'')+(isLane?' dc-lane':'')+
       (n.__v&&n.kind==='divider'?' dc-divider':'')+(n.__v&&n.kind==='woodplus'?' dc-woodplus':'')+
       (n.kind==='probe'?' dc-probe':'')+
@@ -376,7 +378,7 @@ export function createDecomposer(container, opts){
       '" data-i="'+i+'" data-depth="'+d+'" style="left:'+x+'px;top:'+y+'px;'+(isLane?'transform:none':'')+
       (isLane&&n._laneColor?';--cc:'+n._laneColor:'')+(branch?';--dc-c:'+branch:'')+'">'+
       (n.__v?'':'<canvas class="dc-mos" data-c="'+esc(mosC)+'" data-a="'+mosA+'"></canvas>')+
-      '<div class="n-name" title="'+esc(n.title)+'">'+(n.kind==='probe'?'◇ ':'')+esc(n.title)+'</div>'+
+      (bodyHTML!=null?bodyHTML:('<div class="n-name" title="'+esc(n.title)+'">'+(n.kind==='probe'?'◇ ':'')+esc(n.title)+'</div>'+
       ((n.leaf&&n.progress>=1&&!n.abandoned)?'<span class="n-done" title="已完成">👍</span>':'')+
       (n.__v?'':'<div class="n-meta">'+meta+'</div>')+
       ((o.badge&&o.badge(n))?'<span class="n-dot" title="未落日"></span>':'')+
@@ -386,8 +388,7 @@ export function createDecomposer(container, opts){
       ((!n.abandoned&&!n.__v&&o.tailOf&&o.tailOf(n))?'<span class="n-tail" data-role="tail" title="'+
         esc(o.tailOf(n).title||'')+'">'+esc(o.tailOf(n).label||'➜')+'</span>':'')+
       ((n._hiddenCount&&!n.__v)?'<span class="n-exp" data-role="exp" title="展开更深子级">▸'+(n._hiddenCount>1?'×'+n._hiddenCount:'')+'</span>':'')+
-      ((n._expandedShown&&!n.__v)?'<span class="n-exp open" data-role="exp" title="收起子级">▾</span>':'')+
-      '</div>';
+      ((n._expandedShown&&!n.__v)?'<span class="n-exp open" data-role="exp" title="收起子级">▾</span>':'')))+('</div>');
   }
   function drawLinks(){
     const svg=container.querySelector('.dc-svg');
@@ -417,7 +418,13 @@ export function createDecomposer(container, opts){
           const op=n._laneColor?.30:(dep<=1?.40:.28);
           const p=document.createElementNS('http://www.w3.org/2000/svg','path');
           const mx=(p1.r+p2.l)/2;
-          p.setAttribute('d','M'+p1.r+' '+p1.y+' C'+mx+' '+p1.y+' '+mx+' '+p2.y+' '+p2.l+' '+p2.y);
+          /* 宿主可指定连线起点元素（如版本框里的版本行）：线从该元素的竖直中点引出 */
+          let sy=p1.y;
+          if(o.linkFromEl){
+            const le=o.linkFromEl(n,c);
+            if(le){const rr=le.getBoundingClientRect();sy=(rr.top-cb.top+rr.height/2)/zz}
+          }
+          p.setAttribute('d','M'+p1.r+' '+sy+' C'+mx+' '+sy+' '+mx+' '+p2.y+' '+p2.l+' '+p2.y);
           p.setAttribute('class','dc-edge');
           p.style.stroke=stroke;
           p.setAttribute('stroke-opacity',op);
