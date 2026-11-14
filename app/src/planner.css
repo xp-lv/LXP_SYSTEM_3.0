@@ -414,6 +414,12 @@ body.ocean-on #viewPlan .dc-node.dc-vzone{
 #viewPlan .dc-node.dc-vzone .vrow:hover{background:rgba(255,255,255,.055)}
 #viewPlan .dc-node.dc-vzone .vrow .vv{
   font:650 10.5px/1 inherit;color:var(--lx-text-3,#6E7689);flex:none;min-width:18px}
+#viewPlan .dc-node.dc-vzone .vrow .vadd{
+  flex:none;margin-left:2px;padding:0 4px;border-radius:4px;
+  color:transparent;font:600 12px/1 Consolas,monospace;cursor:default;
+  transition:color .12s,background .12s}
+#viewPlan .dc-node.dc-vzone .vrow.cur:hover .vadd{color:var(--lx-text-3,#6E7689)}
+#viewPlan .dc-node.dc-vzone .vrow .vadd:hover{color:#fff;background:rgba(139,150,248,.25)}
 #viewPlan .dc-node.dc-vzone .vrow .vg{
   flex:1;min-width:0;font-size:10.5px;color:var(--lx-text-2,#A7AEC0);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

@@ -441,7 +441,8 @@ function renderCanvas(){
           return '<div class="vrow'+(r.cur?' cur':'')+(r.view?' vw':'')+
             (r.cur?'':' lk')+'" data-gid="'+r.ref+'" title="'+esc2(r.goal||'')+'">'+
             '<span class="vv">v'+esc2(r.v)+'</span>'+
-            '<span class="vg">'+esc2(r.goal||'（未填目标）')+'</span>'
+            '<span class="vg">'+esc2(r.goal||'（未填目标）')+'</span>'+
+            (r.cur?'<span class="vadd" data-gid="'+r.ref+'" title="给当前版本加任务">＋</span>':'')
             +'</div>';
         }).join('');
         return '<div class="vbox-head">目标版本</div>'+
@@ -535,6 +536,15 @@ function bindZoneRows(){
   host.__zoneBound=true;
   host.addEventListener('click',function(e){
     var t=e.target;
+    /* 当前版本行的小＋：新建顶层任务并归属当前版本（goalRef） */
+    var add=t&&t.closest?t.closest('.vadd'):null;
+    if(add&&selBranch){
+      e.stopPropagation();
+      var curRef=q.t3CurrentGoal(selBranch);
+      if(!curRef){toastPlan('先出 v1（T3 卡＋出下一版）再加任务');return}
+      govWoodDialog(selBranch,function(){renderPlan()},{extra:{goalRef:String(curRef)}});
+      return;
+    }
     var row=t&&t.closest?t.closest('.vrow'):null;
     if(!row||!selBranch)return;
     var gid=row.getAttribute('data-gid');
@@ -636,6 +646,15 @@ function buildInlineDetail(br){
        旧版本的任务卡不可编辑、不可继续展开子级。 */
     var gTree=br.goalTree||{goals:{},sel:null};
     var curGoal=q.t3CurrentGoal(br);
+    /* 存量修正（2026-11-14）：历史任务创建时没写 goalRef——归入当前版本（最后一个），
+       否则它们无版本归属、既不可见也不可被继承复制 */
+    if(curGoal){
+      var _mig=false;
+      (br.children||[]).forEach(function(c){
+        if(!c.goalRef&&!c.closed){c.goalRef=String(curGoal);_mig=true}
+      });
+      if(_mig){try{touch()}catch(e){}}
+    }
     var viewGoal=br._t3view||curGoal;         /* 当前查看的版本（默认=当前版本） */
     var byRef={},legacy=[];
     woods.forEach(function(c){
