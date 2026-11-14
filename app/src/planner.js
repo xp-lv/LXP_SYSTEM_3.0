@@ -364,7 +364,7 @@ function renderCanvas(){
           return null;
         },
         remove:function(n){
-          if(n._vgroup||n._zoneNode||n._vro)return false;    /* 呈现容器/历史版本卡不可删 */
+          if(n._vgroup||n._vzone||n._zoneNode||n._vro)return false;    /* 呈现容器/版本区/历史版本卡不可删 */
           var real=inlineReal(n);
           if((real.children&&real.children.length)&&
             !confirm('删除「'+real.title+'」及其全部子任务？'))return false;
@@ -407,7 +407,7 @@ function renderCanvas(){
       },
       canPlus:function(n){
         if(n===data.root)return true;            /* 根＋=建分支 */
-        if(n._vgroup||n._inlineHint||n._vro)return false;
+        if(n._vgroup||n._vzone||n._inlineHint||n._vro)return false;
         if(n._zoneNode)return true;              /* 区卡片＋=按区建卡 */
         var real=inlineReal(n);
         if(!real||real.abandoned||real.closed)return false;
@@ -477,7 +477,7 @@ function renderCanvas(){
         /* 任何一级卡片都可拖到月框：分支=批量配月；父级卡=整包子树配月 */
         canDrag:function(n){
           if(n===data.root||n.abandoned||n.closed)return false;
-          if(n._vgroup)return false;
+          if(n._vgroup||n._vzone)return false;
           if(n.parent===data.root)return true;
           /* T4 转化出来的执行子分支也能拖去月框 */
           return !!(n.parent&&n.parent.gov&&n.parent.gov.type==='T4'&&n.gov);
@@ -598,16 +598,20 @@ function buildInlineDetail(br){
       }else legacy.push(c);
     });
     order.sort(function(a,b){return ((gTree.goals[a].v||0)-(gTree.goals[b].v||0))});
+    /* 版本区（2026-11-14）：一个区域里陈列全部版本——版本项互斥展开，一次只有一个展开 */
+    var zone={id:-(br.id||1)-999999,title:'目标版本',
+      depth:2,parent:br,children:[],leaf:false,lvl:br.lvl||'top',
+      _vzone:true,_inline:true,_real:br};
     order.forEach(function(ref){
       var gd=gTree.goals[ref];
       var isCur=(String(ref)===curGoal);
       var isView=(String(ref)===String(viewGoal));
       var vg={id:-ref,title:'v'+(gd.v||'?')+(gd.goal?' · '+gd.goal:'')+(isCur?'':'（历史·只读）'),
-        depth:2,parent:br,children:[],leaf:false,lvl:br.lvl||'top',
+        depth:3,parent:zone,children:[],leaf:false,lvl:br.lvl||'top',
         _vgroup:true,_vcur:isCur,_vview:isView,_v:'v'+(gd.v||'?'),_goalId:ref,_inline:true,_real:br};
       vg._collapsed=!isView;                /* 互斥：只有查看中的版本展开 */
       byRef[ref].forEach(function(c){
-        var vc=inlineCard(c,3,vg);
+        var vc=inlineCard(c,4,vg);
         vc._vlabel='v'+(gd.v||'?');
         if(isCur){
           vc._collapsed=!!c._p1fold;
@@ -618,8 +622,9 @@ function buildInlineDetail(br){
           vg.children.push(vc);vg.leaf=false;
         }
       });
-      out.push(vg);
+      zone.children.push(vg);zone.leaf=false;
     });
+    if(zone.children.length)out.push(zone);
     if(legacy.length){
       var lg={id:-(br.id||1)-777777,title:'早期 Wood（未标版本）',
         depth:2,parent:br,children:[],leaf:false,lvl:br.lvl||'top',
@@ -718,6 +723,9 @@ function canvasMeta(n){
   var dot='<span class="pl-mdot" style="background:'+colorOf(real)+'"></span>';
   var h=dot+govBadge(real);
   if(n._inline){
+    if(n._vzone)
+      return (n.children.length+' 个版本 · 点版本展开（一次只展开一个）'+
+        (n.children.some(function(c){return c._vcur})?' · 当前版本已展开':''));
     if(n._vgroup)
       return (n.children.length+' 项'+(n._vold?' · 早期 Wood':(n._vcur?
         (n._vview?' · 当前目标':' · 当前目标（点击展开）')
