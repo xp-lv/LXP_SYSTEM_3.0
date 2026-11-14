@@ -429,7 +429,9 @@ function renderCanvas(){
       colorOf:function(n){return n===data.root?null:colorOf(inlineReal(n))},
       isSelected:function(n){return !!(selected&&selected.node===n)},
       nodeClass:function(n){
-        if(n._vgroup)return n._vcur?'dc-vcur':'dc-vold';
+        /* 版本区/版本行＝T3 目标层，视觉上与普通任务卡区分（dc-vzone/dc-vitem） */
+        if(n._vzone)return 'dc-vzone';
+        if(n._vgroup)return 'dc-vitem'+(n._vcur?' dc-vcur':' dc-vold')+(n._vview?' dc-vview':'');
         return '';
       },
       onClick:function(n){
@@ -589,28 +591,30 @@ function buildInlineDetail(br){
     var gTree=br.goalTree||{goals:{},sel:null};
     var curGoal=q.t3CurrentGoal(br);
     var viewGoal=br._t3view||curGoal;         /* 当前查看的版本（默认=当前版本） */
-    var byRef={},order=[],legacy=[];
+    var byRef={},legacy=[];
     woods.forEach(function(c){
       var ref=c.goalRef;
       if(ref&&gTree.goals&&gTree.goals[ref]){
-        if(!byRef[ref]){byRef[ref]=[];order.push(ref)}
+        if(!byRef[ref])byRef[ref]=[];
         byRef[ref].push(c);
       }else legacy.push(c);
     });
-    order.sort(function(a,b){return ((gTree.goals[a].v||0)-(gTree.goals[b].v||0))});
-    /* 版本区（2026-11-14）：一个区域里陈列全部版本——版本项互斥展开，一次只有一个展开 */
+    /* 版本区（2026-11-14）：陈列 goalTree 里的全部版本（含暂无任务的空版本）；
+       版本项互斥展开——一次只展开一个，展开的版本任务块呈现在版本行右侧 */
+    var refs=Object.keys(gTree.goals||{}).sort(function(a,b){return ((gTree.goals[a].v||0)-(gTree.goals[b].v||0))});
     var zone={id:-(br.id||1)-999999,title:'目标版本',
       depth:2,parent:br,children:[],leaf:false,lvl:br.lvl||'top',
       _vzone:true,_inline:true,_real:br};
-    order.forEach(function(ref){
+    refs.forEach(function(ref){
       var gd=gTree.goals[ref];
       var isCur=(String(ref)===curGoal);
       var isView=(String(ref)===String(viewGoal));
-      var vg={id:-ref,title:'v'+(gd.v||'?')+(gd.goal?' · '+gd.goal:'')+(isCur?'':'（历史·只读）'),
-        depth:3,parent:zone,children:[],leaf:false,lvl:br.lvl||'top',
+      var cards=byRef[ref]||[];
+      var vg={id:-ref,title:'v'+(gd.v||'?')+(gd.goal?' · '+gd.goal:''),
+        depth:3,parent:zone,children:[],leaf:!cards.length,lvl:br.lvl||'top',
         _vgroup:true,_vcur:isCur,_vview:isView,_v:'v'+(gd.v||'?'),_goalId:ref,_inline:true,_real:br};
       vg._collapsed=!isView;                /* 互斥：只有查看中的版本展开 */
-      byRef[ref].forEach(function(c){
+      cards.forEach(function(c){
         var vc=inlineCard(c,4,vg);
         vc._vlabel='v'+(gd.v||'?');
         if(isCur){
@@ -724,13 +728,10 @@ function canvasMeta(n){
   var h=dot+govBadge(real);
   if(n._inline){
     if(n._vzone)
-      return (n.children.length+' 个版本 · 点版本展开（一次只展开一个）'+
-        (n.children.some(function(c){return c._vcur})?' · 当前版本已展开':''));
+      return (n.children.length+' 个版本 · 点版本展开（一次只展开一个）');
     if(n._vgroup)
-      return (n.children.length+' 项'+(n._vold?' · 早期 Wood':(n._vcur?
-        (n._vview?' · 当前目标':' · 当前目标（点击展开）')
-        :(n._vview?' · 历史·只读（查看中）':' · 历史·只读')))+
-        (n._collapsed?' · 点击展开':''));
+      return (n.children.length+' 项'+(n._vold?' · 早期 Wood':
+        (n._vcur?(n._vview?' · 当前':' · 当前·点击展开'):(n._vview?' · 历史·只读·查看中':' · 历史·只读'))));
     if(n._zoneNode)
       return (n.children.length+' 项'+(n._zone==='execute'?' · 照 T1 管':n._zone==='explore'?' · 只探索':' · 只探针'));
     if(n.kind==='probe'){

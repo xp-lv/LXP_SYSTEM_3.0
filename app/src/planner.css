@@ -391,3 +391,39 @@
 #viewPlan .month-card.mo-slot.sel .mo-label{color:var(--bd-accent,#8B96F8)}
 #viewPlan .month-card.mo-slot.dc-drop-in{background:rgba(139,150,248,.16);box-shadow:inset 0 0 0 1px var(--bd-accent,#8B96F8),inset 0 0 30px rgba(139,150,248,.2)}
 #viewPlan .month-card.mo-slot.dc-drop-in .mo-label{color:#fff}
+
+/* ===== T3 目标版本区（2026-11-14 内化）：与普通任务卡视觉区分 =====
+   版本区＝面板容器（靛蓝描边＋渐变底）；版本行＝紧凑列表项（无像素底纹、左侧色条），
+   展开的版本任务块仍是普通任务卡（像素底纹方块）——两种视觉语言一眼分清。
+   ⚠ ocean.css 的毛玻璃规则给所有 dc-node 加了 background(!important)——这里用
+   更高优先级 + !important 覆盖，并撤掉版本层上的 backdrop-filter。 */
+body.ocean-on #viewPlan .dc-node.dc-vzone{
+  background:linear-gradient(180deg,rgba(139,150,248,.16),rgba(139,150,248,.06))!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  border:1px solid rgba(139,150,248,.45);border-radius:10px;
+  box-shadow:0 0 0 1px rgba(139,150,248,.12),0 12px 34px rgba(0,0,0,.42);
+  padding:10px 16px;min-width:150px;max-width:220px}
+#viewPlan .dc-node.dc-vzone .dc-mos{display:none}
+#viewPlan .dc-node.dc-vzone .n-name{color:#C9D0F2;font-weight:650;letter-spacing:.02em;font-size:12px}
+#viewPlan .dc-node.dc-vzone .n-meta{color:rgba(201,208,242,.62);font-size:9px}
+body.ocean-on #viewPlan .dc-node.dc-vitem{
+  background:rgba(13,16,24,.9)!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  border:1px solid rgba(139,150,248,.26);
+  border-left:3px solid rgba(139,150,248,.55);
+  border-radius:6px;padding:8px 12px;
+  min-width:150px;max-width:250px;
+  box-shadow:0 6px 18px rgba(0,0,0,.35)}
+#viewPlan .dc-node.dc-vitem .dc-mos{display:none}
+#viewPlan .dc-node.dc-vitem .n-name{color:#AEB4D9;font-weight:600;font-size:11px;white-space:normal;line-height:1.35}
+#viewPlan .dc-node.dc-vitem .n-meta{color:rgba(174,180,217,.55);font-size:9px;margin-top:2px}
+#viewPlan .dc-node.dc-vitem.dc-vcur{border-left-color:#8CAF6E}
+#viewPlan .dc-node.dc-vitem.dc-vcur .n-name{color:#DDE4F5}
+#viewPlan .dc-node.dc-vitem.dc-vview{
+  border-color:rgba(139,150,248,.55);
+  box-shadow:0 0 0 1px rgba(139,150,248,.28),0 10px 26px rgba(0,0,0,.45);
+  background:rgba(20,25,38,.94)!important}
+#viewPlan .dc-node.dc-vitem.dc-vview .n-name{color:#E9EDFA}
+#viewPlan .dc-node.dc-vitem.dc-vold{opacity:.72}
+#viewPlan .dc-node.dc-vitem.dc-vview{opacity:1}
+#viewPlan .dc-node.dc-vitem:hover{transform:none}
