@@ -43,6 +43,18 @@
   padding:6px 10px 6px 22px;border-radius:7px;cursor:default}
 .pl-tree-menu .ptm-tree:hover{background:rgba(255,255,255,.04);color:var(--bd-text)}
 .pl-tree-menu .ptm-tree.on{color:var(--bd-text);background:rgba(139,150,248,.10)}
+/* 底部操作栏（2026-11-17）：列表滚动、按钮固定一栏 */
+.pl-tree-menu.pl-wheel{display:flex;flex-direction:column;overflow:hidden}
+.pl-tree-menu.pl-wheel .pl-wheel-list{overflow-y:auto;flex:1;min-height:0}
+.pl-tree-menu .ptm-bar{display:flex;gap:6px;padding:7px 2px 1px;margin-top:6px;
+  border-top:1px solid var(--bd-line);flex:none}
+.pl-tree-menu .ptm-bar button{flex:1;height:26px;border:1px solid var(--bd-line);
+  border-radius:6px;background:rgba(255,255,255,.03);color:var(--bd-text-2,#A7AEC0);
+  font:600 14px/1 inherit;cursor:default;transition:all .12s}
+.pl-tree-menu .ptm-bar button:hover{background:rgba(139,150,248,.14);
+  border-color:rgba(139,150,248,.4);color:var(--bd-text)}
+.pl-tree-menu .ptm-bar .ptm-del:hover{background:rgba(229,105,111,.14);
+  border-color:rgba(229,105,111,.45);color:#E5696F}
 .pl-tree-menu .ptm-tree b{width:6px;height:6px;border-radius:50%;flex:none}
 .pl-tree-menu .ptm-tree.none{color:var(--bd-text-3);cursor:default;font-size:10.5px}
 .pl-tree-menu .ptm-x{margin-left:auto;font-size:13px;color:var(--bd-text-3);padding:0 4px;flex:none}

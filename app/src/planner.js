@@ -196,6 +196,11 @@ function toggleTreeMenu(anchorEl){
       '<b style="background:'+treeColorOf(it.tree)+'"></b>'+esc2(it.tree.title)+'</div>';
   });
   h+='</div>';
+  /* 底部一栏：＋新建顶层目标 / ×删除当前顶层目标（2026-11-17） */
+  h+='<div class="ptm-bar">'+
+    '<button class="ptm-add" title="新建顶层目标">＋</button>'+
+    (data.root?'<button class="ptm-del" title="删除当前顶层目标「'+esc2(data.root.title)+'」">×</button>':'')+
+    '</div>';
   var m=document.createElement('div');m.className='pl-tree-menu pl-wheel';m.innerHTML=h;
   document.body.appendChild(m);_treeMenu=m;
   /* 垂直居中于锚点（根卡）：双向展开；越界时夹回视口 */
@@ -208,6 +213,22 @@ function toggleTreeMenu(anchorEl){
   m.style.top=Math.max(64,Math.min(r.top+r.height/2-hh/2,innerHeight-hh-16))+'px';
   var on=m.querySelector('.ptm-tree.on');
   if(on&&on.scrollIntoView)try{on.scrollIntoView({block:'center'})}catch(e){}
+  var bAdd=m.querySelector('.ptm-add');
+  if(bAdd)bAdd.onclick=function(e){
+    e.stopPropagation();
+    closeTreeMenu();
+    promptNewTree();                     /* 种到当前领域并自动激活 */
+  };
+  var bDel=m.querySelector('.ptm-del');
+  if(bDel)bDel.onclick=function(e){
+    e.stopPropagation();
+    var t=data.root;
+    if(!t)return;
+    if(!confirm('删除顶层目标「'+t.title+'」及其全部任务？\n将从系统中移除这棵树（本机有自动备份，界面无撤销）。'))return;
+    closeTreeMenu();
+    removeTree(t);
+    renderPlan();
+  };
   m.querySelectorAll('.ptm-tree[data-ti]').forEach(function(el){
     el.onclick=function(){
       activateIsland(+el.dataset.ii,true);
