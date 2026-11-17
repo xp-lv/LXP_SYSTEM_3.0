@@ -430,3 +430,6 @@ body.ocean-on #viewPlan .dc-node.dc-vzone{
 #viewPlan .dc-node.dc-vzone .vrow.vw .vg{color:var(--bd-text,#E9ECF4)}
 #viewPlan .dc-node.dc-vzone .vrow.cur.vw{background:rgba(140,175,110,.14)}
 #viewPlan .dc-node.dc-vzone .vrow.cur.vw .vv{color:var(--lx-ph-sprout,#8CAF6E)}
+
+/* 挂起分支（2026-11-17）：弱化显示，不催办 */
+#viewPlan .dc-node.dc-suspended{opacity:.55}

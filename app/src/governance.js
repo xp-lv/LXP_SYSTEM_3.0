@@ -285,6 +285,13 @@ export function lockedBy(node){
   });
   return out;
 }
+/** 分支挂起（2026-11-17）：沿祖先链找 suspendedAt（含自身）——挂起分支内的任务不催办、
+ *  不算逾期、不进周/今日视图。 */
+export function suspendedBy(n){
+  for(var x=n;x;x=x.parent){if(x.suspendedAt)return x}
+  return null;
+}
+
 /** R110 外部前置锁：extWait 且未 resolved → 不可完成。 */
 export function extWaitLocked(node){
   return !!(node&&node.extWait&&node.extWaitState!=='resolved');
@@ -308,6 +315,7 @@ function findById(root,id){
 /** R111 期限逾期：due 到日未完成 → true。 */
 export function isDue(n,dayKey){
   if(!n||!n.due||n.progress>=1||n.abandoned)return false;
+  if(suspendedBy(n))return false;     /* 挂起分支不催办 */
   var d=String(n.due);
   if(d.length===7)d+='-28';
   return d<dayKey;

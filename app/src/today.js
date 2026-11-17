@@ -1036,8 +1036,11 @@ function taskCard(l){
   var dueBadge=(!done&&isDue(l,t0.d))?'<span class="mk-tag" style="background:rgba(255,80,60,.18);color:#FF6A5A" title="已超期 '+l.due+'">⏰超期</span>':'';
   var pb=l.kind==='probe'?govBadge(l):'';
   /* R110 外部前置触发按钮 */
+  var extTip='外部等待'
+    +(l.extWaitAt?' · 已等 '+Math.max(0,Math.floor((Date.now()-l.extWaitAt)/86400000))+' 天':'')
+    +(l.extWaitDue?(String(l.extWaitDue)<t0.d?' · 已超预计返回 '+l.extWaitDue:' · 预计 '+l.extWaitDue+' 返回'):'');
   var extBtn=(!done&&l.extWait&&l.extWaitState!=='resolved')?
-    '<span class="ext-resolve" data-ext="'+l.id+'" style="cursor:default;font-size:10px;color:var(--lx-ok,#4CC38A);padding:2px 6px;border:1px solid var(--lx-ok,#4CC38A);border-radius:5px">✓已到货</span>':'';
+    '<span class="ext-resolve" data-ext="'+l.id+'" title="'+extTip+'" style="cursor:default;font-size:10px;color:var(--lx-ok,#4CC38A);padding:2px 6px;border:1px solid var(--lx-ok,#4CC38A);border-radius:5px">✓已到货</span>':'';
   return '<div class="td-task'+(done?' done':'')+(executing?' executing':'')+(locked?' dep-locked':'')+'" data-nid="'+l.id+'"'+
     (done?'':' data-rise style="--i:'+(_cardSeq++)+';--rise-base:60ms"')+
     (locked?' style="opacity:.55"':'')+'>'+

@@ -102,7 +102,8 @@ function applySnap(entry){
     // 复制原子字段到现有 root 对象（保留引用，3D 模块仍指向它）
     ['id','title','leaf','hours','lvl','planned','progress','overdue','abandoned','completedAt',
      'assignM','assignW','assignD','makeup','order','wOrder','checklist',
-     'kind','gov','frozen','contract','lock','zone','inc','probe','dependsOn','extWait','extWaitState','due','closed','closeNote']
+     'kind','gov','frozen','contract','lock','zone','inc','probe','dependsOn','extWait','extWaitState','due','closed','closeNote',
+     'extWaitAt','extWaitDue','suspendedAt']
       .forEach(k=>root[k]=revived[k]);
     root.children=revived.children;
     if(entry.rootExtras){   /* 治理事件流/版本日志整体回放 */
@@ -732,12 +733,31 @@ function findInTree(root,id){
   return hit;
 }
 
-/** 外部等待标记（R70）：周视图置顶+最早触发提示；不强制改排。 */
-export function toggleExtWait(node,on){
+/** 外部等待标记（R70）：周视图置顶+最早触发提示；不强制改排。
+ *  时间维度（2026-11-17）：extWaitAt=标记时刻，extWaitDue=预计返回日（YYYY-MM-DD，可空）。 */
+export function toggleExtWait(node,on,due){
   if(!node)return;
   assertActiveTree(node);
   pushUndo();
-  node.extWait=on?true:undefined;
+  if(on){
+    node.extWait=true;
+    node.extWaitAt=Date.now();
+    if(due&&/^\d{4}-\d{2}-\d{2}$/.test(due))node.extWaitDue=due;
+    else delete node.extWaitDue;
+  }else{
+    delete node.extWait;delete node.extWaitState;delete node.extWaitAt;delete node.extWaitDue;
+  }
+  refresh();
+  return node;
+}
+
+/** 分支挂起（2026-11-17）：暂停催办/逾期/周与今日展示；数据与结构不动。 */
+export function setSuspended(node,on){
+  if(!node)return;
+  assertActiveTree(node);
+  pushUndo();
+  if(on)node.suspendedAt=Date.now();
+  else delete node.suspendedAt;
   refresh();
   return node;
 }

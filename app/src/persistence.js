@@ -54,6 +54,9 @@ export function serializeTree(root){
     if(n.dependsOn&&n.dependsOn.length)o.dependsOn=n.dependsOn.slice();
     if(n.extWait)o.extWait=true;
     if(n.extWaitState)o.extWaitState=n.extWaitState;
+    if(n.extWaitAt)o.extWaitAt=n.extWaitAt;      /* 外等标记时刻 */
+    if(n.extWaitDue)o.extWaitDue=n.extWaitDue;   /* 外等预计返回日 */
+    if(n.suspendedAt)o.suspendedAt=n.suspendedAt;/* 分支挂起时刻 */
     if(n.due)o.due=n.due;
     if(n.wlane)o.wlane=n.wlane;                                  /* 探针 Wood 巷道 */
     if(n.goalRef)o.goalRef=n.goalRef;                            /* T3 Wood 归属目标 */
@@ -116,6 +119,9 @@ function revive(p,parent,depth){
   if(p.dependsOn&&p.dependsOn.length)n.dependsOn=p.dependsOn.slice();
   if(p.extWait)n.extWait=true;
   if(p.extWaitState)n.extWaitState=p.extWaitState;
+  if(p.extWaitAt)n.extWaitAt=p.extWaitAt;
+  if(p.extWaitDue)n.extWaitDue=p.extWaitDue;
+  if(p.suspendedAt)n.suspendedAt=p.suspendedAt;
   if(p.due)n.due=p.due;
   if(p.wlane)n.wlane=p.wlane;
   if(p.goalRef)n.goalRef=p.goalRef;

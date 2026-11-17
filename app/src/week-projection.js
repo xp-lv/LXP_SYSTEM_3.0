@@ -6,6 +6,7 @@
    - 临时任务中“没有日也没有周”的叶子只在当前周进入日程池，绝不在每个当前/未来周重复出现。
    投影返回的节点是只读展示壳；所有写操作必须先 realOf(n) 回到真节点。 */
 import {effTimeline} from './calendar.js';
+import {suspendedBy} from './governance.js';
 
 export function realOf(n){return n&&n._real?n._real:n}
 
@@ -65,6 +66,7 @@ function wrapContainer(real,kids,parent,depth,ctx){
    探针自身未命中时，其命中的子级（子探针/试探落日）仍按各自周照常投影。 */
 function projectBranch(real,parent,depth,ctx){
   if(!real||real.abandoned)return null;
+  if(suspendedBy(real))return null;      /* 挂起分支不进周画布（2026-11-17） */
   if(real.kind==='probe'){
     const tl=effTimeline(real);
     if(matches(tl,ctx))return wrapLeaf(real,tl,parent,depth,ctx);

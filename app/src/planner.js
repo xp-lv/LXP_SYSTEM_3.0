@@ -431,6 +431,9 @@ function renderCanvas(){
       nodeClass:function(n){
         /* 版本框＝T3 目标层，视觉上与普通任务卡区分 */
         if(n._vzone)return 'dc-vzone';
+        /* 挂起分支：弱化显示（只读感，不催办） */
+        var _r=inlineReal(n);
+        if(_r&&_r.suspendedAt)return 'dc-suspended';
         return '';
       },
       /* 版本框内容（2026-11-14 二版）：框内从上到下列出全部版本行；

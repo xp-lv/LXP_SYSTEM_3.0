@@ -58,6 +58,9 @@ function checkNode(n,path,issues,ctx){
   if(n.zone!=null&&['explore','execute','method','goal'].indexOf(n.zone)<0)issues.push(path+': zone 非法('+n.zone+')');
   if(n.hours!=null&&(typeof n.hours!=='number'||n.hours<0))issues.push(path+': hours 非数字或为负');
   if(n.assignM!=null&&!MON.test(String(n.assignM)))issues.push(path+': assignM 非月键('+n.assignM+')');
+  if(n.extWaitDue!=null&&!DAY.test(String(n.extWaitDue)))issues.push(path+': extWaitDue 非日键('+n.extWaitDue+')');
+  if(n.extWaitAt!=null&&typeof n.extWaitAt!=='number')issues.push(path+': extWaitAt 非数字');
+  if(n.suspendedAt!=null&&typeof n.suspendedAt!=='number')issues.push(path+': suspendedAt 非数字');
   if(n.assignW!=null&&!DAY.test(String(n.assignW)))issues.push(path+': assignW 非日键('+n.assignW+')');
   if(n.assignD!=null&&!DAY.test(String(n.assignD)))issues.push(path+': assignD 非日键('+n.assignD+')');
   if(n.makeup!=null&&!DAY.test(String(n.makeup)))issues.push(path+': makeup 非日键('+n.makeup+')');

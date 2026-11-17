@@ -3,7 +3,7 @@
  * 全部纯函数，入参显式传 root/roots，node 可单测。
  */
 import {effTimeline,weekDays} from './calendar.js';
-import {isTerminal,isProbe} from './governance.js';
+import {isTerminal,isProbe,suspendedBy} from './governance.js';
 
 /** @typedef {{id:number,title:string,depth:number,parent:Node|null,children:Node[],leaf?:boolean,hours?:number,lvl?:string,assignM?:string,assignW?:string,assignD?:string,planned?:boolean,progress?:number,overdue?:boolean,abandoned?:boolean,makeup?:string,order?:number,checklist?:Array<{t:string,done:boolean}>,ph?:string}} Node */
 
@@ -247,6 +247,7 @@ export function pendingOverdue(roots,dayKey){
   roots.forEach(function(root){
     treeLeaves(root).forEach(function(l){
       if(isTerminal(l))return;         /* R73：终态子树剔除 */
+      if(suspendedBy(l))return;        /* 挂起分支不催办（2026-11-17） */
       var d=effTimeline(l).day;
       if(d&&d<dayKey&&!l.overdue&&!l.abandoned&&l.progress<1)
         out.push(l);
@@ -301,6 +302,7 @@ export function dayItems(roots,dayKey,temps){
   /* R17 展示层：归属按有效日 makeup||assignD（单日归属，不双列） */
   allLeaves(roots).forEach(function(l){
     if(isTerminal(l))return;           /* R73：终态子树剔除 */
+    if(suspendedBy(l))return;          /* 挂起分支不进今日（2026-11-17） */
     var d=effTimeline(l).day;
     if(d===dayKey)out.push(l);
   });

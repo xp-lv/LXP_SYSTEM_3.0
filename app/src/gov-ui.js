@@ -90,7 +90,16 @@ export function govBadge(n){
     (n.hours||0)+'h'+((n.probe&&n.probe.rolls)?'·已滚动'+n.probe.rolls+'次':'')+'）">◇探针</span>';
   if(n.zone==='explore')h+='<span class="gv-badge gv-probe" title="T2 探索区（两区契约）——只许探针卡；探针全部落定后冻结解锁">◇探索区</span>';
   if(n.zone==='execute')h+='<span class="gv-badge gv-t1" title="T2 执行区（两区契约）——只许交付卡（Wood），照 T1 排期">▣执行区</span>';
-  if(n.extWait)h+='<span class="gv-badge gv-lock" title="外部等待——最早触发是唯一解（R70，周视图置顶提示）">⏳外等</span>';
+  if(n.extWait){
+    var eTip='外部等待——最早触发是唯一解（R70）';
+    if(n.extWaitState!=='resolved'){
+      if(n.extWaitAt)eTip+='；已等 '+Math.max(0,Math.floor((Date.now()-n.extWaitAt)/86400000))+' 天';
+      if(n.extWaitDue)eTip+=((String(n.extWaitDue)<today().d)?'；已超预计返回 '+n.extWaitDue:'；预计 '+n.extWaitDue+' 返回');
+    }
+    var eLate=(n.extWaitState!=='resolved'&&n.extWaitDue&&String(n.extWaitDue)<today().d);
+    h+='<span class="gv-badge gv-lock" title="'+esc(eTip)+'">'+(eLate?'⏳外等逾期':'⏳外等')+'</span>';
+  }
+  if(n.suspendedAt)h+='<span class="gv-badge gv-lock" title="分支挂起——不催办、不进周/今日；右键可恢复">⏸挂起</span>';
   if(n.closed)h+='<span class="gv-badge gv-closed" title="'+esc(n.closed.note||'')+'">'+
     (n.closed.kind==='satisfied'?'满意即止':'放弃关闭')+'</span>';
   return h;
@@ -438,8 +447,18 @@ export function govDeps(node,after){
   });
 }
 export function govExtWait(node){
-  M.toggleExtWait(node,!node.extWait);
-  govToast(node.extWait?'已标外部等待（周视图置顶提示）':'已取消外部等待');
+  if(node.extWait){
+    M.toggleExtWait(node,false);
+    govToast('已取消外部等待');
+    return;
+  }
+  /* 时间维度（2026-11-17）：可选填写预计返回日——用于已等天数与超期提示 */
+  var d=prompt('预计返回日期（可留空）\n格式 YYYY-MM-DD，例如 2027-03-15','');
+  if(d===null)return;                       /* 取消 */
+  d=(d||'').trim();
+  if(d&&!/^\d{4}-\d{2}-\d{2}$/.test(d)){govToast('日期格式应为 YYYY-MM-DD');return}
+  M.toggleExtWait(node,true,d||undefined);
+  govToast('已标外部等待'+(d?'（预计 '+d+' 返回）':'')+'——不催办，到货后点「外部已到货」');
 }
 
 /* ================= GV10 终点 ================= */
@@ -791,6 +810,12 @@ export function govContextMenu(node,x,y,refreshFn){
     });
     it('⟐ 依赖…',function(){govDeps(node,rf)});
     it(node.extWait?'⏳ 取消外部等待':'⏳ 标外部等待',function(){govExtWait(node);rf()});
+    if(node.children&&node.children.length)
+      it(node.suspendedAt?'▶ 恢复分支':'⏸ 挂起分支（暂停催办/周与今日不显示）',function(){
+        M.setSuspended(node,!node.suspendedAt);
+        govToast(node.suspendedAt?'已挂起：不催办、不进周/今日；右键可恢复':'已恢复分支');
+        rf();
+      });
     if(node.extWait&&node.extWaitState!=='resolved')
       it('✓ 外部已到货',function(){M.resolveExtWait(node);govToast('外部前置已触发');rf()});
     it('✎ 改名',function(){
@@ -945,6 +970,12 @@ export function govActionBar(node,refreshFn){
   if(node.parent&&node.kind!=='probe'){        /* 探针/根不设依赖（避免自环噪音） */
     act('依赖',function(){govDeps(node,rf)});
     act(node.extWait?'⏳取消外等':'⏳外部等待',function(){govExtWait(node);if(rf)rf()});
+    if(node.children&&node.children.length)
+      act(node.suspendedAt?'▶恢复分支':'⏸挂起分支',function(){
+        M.setSuspended(node,!node.suspendedAt);
+        govToast(node.suspendedAt?'已挂起：不催办、不进周/今日':'已恢复分支');
+        if(rf)rf();
+      });
     /* R110 外部前置已标记且未触发 → 触发按钮 */
     if(node.extWait&&node.extWaitState!=='resolved')
       act('✓外部已到货',function(){M.resolveExtWait(node);govToast('外部前置已触发——解锁');if(rf)rf()});
