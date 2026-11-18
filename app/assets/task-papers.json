@@ -1,0 +1,775 @@
+{
+  "schema": 1,
+  "generatedAt": "2026-11-18T07:15:00.832Z",
+  "source": "zotero-local-api",
+  "tasks": {
+    "1794984984561004": {
+      "code": "P5-W1",
+      "title": "P5-W1 读机器人执行层 + 方法桥 9 篇（NBV/巡检/BO/主动学习/代理）",
+      "tree": "发出第一篇论文",
+      "papers": [
+        {
+          "key": "UMMPJXRR",
+          "title": "LLMs for Bayesian Optimization in Scientific Domains: Are We There Yet?",
+          "authors": "Gupta, Rushil; Hartford, Jason; Liu, Bang",
+          "year": 2025,
+          "venue": "",
+          "doi": "",
+          "url": "https://arxiv.org/abs/2509.21403",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "lxp/P5-W1",
+            "proj/paper1",
+            "topic/method-bridge"
+          ],
+          "zoteroSelect": "zotero://select/library/items/UMMPJXRR",
+          "zoteroOpen": "zotero://open-pdf/library/items/FGQLSTBF",
+          "attachmentKey": "FGQLSTBF",
+          "updated": 112
+        },
+        {
+          "key": "7GNLMPBV",
+          "title": "Can Large Language Model Design Effective Neural Operators for Solving PDEs?",
+          "authors": "",
+          "year": 2026,
+          "venue": "",
+          "doi": "",
+          "url": "https://openreview.net/forum?id=6GCIuS0oO0",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "lxp/P5-W1",
+            "proj/paper1",
+            "topic/method-bridge"
+          ],
+          "zoteroSelect": "zotero://select/library/items/7GNLMPBV",
+          "zoteroOpen": "zotero://select/library/items/7GNLMPBV",
+          "attachmentKey": null,
+          "updated": 111
+        },
+        {
+          "key": "N5DXFYJT",
+          "title": "BED-LLM: Intelligent Information Gathering with LLMs and Bayesian Experimental Design",
+          "authors": "",
+          "year": 2026,
+          "venue": "",
+          "doi": "",
+          "url": "https://openreview.net/forum?id=qyylZMLYT8",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "lxp/P5-W1",
+            "proj/paper1",
+            "topic/method-bridge"
+          ],
+          "zoteroSelect": "zotero://select/library/items/N5DXFYJT",
+          "zoteroOpen": "zotero://select/library/items/N5DXFYJT",
+          "attachmentKey": null,
+          "updated": 110
+        },
+        {
+          "key": "J5NV2H63",
+          "title": "Autonomous Chemistry and Materials Innovation Driven by LLM Agents",
+          "authors": "",
+          "year": 2026,
+          "venue": "",
+          "doi": "",
+          "url": "https://pubs.acs.org/jaaucr/article/6/5/2659/5081217/",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "lxp/P5-W1",
+            "proj/paper1",
+            "topic/method-bridge"
+          ],
+          "zoteroSelect": "zotero://select/library/items/J5NV2H63",
+          "zoteroOpen": "zotero://select/library/items/J5NV2H63",
+          "attachmentKey": null,
+          "updated": 109
+        },
+        {
+          "key": "IUY6BP97",
+          "title": "Active learning for efficient nanophotonics inverse design in large and diverse design spaces",
+          "authors": "Singh, Sudhanshu; Kumar, Rahul; Singh, Praveen; Hegde, Ravi",
+          "year": 2025,
+          "venue": "Optics Express",
+          "doi": "10.1364/OE.559669",
+          "url": "https://doi.org/10.1364/oe.559669",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/P5-W1",
+            "topic/method-bridge"
+          ],
+          "zoteroSelect": "zotero://select/library/items/IUY6BP97",
+          "zoteroOpen": "zotero://select/library/items/IUY6BP97",
+          "attachmentKey": null,
+          "updated": 107
+        },
+        {
+          "key": "HQY955ER",
+          "title": "Large Language Model-Based Intelligent Antenna Design System",
+          "authors": "Wu, Tao; Fu, Kexue; Hua, Qiang; Liu, Xinxin; Liu, Bo",
+          "year": 2026,
+          "venue": "2026 20th European Conference on Antennas and Propagation (EuCAP)",
+          "doi": "10.23919/EuCAP68105.2026.11612228",
+          "url": "https://doi.org/10.23919/eucap68105.2026.11612228",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/P5-W1",
+            "topic/method-bridge"
+          ],
+          "zoteroSelect": "zotero://select/library/items/HQY955ER",
+          "zoteroOpen": "zotero://open-pdf/library/items/IETNEX65",
+          "attachmentKey": "IETNEX65",
+          "updated": 103
+        },
+        {
+          "key": "SARGVC8L",
+          "title": "PINNsAgent: Automated PDE Surrogation with Large Language Models",
+          "authors": "Wuwu, Qingpo; Gao, Chonghan; Chen, Tianyu; Huang, Yihang; Zhang, Yuekai; Wang, Jianing; Li, Jianxin; Zhou, Haoyi; Zhang, Shanghang",
+          "year": 2025,
+          "venue": "International Conference on Machine Learning",
+          "doi": "",
+          "url": "https://proceedings.mlr.press/v267/wuwu25a.html",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/P5-W1",
+            "topic/method-bridge"
+          ],
+          "zoteroSelect": "zotero://select/library/items/SARGVC8L",
+          "zoteroOpen": "zotero://select/library/items/SARGVC8L",
+          "attachmentKey": null,
+          "updated": 102
+        },
+        {
+          "key": "MEDGNI2M",
+          "title": "Autonomous ‘self-driving’ laboratories: a review of technology and policy implications",
+          "authors": "Tobias, Alexander V.; Wahab, Adam",
+          "year": 2025,
+          "venue": "Royal Society Open Science",
+          "doi": "10.1098/rsos.250646",
+          "url": "https://doi.org/10.1098/rsos.250646",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/P5-W1",
+            "topic/method-bridge"
+          ],
+          "zoteroSelect": "zotero://select/library/items/MEDGNI2M",
+          "zoteroOpen": "zotero://select/library/items/MEDGNI2M",
+          "attachmentKey": null,
+          "updated": 95
+        }
+      ]
+    },
+    "1794984984561000": {
+      "code": "P4-W1",
+      "title": "P4-W1 读核心 8 篇（加速器 agent/仪器控制/全闭环/旗舰系统）",
+      "tree": "发出第一篇论文",
+      "papers": [
+        {
+          "key": "K4SHMSL6",
+          "title": "Automated self-optimization, regulation, and synthesis in chemistry with RoboChem",
+          "authors": "",
+          "year": 2024,
+          "venue": "",
+          "doi": "10.1126/science.adk0672",
+          "url": "https://www.science.org/doi/10.1126/science.adk0672",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "lxp/P4-W1",
+            "proj/paper1",
+            "topic/agent-science"
+          ],
+          "zoteroSelect": "zotero://select/library/items/K4SHMSL6",
+          "zoteroOpen": "zotero://select/library/items/K4SHMSL6",
+          "attachmentKey": null,
+          "updated": 108
+        },
+        {
+          "key": "L5YRIJ5Q",
+          "title": "Managing autonomous materials labs with multi-agent AI and its implications for the science of science",
+          "authors": "Kusne, A. Gilad; McDannald, Austin",
+          "year": 2026,
+          "venue": "Communications Materials",
+          "doi": "10.1038/s43246-026-01219-5",
+          "url": "https://doi.org/10.1038/s43246-026-01219-5",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/P4-W1",
+            "topic/agent-science"
+          ],
+          "zoteroSelect": "zotero://select/library/items/L5YRIJ5Q",
+          "zoteroOpen": "zotero://open-pdf/library/items/MJ88NP2N",
+          "attachmentKey": "MJ88NP2N",
+          "updated": 81
+        },
+        {
+          "key": "5RZULULA",
+          "title": "A LLM-informed multi-agent AI system for drone-based visual inspection for infrastructure",
+          "authors": "Liu, Jiucai; Li, Haijiang; Chai, Chengzhang; Chen, Kehong; Wang, Dalei",
+          "year": 2025,
+          "venue": "Advanced Engineering Informatics",
+          "doi": "10.1016/j.aei.2025.103643",
+          "url": "https://doi.org/10.1016/j.aei.2025.103643",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/P4-W1",
+            "topic/agent-science"
+          ],
+          "zoteroSelect": "zotero://select/library/items/5RZULULA",
+          "zoteroOpen": "zotero://select/library/items/5RZULULA",
+          "attachmentKey": null,
+          "updated": 82
+        },
+        {
+          "key": "EBR9C3HW",
+          "title": "PB-NBV: Efficient Projection-Based Next-Best-View Planning Framework for Reconstruction of Unknown Objects",
+          "authors": "Jia, Zhizhou; Li, Yuetao; Hao, Qun; Zhang, Shaohui",
+          "year": 2025,
+          "venue": "IEEE Robotics and Automation Letters",
+          "doi": "10.1109/LRA.2025.3573631",
+          "url": "https://doi.org/10.1109/lra.2025.3573631",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/P4-W1",
+            "topic/agent-science"
+          ],
+          "zoteroSelect": "zotero://select/library/items/EBR9C3HW",
+          "zoteroOpen": "zotero://open-pdf/library/items/57DQAD6J",
+          "attachmentKey": "57DQAD6J",
+          "updated": 83
+        },
+        {
+          "key": "JD3HZMV9",
+          "title": "Agentic artificial intelligence for multistage physics experiments at a large-scale user facility particle accelerator",
+          "authors": "Hellert, Thorsten; Bertwistle, Drew; Leemann, Simon C.; Sulc, Antonin; Venturini, Marco",
+          "year": 2026,
+          "venue": "Physical Review Research",
+          "doi": "10.1103/jtqy-9jz1",
+          "url": "https://doi.org/10.1103/jtqy-9jz1",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/P4-W1",
+            "topic/agent-science"
+          ],
+          "zoteroSelect": "zotero://select/library/items/JD3HZMV9",
+          "zoteroOpen": "zotero://open-pdf/library/items/78VDDX3T",
+          "attachmentKey": "78VDDX3T",
+          "updated": 76
+        },
+        {
+          "key": "6JMWQ9KQ",
+          "title": "Towards end-to-end automation of AI research",
+          "authors": "Lu, Chris; Lu, Cong; Lange, Robert Tjarko; Yamada, Yutaro; Hu, Shengran; Foerster, Jakob; Ha, David; Clune, Jeff",
+          "year": 2026,
+          "venue": "Nature",
+          "doi": "10.1038/s41586-026-10265-5",
+          "url": "https://doi.org/10.1038/s41586-026-10265-5",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/P4-W1",
+            "topic/agent-science"
+          ],
+          "zoteroSelect": "zotero://select/library/items/6JMWQ9KQ",
+          "zoteroOpen": "zotero://open-pdf/library/items/75ZBM25T",
+          "attachmentKey": "75ZBM25T",
+          "updated": 77
+        },
+        {
+          "key": "2G3LYJ7H",
+          "title": "The Virtual Lab of AI agents designs new SARS-CoV-2 nanobodies",
+          "authors": "Swanson, Kyle; Wu, Wesley; Bulaong, Nash L.; Pak, John E.; Zou, James",
+          "year": 2025,
+          "venue": "Nature",
+          "doi": "10.1038/s41586-025-09442-9",
+          "url": "https://doi.org/10.1038/s41586-025-09442-9",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/P4-W1",
+            "topic/agent-science"
+          ],
+          "zoteroSelect": "zotero://select/library/items/2G3LYJ7H",
+          "zoteroOpen": "zotero://select/library/items/2G3LYJ7H",
+          "attachmentKey": null,
+          "updated": 78
+        },
+        {
+          "key": "AALGG88Z",
+          "title": "Agentic AI integrated with scientific knowledge: laboratory validation in systems biology",
+          "authors": "Brunnsåker, Daniel; Gower, Alexander Howard; Naval, Prajakta; Bjurström, Erik Yuusuke; Kronström, Filip; Tiukova, Ievgeniia; King, Ross",
+          "year": 2026,
+          "venue": "Journal of the Royal Society Interface",
+          "doi": "10.1098/rsif.2026.0043",
+          "url": "https://doi.org/10.1098/rsif.2026.0043",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/P4-W1",
+            "topic/agent-science"
+          ],
+          "zoteroSelect": "zotero://select/library/items/AALGG88Z",
+          "zoteroOpen": "zotero://open-pdf/library/items/Q5IXR37G",
+          "attachmentKey": "Q5IXR37G",
+          "updated": 79
+        },
+        {
+          "key": "KYPIC689",
+          "title": "LLM-Enabled Multi-Agent Collaborative Instrument Control for Automated Microelectronic Testing",
+          "authors": "Zhang, Yuekai; Liu, Jianing; Zhang, Zijian; Qi, Lianhao; Wang, Pengqi; Wang, Xinhe; Zhao, Weisheng",
+          "year": 2026,
+          "venue": "Advanced Devices & Instrumentation",
+          "doi": "10.34133/adi.0202",
+          "url": "https://doi.org/10.34133/adi.0202",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/P4-W1",
+            "topic/agent-science"
+          ],
+          "zoteroSelect": "zotero://select/library/items/KYPIC689",
+          "zoteroOpen": "zotero://select/library/items/KYPIC689",
+          "attachmentKey": null,
+          "updated": 80
+        }
+      ]
+    },
+    "4581252636082178": {
+      "code": "E2",
+      "title": "E2 逆散射×深度学习 6 篇：Alt-CC-PINN 2026 / Rosatti DRL 2025 / 条件扩散逆散射 / PI-FNO 2026 / Yao 实时定量 / LSPDNN 3D",
+      "tree": "发出第一篇论文",
+      "papers": [
+        {
+          "key": "HX7T7SPX",
+          "title": "Physics-Informed Neural Operator for Solving Electromagnetic Forward and Inverse Scattering Problems",
+          "authors": "Dong, Qi-Chang; Chen, Zhizhang; Liu, Qing Huo; Chen, Wen",
+          "year": 2026,
+          "venue": "2026 IEEE MTT-S Radio Frequency Technology and Techniques Symposium (IMS RFTT)",
+          "doi": "10.1109/imsrftt43070.2026.11602139",
+          "url": "https://doi.org/10.1109/imsrftt43070.2026.11602139",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/E2",
+            "topic/inverse",
+            "topic/fno"
+          ],
+          "zoteroSelect": "zotero://select/library/items/HX7T7SPX",
+          "zoteroOpen": "zotero://select/library/items/HX7T7SPX",
+          "attachmentKey": null,
+          "updated": 64
+        },
+        {
+          "key": "T9FGD4AY",
+          "title": "Alternating Optimization Framework with Cross-Correlated Loss and Implicit Neural Representation for Electromagnetic Inverse Scattering",
+          "authors": "Sun, Shilong",
+          "year": 2026,
+          "venue": "IEEE Transactions on Antennas and Propagation",
+          "doi": "10.1109/tap.2026.3749172",
+          "url": "https://doi.org/10.1109/tap.2026.3749172",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/E2",
+            "topic/inverse"
+          ],
+          "zoteroSelect": "zotero://select/library/items/T9FGD4AY",
+          "zoteroOpen": "zotero://open-pdf/library/items/7DP5WNXS",
+          "attachmentKey": "7DP5WNXS",
+          "updated": 33
+        },
+        {
+          "key": "BLQ4XQ7I",
+          "title": "On the Exploitation of Deep Reinforcement Learning for Microwave Inverse Scattering",
+          "authors": "Rosatti, Pietro; Benoni, Arianna; Salucci, Marco; Massa, Andrea",
+          "year": 2025,
+          "venue": "2025 International Conference on Electromagnetics in Advanced Applications (ICEAA)",
+          "doi": "10.1109/iceaa65662.2025.11305703",
+          "url": "https://doi.org/10.1109/iceaa65662.2025.11305703",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/E2",
+            "topic/inverse"
+          ],
+          "zoteroSelect": "zotero://select/library/items/BLQ4XQ7I",
+          "zoteroOpen": "zotero://select/library/items/BLQ4XQ7I",
+          "attachmentKey": null,
+          "updated": 34
+        },
+        {
+          "key": "JRDFUPE2",
+          "title": "PhyDiff: Physics-Guided Diffusion for Trustworthy and High-Fidelity Electromagnetic Inverse Scattering",
+          "authors": "Guo, Xingran; Xiao, Tiaojie; Cheng, Qi; Zhou, Zongyi; Liu, Jie; Li, Keqin",
+          "year": 2026,
+          "venue": "2026 IEEE International Conference on Computational Electromagnetics (ICCEM)",
+          "doi": "10.1109/iccem68495.2026.11629057",
+          "url": "https://doi.org/10.1109/iccem68495.2026.11629057",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/E2",
+            "topic/inverse"
+          ],
+          "zoteroSelect": "zotero://select/library/items/JRDFUPE2",
+          "zoteroOpen": "zotero://select/library/items/JRDFUPE2",
+          "attachmentKey": null,
+          "updated": 35
+        },
+        {
+          "key": "ZAKSTERK",
+          "title": "Deep Learning Approach for Microwave Imaging Based on Deep Convolutional Asymmetric Encoder-Decoder Structure and Physics-Induced Loss",
+          "authors": "Yao, He Ming; Song, Shiji; Kwok Po Ng, Michael; Jiang, Lijun",
+          "year": 2026,
+          "venue": "IEEE Transactions on Computational Imaging",
+          "doi": "10.1109/tci.2026.3703214",
+          "url": "https://doi.org/10.1109/tci.2026.3703214",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/E2",
+            "topic/inverse"
+          ],
+          "zoteroSelect": "zotero://select/library/items/ZAKSTERK",
+          "zoteroOpen": "zotero://select/library/items/ZAKSTERK",
+          "attachmentKey": null,
+          "updated": 37
+        },
+        {
+          "key": "UX3NKGHX",
+          "title": "Contrast Source–Based Physics-Driven Neural Network for Inverse Scattering Problems",
+          "authors": "Du, Yutong",
+          "year": 2026,
+          "venue": "URSI Radio Science Letters",
+          "doi": "10.46620/26-0011",
+          "url": "https://doi.org/10.46620/26-0011",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/E2",
+            "topic/inverse"
+          ],
+          "zoteroSelect": "zotero://select/library/items/UX3NKGHX",
+          "zoteroOpen": "zotero://open-pdf/library/items/MUVD6H4D",
+          "attachmentKey": "MUVD6H4D",
+          "updated": 38
+        }
+      ]
+    },
+    "4581252636082177": {
+      "code": "E1",
+      "title": "E1 总览综述 5 篇：Ghattas 2025 MNDT 全景 / Rahman 2024 复材微波NDT / Sloan 2024 工业落地 / Jeong 2025 食品成像 / Tao 2025 农业微波",
+      "tree": "发出第一篇论文",
+      "papers": [
+        {
+          "key": "Y5BC3UTB",
+          "title": "Emerging non-invasive microwave and millimeter-wave imaging technologies for food inspection",
+          "authors": "Jeong, Nathan; Gan, Yu; Kong, Lingyan",
+          "year": 2025,
+          "venue": "Critical Reviews in Food Science and Nutrition",
+          "doi": "10.1080/10408398.2024.2364225",
+          "url": "",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "topic/ndt",
+            "lxp/E1",
+            "Food Analysis",
+            "Food Inspection",
+            "Food Quality",
+            "Food Safety",
+            "Humans",
+            "Microwave Imaging",
+            "Microwaves",
+            "millimeter-wave imaging",
+            "noninvasive",
+            "sensing"
+          ],
+          "zoteroSelect": "zotero://select/library/items/Y5BC3UTB",
+          "zoteroOpen": "zotero://select/library/items/Y5BC3UTB",
+          "attachmentKey": null,
+          "updated": 63
+        },
+        {
+          "key": "KKZDMSPL",
+          "title": "Detecting Defects in Materials Using Nondestructive Microwave Testing Techniques: A Comprehensive Review",
+          "authors": "Ghattas, Ahmad; Al-Sharawi, Ramzi; Zakaria, Amer; Qaddoumi, Nasser",
+          "year": 2025,
+          "venue": "Applied Sciences",
+          "doi": "10.3390/app15063274",
+          "url": "https://doi.org/10.3390/app15063274",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "topic/ndt",
+            "lxp/E1"
+          ],
+          "zoteroSelect": "zotero://select/library/items/KKZDMSPL",
+          "zoteroOpen": "zotero://select/library/items/KKZDMSPL",
+          "attachmentKey": null,
+          "updated": 29
+        },
+        {
+          "key": "LU84QHJN",
+          "title": "A review on microwave non-destructive testing (NDT) of composites",
+          "authors": "Saif Ur Rahman, Mohammed; Abou-Khousa, Mohamed A.; Firdaus Akbar, Muhammad",
+          "year": 2024,
+          "venue": "Engineering Science and Technology, an International Journal",
+          "doi": "10.1016/j.jestch.2024.101848",
+          "url": "https://doi.org/10.1016/j.jestch.2024.101848",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "topic/ndt",
+            "lxp/E1"
+          ],
+          "zoteroSelect": "zotero://select/library/items/LU84QHJN",
+          "zoteroOpen": "zotero://select/library/items/LU84QHJN",
+          "attachmentKey": null,
+          "updated": 30
+        },
+        {
+          "key": "ZX4XEGW4",
+          "title": "Recent developments in the industrial application of microwave NDT",
+          "authors": "Sloan, Robin; Stakenborghs, Robert; Salmon, Neil A.; Michailow, Wladislaw",
+          "year": 2024,
+          "venue": "Sensors and Communication Technologies in the 1 GHz to 10 THz Band",
+          "doi": "10.1117/12.3037072",
+          "url": "https://doi.org/10.1117/12.3037072",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "topic/ndt",
+            "lxp/E1"
+          ],
+          "zoteroSelect": "zotero://select/library/items/ZX4XEGW4",
+          "zoteroOpen": "zotero://select/library/items/ZX4XEGW4",
+          "attachmentKey": null,
+          "updated": 31
+        }
+      ]
+    },
+    "4581252636082180": {
+      "code": "E4",
+      "title": "E4 贝叶斯实验设计 3 篇：cOED 2025 / Koval 大规模OED / Attia A-最优 —— Paper A 理论弹药",
+      "tree": "发出第一篇论文",
+      "papers": [
+        {
+          "key": "J8CCZECV",
+          "title": "A Control-Oriented Approach to Optimal Sensor Placement",
+          "authors": "Madhavan, Madhusudan; Alexanderian, Alen; Saibaba, Arvind K.; Van Bloemen Waanders, Bart; White, Rebekah D.",
+          "year": 2026,
+          "venue": "SIAM/ASA Journal on Uncertainty Quantification",
+          "doi": "10.1137/25m1733537",
+          "url": "https://doi.org/10.1137/25m1733537",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/E4",
+            "topic/oed"
+          ],
+          "zoteroSelect": "zotero://select/library/items/J8CCZECV",
+          "zoteroOpen": "zotero://open-pdf/library/items/IE4AYLIK",
+          "attachmentKey": "IE4AYLIK",
+          "updated": 54
+        },
+        {
+          "key": "6RTUZLCX",
+          "title": "Non-intrusive optimal experimental design for large-scale nonlinear Bayesian inverse problems using a Bayesian approximation error approach",
+          "authors": "Koval, Karina; Nicholson, Ruanui",
+          "year": 2025,
+          "venue": "Journal of Scientific Computing",
+          "doi": "10.1007/s10915-025-03008-7",
+          "url": "https://doi.org/10.1007/s10915-025-03008-7",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/E4",
+            "topic/oed"
+          ],
+          "zoteroSelect": "zotero://select/library/items/6RTUZLCX",
+          "zoteroOpen": "zotero://open-pdf/library/items/FQMJ8M4X",
+          "attachmentKey": "FQMJ8M4X",
+          "updated": 55
+        },
+        {
+          "key": "DETJ3GTD",
+          "title": "Robust A-Optimal Experimental Design for Sensor Placement in Bayesian Linear Inverse Problems",
+          "authors": "Attia, Ahmed; Leyffer, Sven; Munson, Todd S.",
+          "year": 2025,
+          "venue": "SIAM/ASA Journal on Uncertainty Quantification",
+          "doi": "10.1137/24m1667543",
+          "url": "https://doi.org/10.1137/24m1667543",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/E4",
+            "topic/oed"
+          ],
+          "zoteroSelect": "zotero://select/library/items/DETJ3GTD",
+          "zoteroOpen": "zotero://open-pdf/library/items/4TU5THHJ",
+          "attachmentKey": "4TU5THHJ",
+          "updated": 56
+        }
+      ]
+    },
+    "4581252636082179": {
+      "code": "E3",
+      "title": "E3 机器人扫描×微波 5 篇：Robotic Antenna Measurements 2025 / NDT机器人系统 2026 / Adaptive Inspection 2026 / UADS-DRL 2025 / NBV 2026",
+      "tree": "发出第一篇论文",
+      "papers": [
+        {
+          "key": "VW8WXT8L",
+          "title": "An Adaptive Inspection Planning Approach Towards Routine Monitoring in Uncertain Environments",
+          "authors": "Viswanathan, Vignesh Kottayam; Bai, Yifan; Fredriksson, Scott; Satpute, Sumeet; Kanellakis, Christoforos; Nikolakopoulos, George",
+          "year": 2026,
+          "venue": "2026 IEEE International Conference on Robotics and Automation (ICRA)",
+          "doi": "10.1109/icra57385.2026.11696359",
+          "url": "https://doi.org/10.1109/icra57385.2026.11696359",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/E3",
+            "topic/robotics"
+          ],
+          "zoteroSelect": "zotero://select/library/items/VW8WXT8L",
+          "zoteroOpen": "zotero://open-pdf/library/items/VWPGKPLH",
+          "attachmentKey": "VWPGKPLH",
+          "updated": 46
+        },
+        {
+          "key": "9IV68K68",
+          "title": "Uncertainty-Aware Autonomous Robotic Inspection Based on Active Vision and Deep Reinforcement Learning",
+          "authors": "Tang, Wen; Jahanshahi, Mohammad R.",
+          "year": 2025,
+          "venue": "Proceedings of the 15th International Workshop on Structural Health Monitoring",
+          "doi": "10.12783/shm2025/37531",
+          "url": "https://doi.org/10.12783/shm2025/37531",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/E3",
+            "topic/robotics"
+          ],
+          "zoteroSelect": "zotero://select/library/items/9IV68K68",
+          "zoteroOpen": "zotero://open-pdf/library/items/5435D78X",
+          "attachmentKey": "5435D78X",
+          "updated": 47
+        },
+        {
+          "key": "4DIFPWXJ",
+          "title": "Motion-Uncertainty-Aware Next-Best-View Planning for Moving Object Reconstruction",
+          "authors": "Li, Karen; Mantovani, Mattia; Wood, Robert; Sabattini, Lorenzo; Gil, Stephanie",
+          "year": 2026,
+          "venue": "Robotics: Science and Systems XXII",
+          "doi": "10.15607/rss.2026.xxii.176",
+          "url": "https://doi.org/10.15607/rss.2026.xxii.176",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/E3",
+            "topic/robotics"
+          ],
+          "zoteroSelect": "zotero://select/library/items/4DIFPWXJ",
+          "zoteroOpen": "zotero://open-pdf/library/items/RI9EVHV9",
+          "attachmentKey": "RI9EVHV9",
+          "updated": 48
+        },
+        {
+          "key": "SMRHZJEA",
+          "title": "Enhancing Robotic Antenna Measurements with Composite-Plane Range Extension and Localized Sparse Sampling",
+          "authors": "Fontá Romero, Celia; Arboleya, Ana; Rodríguez Varela, Fernando; Sierra Castañer, Manuel",
+          "year": 2025,
+          "venue": "Sensors",
+          "doi": "10.3390/s25237200",
+          "url": "https://doi.org/10.3390/s25237200",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/E3",
+            "topic/robotics"
+          ],
+          "zoteroSelect": "zotero://select/library/items/SMRHZJEA",
+          "zoteroOpen": "zotero://select/library/items/SMRHZJEA",
+          "attachmentKey": null,
+          "updated": 43
+        },
+        {
+          "key": "FJ3234Z7",
+          "title": "Design and implementation of robot-assisted systems for non-destructive testing",
+          "authors": "Zhang, Hanming; Sun, Xizhi; Lin, Yongqian; Fu, Zhanxin; Zhang, Tianci; Ren, Yihe",
+          "year": 2026,
+          "venue": "International Journal of Metrology and Quality Engineering",
+          "doi": "10.1051/ijmqe/2025011",
+          "url": "https://doi.org/10.1051/ijmqe/2025011",
+          "status": "unread",
+          "statusRaw": "",
+          "tags": [
+            "proj/paper1",
+            "lxp/E3",
+            "topic/robotics"
+          ],
+          "zoteroSelect": "zotero://select/library/items/FJ3234Z7",
+          "zoteroOpen": "zotero://select/library/items/FJ3234Z7",
+          "attachmentKey": null,
+          "updated": 44
+        }
+      ]
+    }
+  },
+  "unmapped": [
+    {
+      "key": "A2YKYVJ7",
+      "title": "Principles, Applications, and Future Evolution of Agricultural Nondestructive Testing Based on Microwaves",
+      "tags": [
+        "lxp/P1-W1",
+        "proj/paper1",
+        "topic/ndt"
+      ],
+      "reason": "lxp/ tag 未匹配到任务"
+    }
+  ],
+  "warnings": [
+    "tag lxp/P1-W1 在任务树里找不到"
+  ]
+}

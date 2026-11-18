@@ -55,7 +55,7 @@ let _started = false;
 /* ── API ──
    本机回环访问无需令牌（服务端对 loopback 免鉴权）：不存令牌也能同步——
    单机任意浏览器打开 127.0.0.1:8081 即自动加入同步。远程部署仍走 Bearer。 */
-function authHeaders(extra) {
+export function authHeaders(extra) {
   const token = getToken();
   return Object.assign(token ? { Authorization: `Bearer ${token}` } : {}, extra || {});
 }
