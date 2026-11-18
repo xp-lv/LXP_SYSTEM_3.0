@@ -226,7 +226,7 @@ export function criticalPath(root){
 
 /* ================= 事件流与版本（R75/R76） ================= */
 
-var EVENT_TYPES=['retype','freeze','goalv','close','override','probe-set','probe-settle'];
+var EVENT_TYPES=['retype','freeze','goalv','close','override','probe-set','probe-settle','probe-decide'];
 
 /** 追加治理事件（解锁/点亮/审计的唯一依据）。
  *  每条带稳定 id（单口分配器，多设备合并按 id 求并集，R76）；

@@ -77,6 +77,11 @@ function checkNode(n,path,issues,ctx){
     else{
       if(g.goal&&!Array.isArray(g.goal))issues.push(path+': gov.goal 非数组');
       if(g.method&&!Array.isArray(g.method))issues.push(path+': gov.method 非数组');
+      if(g.unknowns!=null){
+        if(!Array.isArray(g.unknowns))issues.push(path+': gov.unknowns 非数组');
+        else if(g.unknowns.some(function(x){return typeof x!=='string'}))
+          issues.push(path+': gov.unknowns 含非字符串');
+      }
     }
   }
   if(n.probe!=null){

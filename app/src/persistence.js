@@ -46,6 +46,9 @@ export function serializeTree(root){
     if(n.gov)o.gov={type:n.gov.type,typedAt:n.gov.typedAt,
       goal:n.gov.goal&&n.gov.goal.slice(),method:n.gov.method&&n.gov.method.slice(),
       due:!!n.gov.due,retypedFrom:n.gov.retypedFrom||undefined};
+    /* 已知未知清单（T2/T4 探针种子）：此前漏序列化，保存/加载即丢失 */
+    if(n.gov&&n.gov.unknowns&&n.gov.unknowns.length)
+      o.gov.unknowns=n.gov.unknowns.slice();
     if(n.frozen)o.frozen=n.frozen;
     if(n.contract)o.contract={end:n.contract.end,due:n.contract.due||undefined,
       nonGoals:n.contract.nonGoals&&n.contract.nonGoals.slice()};
@@ -110,7 +113,8 @@ function revive(p,parent,depth){
   if(p.inc)n.inc={verify:p.inc.verify};
   if(p.gov)n.gov={type:p.gov.type,typedAt:p.gov.typedAt||null,
     goal:p.gov.goal||[0,0,0],method:p.gov.method||[0,0,0],due:!!p.gov.due,
-    retypedFrom:p.gov.retypedFrom||null};
+    retypedFrom:p.gov.retypedFrom||null,
+    unknowns:Array.isArray(p.gov.unknowns)?p.gov.unknowns.slice():[]};
   if(p.frozen)n.frozen=p.frozen;
   if(p.contract)n.contract={end:p.contract.end,due:p.contract.due||null,
     nonGoals:p.contract.nonGoals||null};

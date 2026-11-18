@@ -535,6 +535,24 @@ export function setGov(branch,res,opts){
   refresh();
   return branch;
 }
+/** 已知未知清单（T2/T4 探针种子）单独编辑：只改 gov.unknowns，不动型别/判型证据/定型时间。
+ *  列表项去空白、去重、截断到 20 条；一次编辑 = 一步 undo。 */
+export function setUnknowns(branch,list,opts){
+  if(!branch||!branch.gov)throw new Error('先定型再填已知未知');
+  if(branch.gov.type!=='T2'&&branch.gov.type!=='T4')
+    throw new Error('只有 T2/T4 分支需要已知未知清单');
+  assertActiveTree(branch);
+  if(!(opts&&opts.noUndo))pushUndo();
+  var seen={},out=[];
+  (list||[]).forEach(function(s){
+    var v=String(s==null?'':s).trim();
+    if(!v||seen[v])return;
+    seen[v]=1;out.push(v);
+  });
+  branch.gov.unknowns=out.slice(0,20);
+  refresh();
+  return branch;
+}
 /** T2 两区保障：探索区（挂锁，只许探针）+ 执行区（不锁，只许 Wood 交付卡）。
  *  幂等：已存在同名区不重复创建。 */
 function ensureZones(branch){
@@ -687,7 +705,10 @@ export function settleProbe(node,res){
   pushUndo();
   const outcome=r.outcome==='abandon'?'abandon':'continue';
   node.probe=node.probe||{question:node.title,stopCond:''};
-  node.probe.settled={outcome:outcome,conclusion:String(r.conclusion),at:Date.now()};
+  /* 决策记录（note）随落定一起存：结论=答案，note=为什么这样判断/证据/下一步。
+     此前 continue 的 note 被丢弃，落定后只剩一个 20 字摘要——这是本次修复的缺陷。 */
+  node.probe.settled={outcome:outcome,conclusion:String(r.conclusion),
+    note:String(r.note||'').trim(),at:Date.now()};
   /* R105：未完成尝试动作随终态；子探针＝笔记——「继续」落定时不随父放弃，
      全部收束进探针树（父探针悬浮窗最下方，2026-11-06 修订 R88 门槛） */
   const carriedR105=propagateSettle(node,outcome==='abandon');
@@ -703,6 +724,25 @@ export function settleProbe(node,res){
   }
   const g=nearestGov(node,'T4');
   if(g&&g.gov)g.gov.due=true;          /* R61：每探针落定后重定型 */
+  refresh();
+  return node;
+}
+
+/** 已落定探针的决策记录修订（2026-11-18）：结论/理由可补可改，但继续/放弃的判定不变
+ *  （改判定要重新落定，语义不同）。每次修订记 probe-decide 事件，undo 一步回退。 */
+export function updateProbeSettled(node,res,opts){
+  if(!isProbe(node)||!node.probe||!node.probe.settled)
+    throw new Error('只修订已落定探针的决策记录');
+  assertActiveTree(node);
+  const r=res||{};
+  const conclusion=r.conclusion!=null
+    ?String(r.conclusion).trim():String(node.probe.settled.conclusion||'').trim();
+  if(!conclusion)throw new Error('结论必填（落定 = 答案交割）');
+  if(!(opts&&opts.noUndo))pushUndo();
+  node.probe.settled.conclusion=conclusion;
+  if(r.note!=null)node.probe.settled.note=String(r.note).trim();
+  node.probe.settled.updatedAt=Date.now();
+  appendEvent(treeOf(node),{type:'probe-decide',node:node,note:'修订决策记录'});
   refresh();
   return node;
 }

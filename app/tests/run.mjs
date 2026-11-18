@@ -10,7 +10,8 @@ import {snapNode,reviveNode} from '../src/rules.js';
 import * as G from '../src/governance.js';
 import {undo,redo,updateTask,updateTemp,addSubtask,bulkMakeup,
         assignPeriod,removeNode,setGov,freezeMethod,addProbe,settleProbe,
-        setDeps,closeBranch,reopenBranch,addGoalVersion,setLock} from '../src/mutations.js';
+        updateProbeSettled,setDeps,closeBranch,reopenBranch,addGoalVersion,
+        setLock,setUnknowns} from '../src/mutations.js';
 import {merge3,docEqual} from '../src/sync-merge.js';
 import {data} from '../src/state.js';
 
@@ -716,6 +717,35 @@ t('settleProbe 放弃=合法出口（closeNote 留痕）',()=>{
   eq(p.abandoned,true);
   if(!p.closeNote)throw new Error('closeNote 缺失');
 });
+t('settleProbe 继续落定保留决策记录 note（此前 note 被丢弃）',()=>{
+  const r=mkGov();const M=r.children[0];
+  setGov(M,{type:'T4',goal:[0,0,0],method:[0,0,0]});
+  addProbe(M,{question:'q',stopCond:'s'});
+  const p=M.children[M.children.length-1];
+  settleProbe(p,{outcome:'continue',conclusion:'路线A可行',note:'两组数据复现；下一步冻结方法'});
+  eq(p.probe.settled.outcome,'continue');
+  eq(p.probe.settled.note,'两组数据复现；下一步冻结方法');
+});
+t('updateProbeSettled：可改结论/理由，判定不变，记 probe-decide 事件',()=>{
+  const r=mkGov();const M=r.children[0];
+  setGov(M,{type:'T4',goal:[0,0,0],method:[0,0,0]});
+  addProbe(M,{question:'q',stopCond:'s'});
+  const p=M.children[M.children.length-1];
+  settleProbe(p,{outcome:'continue',conclusion:'旧结论',note:'旧理由'});
+  updateProbeSettled(p,{conclusion:'新结论',note:'新理由：数据补齐'});
+  eq(p.probe.settled.outcome,'continue');
+  eq(p.probe.settled.conclusion,'新结论');
+  eq(p.probe.settled.note,'新理由：数据补齐');
+  eq(r.events[r.events.length-1].type,'probe-decide');
+});
+t('updateProbeSettled 拒绝未落定探针',()=>{
+  const r=mkGov();const M=r.children[0];
+  setGov(M,{type:'T4',goal:[0,0,0],method:[0,0,0]});
+  addProbe(M,{question:'q',stopCond:'s'});
+  const p=M.children[M.children.length-1];
+  let e=null;try{updateProbeSettled(p,{conclusion:'x'})}catch(x){e=x}
+  if(!e)throw new Error('未落定探针未被拦');
+});
 t('探针 progress 直写拒绝（落定唯一通道）',()=>{
   const r=mkGov();const M=r.children[0];
   setGov(M,{type:'T4',goal:[0,0,0],method:[0,0,0]});
@@ -1041,6 +1071,33 @@ t('R110 extWaitState 持久化往返',()=>{
   const back=P.deserializeTree(plain);
   const bl=back.children[0].children[0];
   eq(bl.extWaitState,'resolved');
+});
+t('已知未知清单持久化往返（T2/T4 探针种子）',()=>{
+  const r=mkT1('UNK',['b']);
+  const b=r.children[0];
+  setGov(b,{type:'T2',goal:[1,1,1],method:[0],unknowns:['哪条路线可行','baseline 多少分']});
+  const plain=P.serializeTree(r);
+  const back=P.deserializeTree(plain);
+  eq(back.children[0].gov.unknowns,['哪条路线可行','baseline 多少分']);
+});
+t('setUnknowns：去空白/去重/截断 20 条，不动型别与判型证据',()=>{
+  const r=mkT1('UNK2',['b']);
+  const b=r.children[0];
+  setGov(b,{type:'T4',goal:[0,0,0],method:[0],unknowns:['旧']});
+  const list=['  A  ','A','','B'];
+  for(let i=0;i<25;i++)list.push('U'+i);
+  setUnknowns(b,list);
+  eq(b.gov.type,'T4');
+  eq(b.gov.goal,[0,0,0]);
+  eq(b.gov.unknowns.slice(0,3),['A','B','U0']);
+  eq(b.gov.unknowns.length,20);
+});
+t('setUnknowns 拒绝非 T2/T4 分支',()=>{
+  const r=mkT1('UNK3',['b']);
+  const b=r.children[0];   /* mkT1 已定型 T1 */
+  let threw=false;
+  try{setUnknowns(b,['x'])}catch(e){threw=true}
+  eq(threw,true);
 });
 
 console.log('[T4 决策节点] 双域 · 探针只做探索 · 执行走 ➜ 转化（2026-11-06）');
