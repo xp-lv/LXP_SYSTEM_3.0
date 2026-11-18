@@ -68,6 +68,20 @@
   transition:color .12s}
 .dc-node:hover .n-tail,.dc-node.sel .n-tail{color:rgba(76,195,138,.85)}
 .dc-node .n-tail:hover{color:#fff}
+/* 卡片右上角「?」：悬停卡片出现；悬停它＝打开右侧属性检视栏（宿主 planner 绑定）。
+   它是独立命中目标——decomposer 的点击/拖拽会绕过，不会触发卡片主操作。 */
+.dc-node .n-help{position:absolute;right:3px;top:3px;width:16px;height:16px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  border:1px solid color-mix(in srgb,var(--bd-accent,#8B96F8) 46%,transparent);
+  background:rgba(15,18,24,.72);color:var(--bd-accent,#8B96F8);
+  font:700 10px/1 Consolas,"Cascadia Mono",monospace;
+  padding:0;-webkit-appearance:none;appearance:none;
+  opacity:0;pointer-events:none;transition:background .12s,color .12s;
+  z-index:5;cursor:default;user-select:none}
+.dc-node:hover .n-help,.dc-node.sel .n-help,.dc-node.rail-on .n-help,
+.dc-node .n-help:focus-visible{opacity:1;pointer-events:auto}
+.dc-node .n-help:hover{color:#fff;background:rgba(139,150,248,.24);border-color:var(--bd-accent,#8B96F8)}
+.dc-node.has-help .n-name{padding-right:14px}
 /* 层级折叠：默认 3 级，更深收起——第 3 层卡后悬浮毛玻璃按钮（一键展开整棵剩余子树），
    点画布空白收束（收起全部展开）。展开的任务照常可分解。 */
 .dc-node .n-exp{display:none;position:absolute;left:-9px;top:50%;transform:translateY(-50%);

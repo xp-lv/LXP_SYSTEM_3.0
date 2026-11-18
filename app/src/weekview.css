@@ -114,3 +114,13 @@ body.ocean-on #viewWeek .wk-dc .dc-scroll::-webkit-scrollbar{display:none}
 #viewWeek .wk-dayrail.ro .tstrip{cursor:default}
 #viewWeek .wk-go-r .wk-daywrap,#viewWeek .wk-go-l .wk-daywrap{animation:wkFade .26s ease .05s}
 /* ---- 周度条样式已并入头部区块（wk-head 内联平铺） ---- */
+
+/* 周视图：临时任务弹窗的落日选择（2026-11-18 恢复入口） */
+.gv-ov .wk-tmp-days{display:flex;flex-wrap:wrap;gap:5px}
+.gv-ov .wk-tmp-days span{flex:1 0 58px;text-align:center;padding:5px 2px;
+  border:1px solid var(--lx-line-1);border-radius:6px;font-size:10px;
+  color:var(--lx-text-2);cursor:default;white-space:nowrap}
+.gv-ov .wk-tmp-days span[data-d=""]{flex-basis:100%}
+.gv-ov .wk-tmp-days span:hover{border-color:var(--lx-line-2);color:var(--lx-text-1)}
+.gv-ov .wk-tmp-days span.on{border-color:var(--lx-accent);
+  background:rgba(139,150,248,.12);color:var(--lx-text-1)}

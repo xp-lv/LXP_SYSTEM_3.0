@@ -61,15 +61,16 @@ function wrapContainer(real,kids,parent,depth,ctx){
 }
 
 /* 自顶向下重建：只有至少一个叶子命中才保留容器，天然按真实兄弟顺序输出。
-   探针例外（2026-11-06，R95 探针可排期）：探针自身 assignW 命中即作为排期单元入周
-   ——整卡呈现（内部分解 Wood/子探针不上周画布，点卡开悬浮窗查看）；
-   探针自身未命中时，其命中的子级（子探针/试探落日）仍按各自周照常投影。 */
+   探针（2026-11-18 与顶层目标/月度统一，R95）：探针自身 assignW 命中即整卡入周，
+   且其 Wood（探索/执行）与子探针**内联跟在探针卡后**（Wood +1 层、子探针 +2 层），
+   不再只发一张叶子卡等悬浮窗；折叠态记 _p1fold（三视图共享开关）。
+   探针自身未命中时，其命中的子级仍按各自周照常投影。 */
 function projectBranch(real,parent,depth,ctx){
   if(!real||real.abandoned)return null;
   if(suspendedBy(real))return null;      /* 挂起分支不进周画布（2026-11-17） */
   if(real.kind==='probe'){
     const tl=effTimeline(real);
-    if(matches(tl,ctx))return wrapLeaf(real,tl,parent,depth,ctx);
+    if(matches(tl,ctx))return wrapProbeCard(real,tl,parent,depth,ctx);
   }
   if(isLeafN(real)){
     const tl=effTimeline(real);
@@ -83,6 +84,33 @@ function projectBranch(real,parent,depth,ctx){
   });
   if(!kids.length)return null;
   return wrapContainer(real,kids,parent,depth,ctx);
+}
+
+/* —— 探针内联子树（周画布用；不过滤周——它们是探针的内部结构，跟着探针走） —— */
+function probeKidCard(real,parent,depth){
+  const v=wrapLeaf(real,effTimeline(real),parent,depth,{temp:false});
+  v._p1tree=true;
+  return v;
+}
+function probeWoodCard(real,parent,depth){
+  const v=probeKidCard(real,parent,depth);
+  v.leaf=false;v._collapsed=!!real._p1fold;
+  (real.children||[]).forEach(function(c){
+    if(c.abandoned||c.closed)return;
+    v.children.push(c.kind==='probe'?wrapProbeCard(c,effTimeline(c),v,depth+2,{temp:false})
+                                    :probeWoodCard(c,v,depth+1));
+  });
+  return v;
+}
+function wrapProbeCard(real,tl,parent,depth,ctx){
+  const v=wrapLeaf(real,tl,parent,depth,ctx);
+  v.leaf=false;v._p1tree=true;v._collapsed=!!real._p1fold;
+  (real.children||[]).forEach(function(c){
+    if(c.abandoned||c.closed)return;
+    v.children.push(c.kind==='probe'?wrapProbeCard(c,effTimeline(c),v,depth+2,{temp:false})
+                                    :probeWoodCard(c,v,depth+1));
+  });
+  return v;
 }
 
 /* 单节点投影：周画布内新增子级时，立即生成可编辑的虚壳并挂到当前画布；

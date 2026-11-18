@@ -445,3 +445,154 @@ body.ocean-on #viewPlan .dc-node.dc-vzone{
 
 /* 挂起分支（2026-11-17）：弱化显示，不催办 */
 #viewPlan .dc-node.dc-suspended{opacity:.55}
+
+/* ================= 右侧属性检视栏（2026-11-18 · B 档案纸定稿） =================
+   卡片右上角「?」打开；高度随内容、底部渐隐、点栏外收起。
+   B 档案纸：细横线纸面 / 点线分隔 / 01·02 编号 / 顶标签「属性档案 · DOSSIER」。 */
+#plInspector{
+  position:absolute;z-index:12;top:8px;right:8px;bottom:auto;width:300px;
+  height:auto;max-height:calc(100% - 16px);
+  display:flex;flex-direction:column;overflow:hidden;
+  --pi-c:var(--lx-accent,#8B96F8);
+  --pi-fade:46px;
+  font-size:11px;color:var(--lx-text-1,#EDEFF7);
+  background-color:rgba(20,22,29,.97);
+  background-image:repeating-linear-gradient(0deg,rgba(255,255,255,.035) 0 1px,transparent 1px 24px);
+  border:1px solid rgba(255,255,255,.16);
+  border-radius:6px;
+  box-shadow:0 22px 60px rgba(0,0,0,.62),inset 0 0 0 1px rgba(0,0,0,.25);
+  -webkit-mask-image:linear-gradient(to bottom,#000 0,#000 calc(100% - var(--pi-fade)),rgba(0,0,0,.62) calc(100% - 14px),transparent 100%);
+  mask-image:linear-gradient(to bottom,#000 0,#000 calc(100% - var(--pi-fade)),rgba(0,0,0,.62) calc(100% - 14px),transparent 100%);
+}
+#plInspector[hidden]{display:none}
+#plInspector .pi-head{padding:13px 14px 10px;flex:none;
+  border-bottom:1px dashed rgba(255,255,255,.14)}
+#plInspector .pi-kicker{display:block;font:600 8.5px/1.2 Consolas,"Cascadia Mono",monospace;
+  letter-spacing:.18em;color:var(--lx-text-4);margin-bottom:6px}
+#plInspector .pi-hrow{display:flex;align-items:center;gap:6px;min-width:0}
+#plInspector .pi-name{flex:1 1 auto;font-size:13px;font-weight:600;letter-spacing:.01em;
+  color:var(--lx-text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#plInspector .pi-close{margin-left:auto;flex:none;border:0;background:transparent;
+  color:var(--lx-text-3);font-size:16px;line-height:1;padding:2px 5px;border-radius:6px;cursor:default}
+#plInspector .pi-close:hover{color:#fff;background:rgba(255,255,255,.07)}
+#plInspector .pi-sub{margin-top:3px;font-size:9.5px;color:var(--lx-text-3);line-height:1.45}
+#plInspector .pi-numrow{margin-top:5px;display:flex;align-items:center;gap:6px}
+#plInspector .pi-numlabel{font:600 8px/1 Consolas,"Cascadia Mono",monospace;letter-spacing:.14em;
+  color:var(--lx-text-4);text-transform:uppercase}
+#plInspector .pi-num{font:600 11.5px/1 Consolas,"Cascadia Mono",monospace;letter-spacing:.04em;
+  color:var(--lx-ph-blossom,#E8A4C4);cursor:pointer;border-radius:4px;padding:1px 3px}
+#plInspector .pi-num:hover{background:rgba(232,164,196,.12);color:#fff}
+#plInspector .pi-copy{margin-left:auto;flex:none;border:1px solid var(--lx-line-2);background:transparent;
+  color:var(--lx-text-3);font-size:9px;padding:1px 7px;border-radius:5px;cursor:pointer}
+#plInspector .pi-copy:hover{color:var(--lx-text-1);border-color:var(--lx-accent)}
+#plInspector .pi-path{margin-top:2px;font-size:9px;color:var(--lx-text-4);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#plInspector .pi-scroll{flex:1;min-height:0;overflow:auto;padding:10px 13px 48px}
+#plInspector .pi-sec{margin:12px 0 5px;padding-bottom:3px;
+  border-bottom:1px dotted rgba(255,255,255,.12);
+  font-family:Consolas,"Cascadia Mono",monospace;font-size:9px;font-weight:650;
+  letter-spacing:.1em;color:var(--lx-text-3);display:flex;align-items:center;gap:6px;
+  text-transform:uppercase}
+#plInspector .pi-sec::before{content:"—";color:var(--lx-text-4);font-size:8px}
+#plInspector .pi-scroll>.pi-sec:first-child{margin-top:0}
+#plInspector .pi-sec-row .pi-count{font:650 9px/1 Consolas,monospace;
+  color:var(--lx-ph-blossom,#E8A4C4);border:1px solid rgba(232,164,196,.35);
+  border-radius:999px;padding:1px 5px;letter-spacing:0}
+#plInspector .pi-edit{margin-left:auto;border:1px solid var(--lx-line-2);
+  background:transparent;color:var(--lx-text-2);font:inherit;font-size:9.5px;line-height:1.3;
+  padding:1px 7px;border-radius:5px;cursor:default}
+#plInspector .pi-edit:hover{color:var(--lx-accent);border-color:var(--lx-accent)}
+#plInspector .pi-actions{display:flex;justify-content:flex-end;margin-top:6px}
+#plInspector .pi-ev{display:flex;flex-wrap:wrap;gap:5px 14px;color:var(--lx-text-2)}
+#plInspector .pi-evi{display:inline-flex;align-items:center;gap:3px;
+  font-size:10.5px;white-space:nowrap}
+#plInspector .pi-evi b{font-weight:500;color:var(--lx-text-3);margin-right:2px}
+#plInspector .pi-gq{color:var(--lx-text-4);font-size:9px}
+#plInspector .pi-evi em{font-style:normal;font-size:10px;letter-spacing:.4px}
+#plInspector .pi-evi em.ok{color:var(--lx-ph-green,#4CC38A)}
+#plInspector .pi-evi em.dim{color:var(--lx-text-3)}
+#plInspector .pi-kv{display:flex;gap:8px;margin-top:4px;font-size:10.5px;
+  line-height:1.5;color:var(--lx-text-2)}
+#plInspector .pi-kv>span{width:62px;flex:none;color:var(--lx-text-3);font-size:9.5px;
+  font-family:Consolas,"Cascadia Mono",monospace;letter-spacing:.03em}
+#plInspector .pi-kv>div{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+#plInspector .pi-kv .warn{color:var(--lx-warn,#D9A13E)}
+#plInspector .pi-list{margin:2px 0 0;padding:0;list-style:none;counter-reset:pi}
+#plInspector .pi-list li{counter-increment:pi;position:relative;padding-left:22px;
+  margin-top:3px;font-size:10.5px;line-height:1.45;color:var(--lx-text-2);overflow-wrap:anywhere}
+#plInspector .pi-list li::before{content:counter(pi,decimal-leading-zero);
+  position:absolute;left:0;top:0;width:auto;height:auto;border:0;border-radius:0;
+  background:none;font:9px/1.45 Consolas,"Cascadia Mono",monospace;
+  color:var(--pi-c);letter-spacing:.05em;text-align:left}
+#plInspector .pi-empty,
+#plInspector .pi-na{font-size:10px;line-height:1.5;color:var(--lx-text-3)}
+#plInspector .pi-empty{border:1px dotted var(--lx-line-2);border-radius:2px;padding:7px 8px}
+#plInspector .pi-tag{font:650 9.5px/1 Consolas,"Cascadia Mono",monospace;
+  color:var(--lx-text-3);border:1px solid var(--lx-line-2);border-radius:2px;
+  padding:2px 5px;white-space:nowrap;flex:none}
+#plInspector .pi-tag.probe{color:#C9A0E8;border-color:rgba(201,160,232,.35)}
+#plInspector .pi-tag.warn{color:var(--lx-warn,#D9A13E);border-color:rgba(217,161,62,.35)}
+#plInspector .pi-tag.root{color:var(--lx-accent)}
+#plInspector .pi-foot{margin-top:12px;padding-top:8px;
+  border-top:1px dotted var(--lx-line-1);font-size:8.5px;color:var(--lx-text-4)}
+@media(max-width:900px){
+  #plInspector{width:min(300px,calc(100% - 16px));max-height:calc(100% - 16px)}
+}
+/* 任务↔论文桥：卡片 meta 里的 📄 N，点击打开论文列表 */
+.dc-node .pl-papers{color:var(--lx-accent,#8B96F8);cursor:pointer;border-radius:4px;
+  padding:0 2px;white-space:nowrap}
+.dc-node .pl-papers:hover{text-decoration:underline;background:rgba(139,150,248,.12)}
+/* 探针卡「＋」：Wood / 子探针 二选一（极简入口） */
+.pl-probe-add{position:fixed;z-index:140;transform:translateX(-50%);display:flex;gap:6px;
+  padding:6px;border-radius:9px;background:var(--lx-bg-2,#0E1119);
+  border:1px solid var(--lx-line-2,rgba(255,255,255,.14));box-shadow:0 12px 34px rgba(0,0,0,.55)}
+.pl-probe-add button{padding:6px 10px;border-radius:7px;cursor:pointer;
+  border:1px solid var(--lx-line-1,rgba(255,255,255,.1));background:rgba(139,150,248,.1);
+  color:var(--lx-text-1,#EDEFF7);font-size:11px}
+.pl-probe-add button:hover{background:rgba(139,150,248,.22)}
+
+/* ================= 附件区（检视栏只读 + 卡片角标） ================= */
+#plInspector .pi-attach-head .pi-attach-count{margin-left:2px;font-family:Consolas,monospace;
+  font-size:9px;letter-spacing:0;color:var(--lx-ph-blossom,#E8A4C4)}
+#plInspector .pi-attach-refresh{margin-left:auto;border:1px solid var(--lx-line-2);
+  background:transparent;color:var(--lx-text-3);font:10px/1.2 Consolas,monospace;
+  padding:1px 5px;border-radius:4px;cursor:default}
+#plInspector .pi-attach-refresh:hover{color:var(--lx-accent);border-color:var(--lx-accent)}
+#plInspector .pi-attach{margin-top:2px}
+#plInspector .pi-attach-sub{margin:7px 0 3px;font-size:8.5px;font-weight:650;
+  letter-spacing:.08em;color:var(--lx-text-4);font-family:Consolas,monospace}
+#plInspector .pi-attach-empty{font-size:10px;line-height:1.5;color:var(--lx-text-3);
+  border:1px dotted var(--lx-line-2);border-radius:2px;padding:7px 8px}
+#plInspector .pi-attach-warn{margin-top:6px;font-size:9.5px;color:var(--lx-warn,#D9A13E)}
+#plInspector .pi-paper,#plInspector .pi-file{display:flex;gap:6px;padding:5px 0;
+  border-bottom:1px dotted rgba(255,255,255,.08)}
+#plInspector .pi-paper:last-child,#plInspector .pi-file:last-child{border-bottom:0}
+#plInspector .pi-pst{width:6px;height:6px;border-radius:50%;margin-top:5px;flex:none;
+  background:var(--lx-text-4);box-shadow:0 0 0 2px rgba(255,255,255,.04)}
+#plInspector .pi-pst.ok{background:var(--lx-ph-green,#4CC38A)}
+#plInspector .pi-pst.reading{background:var(--lx-warn,#D9A13E)}
+#plInspector .pi-pst.skip{background:var(--lx-danger,#E5696F)}
+#plInspector .pi-pbody,#plInspector .pi-fbody{min-width:0;flex:1}
+#plInspector .pi-ptitle,#plInspector .pi-file a{display:block;font-size:10.5px;line-height:1.4;
+  color:var(--lx-text-1,#EDEFF7);text-decoration:none;overflow:hidden;text-overflow:ellipsis}
+#plInspector .pi-ptitle:hover,#plInspector .pi-file a:hover{color:var(--lx-accent);text-decoration:underline}
+#plInspector .pi-pmeta{font-size:9px;line-height:1.45;color:var(--lx-text-3);
+  overflow-wrap:anywhere}
+#plInspector .pi-pmeta a{color:var(--lx-accent)}
+#plInspector .pi-pnote{font-size:9.5px;line-height:1.45;color:var(--lx-text-2);
+  margin-top:2px;overflow-wrap:anywhere}
+#plInspector .pi-fico{flex:none;width:12px;text-align:center;color:var(--lx-text-3);font-size:10px;line-height:1.5}
+#plInspector .pi-fmeta{font-size:9px;line-height:1.45;color:var(--lx-text-3);overflow-wrap:anywhere}
+#plInspector .pi-link{padding:5px 0;border-bottom:1px dotted rgba(255,255,255,.08)}
+#plInspector .pi-link:last-child{border-bottom:0}
+#plInspector .pi-link a{font-size:10.5px;color:var(--lx-accent);text-decoration:none;
+  overflow:hidden;text-overflow:ellipsis;display:block}
+#plInspector .pi-link a:hover{text-decoration:underline}
+#viewPlan .dc-node .pl-attach-badge,#viewMonth .dc-node .pl-attach-badge,
+#viewWeek .dc-node .pl-attach-badge{color:var(--lx-ph-blossom,#E8A4C4);cursor:pointer;
+  border-radius:4px;padding:0 2px}
+#viewPlan .dc-node .pl-attach-badge:hover,#viewMonth .dc-node .pl-attach-badge:hover,
+#viewWeek .dc-node .pl-attach-badge:hover{background:rgba(232,164,196,.12);color:#fff}
+/* 空块也留一个安静的 📎 入口（挂论文/交付物）；悬停卡片时才明显起来 */
+.pl-attach-badge.is-empty{opacity:.32;filter:grayscale(1)}
+.dc-node:hover .pl-attach-badge.is-empty,.pw-row:hover .pl-attach-badge.is-empty{opacity:.85;filter:none}

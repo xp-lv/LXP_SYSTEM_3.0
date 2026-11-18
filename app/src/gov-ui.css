@@ -55,3 +55,6 @@ display:flex;align-items:baseline;gap:8px}
 .gv-item{padding:5px 9px;cursor:default;border-bottom:1px solid var(--lx-line-1)}
 .gv-item.on{background:rgba(139,150,248,.14)}
 .gv-note{color:var(--lx-text-3,#6E7689);font-size:11px;margin-top:6px;line-height:1.5}
+.gv-copy{margin-left:6px;padding:1px 7px;border-radius:5px;font-size:10px;cursor:pointer;
+  background:rgba(255,255,255,.05);border:1px solid var(--lx-line-2);color:var(--lx-text-2,#A7AEC0)}
+.gv-copy:hover{border-color:var(--lx-accent,#8B96F8);color:var(--lx-text-1,#EDEFF7)}

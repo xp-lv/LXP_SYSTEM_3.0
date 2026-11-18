@@ -1,15 +1,42 @@
-import {state} from './state.js';
+import {state,data} from './state.js';
+import {allTreeRoots} from './world-api.js';
 import {renderPlan} from './planner.js';
 import {renderMonthPage} from './monthpage.js';
 import {renderWeek} from './weekview.js';
 import {enterToday,leaveToday} from './today.js';
 import {setDay,todayMounted} from './period.js';
 import {undo,redo} from './mutations.js';
+import {govPapersDialog} from './gov-ui.js';
 import {registerView,showView,safeRender,markRendered,refreshCurrentView} from './router.js';
 
 /* ================= 应用视图装配（views.js） =================
    页面在这里注册到 router；router 不反向 import 页面——打破 views ↔ pages 循环。
    'world' 3D 浮空岛世界 / 'plan' 宏观 / 'month' 月度 / 'week' 周度 / 'today' 当天执行 */
+/* 附件库（ZCODE 写入）变化后，当前页重绘角标 */
+window.addEventListener('lxp-attachments-updated',function(){try{refreshCurrentView()}catch(e){}});
+
+/* 任务块上的 📄/📎 按钮（plan/month/week/探针窗共用）：
+   点开该块的“论文 + 交付物”对话框；空块也给入口——对话框里有任务代码和任务 id，
+   方便 ZCODE 直接按 id 挂东西。 */
+function findNodeById(id){
+  var hit=null;
+  function w(n){
+    if(!n||hit)return;
+    if(String(n.id)===String(id)){hit=n;return}
+    (n.children||[]).forEach(w);
+  }
+  (allTreeRoots()||[]).forEach(w);
+  if(!hit&&data.root)w(data.root);
+  return hit;
+}
+document.addEventListener('click',function(e){
+  var b=e.target&&e.target.closest?e.target.closest('.pl-attach-badge'):null;
+  if(!b)return;
+  e.preventDefault();
+  e.stopPropagation();
+  var n=findNodeById(b.dataset.nid);
+  if(n)govPapersDialog(n);
+},true);
 registerView('plan',{render:renderPlan});
 registerView('month',{render:renderMonthPage});
 registerView('week',{render:renderWeek});

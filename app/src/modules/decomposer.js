@@ -17,6 +17,7 @@
      filter(node)->bool,             // 返回 false 的节点（含子树）不渲染
      canPlus(node)->bool,            // 该节点是否显示「＋」（默认全部）
      meta(node)->html,               // 自定义节点第二行（含 data-role="h" 可点改工时）
+     helpOf(node)->bool,             // 卡片右上角出「?」（宿主自绑悬停→属性检视栏）
      isSelected(node)->bool,         // 选中态描边
      onClick(node),                  // 单击（非拖拽）节点
      colorOf(node)->'css色值',        // 分支色：一级浅底、连线与箭头同色，写入 --dc-c
@@ -127,16 +128,22 @@ export function createDecomposer(container, opts){
     n._hiddenCount=all.length;n._expandedShown=false;
     return [];
   }
-  /* 卡片宽估算（flowColumns 用）：标题在 .n-name 处截断；CJK≈12.2px、ASCII≈6.8px */
+  /* 卡片宽估算（flowColumns 用）：标题在 .n-name 处截断；CJK≈12.2px、ASCII≈6.8px。
+     宿主可覆写 cardMaxW/nameMaxW（各页 CSS 的卡片上限不同）；
+     右上角「?」会占 14px（.has-help .n-name padding-right），估算一并计入，
+     否则长名称卡片的子列会被算近、连线贴死。 */
   function estCardW(n){
     const t=String(n.title||'');
     let tw=0;
     for(let i=0;i<t.length;i++)tw+=t.charCodeAt(i)>0xff?12.2:6.8;
-    const cardMax=COMPACT?190:206;            /* 估算封顶到卡片 max-width（meta 已省略截断） */
-    if(n.kind==='probe')return cardMax;       /* 探针 meta 最长（落定态/子探针/试探计数）——按满宽估算 */
-    const nameMax=COMPACT?158:166;
+    if(n._vzone)return 230;                   /* T3 版本框：实际 min/max 170–230，按上限留位 */
+    const cardMax=o.cardMaxW||(COMPACT?190:206);
+    const helpPad=o.helpOf&&o.helpOf(n)?14:0;
+    if(n.kind==='probe')return cardMax+helpPad;   /* 探针 meta 最长（落定态/子探针/试探计数） */
+    const nameMax=o.nameMaxW||(COMPACT?158:166);
     const pad=COMPACT?26:30;
-    return Math.max(76,Math.min(cardMax,pad+Math.min(tw,nameMax)));
+    return Math.min(cardMax+helpPad,
+      Math.max(76,pad+Math.min(tw,nameMax))+helpPad);
   }
   function layout(){
     let slot=0,md=0,maxRight=0,detailRows=0;   /* detailRows＝浮动详情实际占到的行（画布高度要算上） */
@@ -370,9 +377,13 @@ export function createDecomposer(container, opts){
     const mosA=n===root?'0.24':(n.kind==='probe'?'0.20':'0.18');
     /* 宿主自定义节点内容（如 T3 目标版本框）：返回 HTML 时替换默认 名称/元信息/按钮 区 */
     const bodyHTML=o.nodeBody?o.nodeBody(n):null;
+    /* 右上角「?」：宿主声明该卡有属性可看时渲染；显隐由 CSS（悬停/选中/检视栏打开）控制。
+       点击/拖拽在 bind() 里被排除，不会触发卡片主操作。 */
+    const hasHelp=!!(o.helpOf&&bodyHTML==null&&o.helpOf(n));
     return '<div class="dc-node'+(n===root?' root':'')+(n._virtualRoot?' dc-virtual':'')+(isLane?' dc-lane':'')+
       (n.__v&&n.kind==='divider'?' dc-divider':'')+(n.__v&&n.kind==='woodplus'?' dc-woodplus':'')+
       (n.kind==='probe'?' dc-probe':'')+
+      (hasHelp?' has-help':'')+
       (o.nodeClass?(' '+o.nodeClass(n)):'')+
       (n.abandoned?' abandoned':'')+(broken?' broken-tip':'')+sel+
       '" data-i="'+i+'" data-depth="'+d+'" style="left:'+x+'px;top:'+y+'px;'+(isLane?'transform:none':'')+
@@ -388,7 +399,9 @@ export function createDecomposer(container, opts){
       ((!n.abandoned&&!n.__v&&o.tailOf&&o.tailOf(n))?'<span class="n-tail" data-role="tail" title="'+
         esc(o.tailOf(n).title||'')+'">'+esc(o.tailOf(n).label||'➜')+'</span>':'')+
       ((n._hiddenCount&&!n.__v)?'<span class="n-exp" data-role="exp" title="展开更深子级">▸'+(n._hiddenCount>1?'×'+n._hiddenCount:'')+'</span>':'')+
-      ((n._expandedShown&&!n.__v)?'<span class="n-exp open" data-role="exp" title="收起子级">▾</span>':'')))+('</div>');
+      ((n._expandedShown&&!n.__v)?'<span class="n-exp open" data-role="exp" title="收起子级">▾</span>':'')))+
+      (hasHelp?'<button type="button" class="n-help" data-role="help" aria-label="查看属性">?</button>':'')+
+      '</div>';
   }
   function drawLinks(){
     const svg=container.querySelector('.dc-svg');
@@ -472,6 +485,10 @@ export function createDecomposer(container, opts){
         pl.addEventListener('pointerdown',e=>e.stopPropagation());
         pl.onclick=function(e){
           e.stopPropagation();
+          /* 宿主接管「＋」：探针卡＝Wood/子探针二选一；返回 true 表示已处理 */
+          if(o.onPlus){
+            try{ if(o.onPlus(n,pl))return; }catch(_){}
+          }
           /* v2 交互：点＋ → 先创建节点 → 光标直接在新节点名里；
              空名失焦/Esc = 误触 → 撤销创建（不留"新任务"垃圾节点） */
           var child=opDivide(n,{title:''});
@@ -527,7 +544,7 @@ export function createDecomposer(container, opts){
       });
       /* 单击（非拖拽） */
       nd.addEventListener('click',function(e){
-        if(e.target.closest('.n-plus,.n-tail,.n-exp,.hz,.dc-input'))return;
+        if(e.target.closest('.n-plus,.n-tail,.n-exp,.hz,.dc-input,.n-help'))return;
         if(Date.now()-dragEndAt<350)return;
         if(o.onClick)o.onClick(n);
       });
@@ -535,7 +552,7 @@ export function createDecomposer(container, opts){
       if(o.drag){
         nd.addEventListener('pointerdown',function(e){
           if(e.button!==0)return;
-          if(e.target.closest('.n-plus,.n-tail,.n-exp,.hz')||e.target.tagName==='INPUT')return;
+          if(e.target.closest('.n-plus,.n-tail,.n-exp,.hz,.n-help')||e.target.tagName==='INPUT')return;
           const canAssign=!o.drag.canDrag||o.drag.canDrag(n);
           const canFree=!!o.drag.free&&(!o.drag.canFreeDrag||o.drag.canFreeDrag(n));
           const canReorder=!!o.reorder&&(!o.reorder.canReorder||o.reorder.canReorder(n));

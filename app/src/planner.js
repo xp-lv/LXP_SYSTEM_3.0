@@ -1,6 +1,6 @@
 import {markRendered as viewsMark} from './router.js';
 import {state,data} from './state.js';
-import {updateTask,removeNode,renameNode,assignPeriod,snapshot,touch,unassignFromMonthDeep,reorderSibling,ensureT4Domains} from './mutations.js';
+import {updateTask,removeNode,renameNode,assignPeriod,assignProbePackage,snapshot,touch,unassignFromMonthDeep,reorderSibling,ensureT4Domains} from './mutations.js';
 import {allocId} from './data.js';
 import {monthWeeks,weekLabel,monthOf,today,effTimeline} from './calendar.js';
 import {escHtml} from './utils.js';
@@ -11,8 +11,9 @@ import {renderMonths} from './monthcards.js';
 import {getIslands,getDomains,getActiveIsland,addDomain,renameDomain,activateTree,activateIsland,plantTree,canPlant,TREE_CAP,treeIndexOf,treeColorOf,removeTree} from './world.js';
 import {govBadge,bindGovBadges,govTreeBar,govToast,govTypeDialog,guardMut,
         govContextMenu,closeCtxMenu,govAddProbe,govAddIncrement,govSettle,govT4Spawn,bindNodeCtx,
-        govWoodDialog,govBranchDialog,inheritExecWoodMonth,govGoalVersionDialog} from './gov-ui.js';
-import {toggleProbeWin,renderProbeWin} from './probe-win.js';
+        govWoodDialog,govBranchDialog,inheritExecWoodMonth,govGoalVersionDialog,govProbeAddMenu} from './gov-ui.js';
+import {bindInspector,closeInspector,helpOf} from './inspector.js';
+import {attachBadge} from './attachments.js';
 import {effLock,isProbe,isSched,effZone,effTypeOf,branchMonths,underT4} from './governance.js';
 
 /* ================= 宏观规划（planner.js） =================
@@ -110,6 +111,7 @@ export function renderPlan(){
     var ga0=document.getElementById('plGoalActions');
     if(ga0)ga0.appendChild(govTreeBar(function(){renderPlan()}));   /* 目标版本/治理记录入口（树切换器职责） */
     bindCtxMenu();                               /* 右键对象菜单（操作与对象绑定） */
+    /* 角标点击统一由 views.js 接管（打开附件/交付物对话框） */
     bindPlanGlobal();
     /* 月卡区：右键拖动平移（替代滚动条） */
     var mt=document.getElementById('plMonthTrack');
@@ -314,6 +316,17 @@ export function toastPlan(msg){
     setTimeout(function(){t.remove()},260)},2400);
 }
 
+/* 右侧属性检视栏绑定（通用 inspector 模块）：? 在卡片右上角；栏挂在目标画布 body。 */
+function bindPlanInspector(){
+  if(document.body.dataset.view!=='plan')return;
+  bindInspector(elCanvas,{
+    getInst:function(){return canvasInst},
+    host:function(){return document.querySelector('#plGoals .pl-body')},
+    refresh:renderPlan,
+    colorOf:colorOf
+  });
+}
+
 /* ================= 合并画布（2026-11-06）：分支详情内联接在选中分支之后 =================
    一张画布：根＋分支；点击分支＝其详情（Wood/探针/T3 版本组）以子树接在该分支之后，
    再点一次收起。显示规范与月视图同款（无区容器、探针内部分解 Wood 在悬浮窗、
@@ -324,6 +337,7 @@ function renderCanvas(){
   }
   _inlineCache=null;   /* 每轮渲染重建内联详情虚拟节点（同一轮内布局/绘制共用同一批） */
   if(!data.root){                              /* 空树引导态（§3.7） */
+    closeInspector();
     elCanvas.innerHTML='<div class="pl-empty-tree">'+
       '<div class="et-icon">◌</div><div class="et-t">本领域还没有目标树</div>'+
       '<div class="et-sub">一棵树 = 一个主目标，从种下它开始规划</div>'+
@@ -339,8 +353,11 @@ function renderCanvas(){
   if(!canvasInst){
     canvasInst=createDecomposer(elCanvas,{
       data:data.root,height:'100%',compact:true,
+      /* 流式列（2026-11-18）：子卡 x＝父卡右缘＋固定间隙——长名称卡片不再把子卡列挤窄。
+         卡片上限按本页 CSS（206/170）覆写，配合「?」14px 让估算不偏小。 */
+      flowColumns:true,flowGap:52,cardMaxW:206,nameMaxW:170,
       pinOrigin:true,   /* 展开分支不重排整张画布（画面不动） */
-      afterRender:function(){renderProbeWin()},   /* 内部重绘后复位悬浮窗（拖拽结束等） */
+      afterRender:function(){bindPlanInspector()},   /* 内部重绘后复位属性栏（拖拽结束等） */
       hint:'点击分支=展开/收起详情 · 点根卡=切换目标 · ＋=建分支 · 右键=对象菜单 · 拖分支/卡到月框=配月',
       hoursEditable:false,   /* P1 画布不展示工时（工时自周度域开始） */
       colOf:function(n){
@@ -434,6 +451,13 @@ function renderCanvas(){
         if(!real||real.abandoned||real.closed)return false;
         return true;                             /* 详情卡＋=按型建卡（探针/深拆） */
       },
+      /* 探针卡「＋」＝Wood / 子探针 二选一（极简入口；落定在右键菜单） */
+      onPlus:function(n,el){
+        var real=inlineReal(n);
+        if(!real||real.kind!=='probe')return false;
+        govProbeAddMenu(real,el,function(){renderPlan()});
+        return true;
+      },
       /* T4 分支尾箭头：点＝选 T1/T2/T3 创建执行分支（spawn，T4 保留为思考过程存储） */
       tailOf:function(n){
         if(n!==data.root&&n.parent===data.root&&n.gov&&n.gov.type==='T4'&&!n.closed)
@@ -447,6 +471,7 @@ function renderCanvas(){
           (!(real.children&&real.children.length)||n.kind==='probe');
       },
       meta:canvasMeta,
+      helpOf:helpOf,          /* 卡片右上角「?」：悬停→右侧属性检视栏 */
       colorOf:function(n){return n===data.root?null:colorOf(inlineReal(n))},
       isSelected:function(n){return !!(selected&&selected.node===n)},
       nodeClass:function(n){
@@ -473,14 +498,6 @@ function renderCanvas(){
           '<div class="vrows">'+rows+'</div>';
       },
       /* 版本框的连线起点＝当前选中的版本行（任务块从那一行引出） */
-      /* 版本框 → 任务块：列距额外拉开（用户反馈太贴近） */
-      colGap:function(n){return n&&n._vzone?150:0},
-      /* 固定列距布局下：版本框的子任务额外右移，与框拉开距离 */
-      colXExtra:function(n){
-        var p2=n&&n.parent;
-        while(p2){if(p2._vzone)return 60;p2=p2.parent}
-        return 0;
-      },
       linkFromEl:function(n,c){
         if(!n._vzone||!canvasInst||!canvasInst.elOfNode)return null;
         try{
@@ -505,7 +522,8 @@ function renderCanvas(){
         }
         var real=inlineReal(n);
         if(isProbeN(real)){
-          toggleProbeWin(real,'plCanvas',function(){renderPlan()});   /* 点探针卡＝悬浮窗（再点关闭） */
+          real._p1fold=!(real._p1fold===true);   /* 点探针卡＝展开/收起内联 Wood + 子探针 */
+          renderPlan();
           return;
         }
         /* 一级分支卡（含 T4 spawn）：点=展开/收起其内联详情（画布合并核心交互） */
@@ -547,8 +565,9 @@ function renderCanvas(){
     canvasInst.render();
   }
   bindZoneRows();
-  renderProbeWin();
+  bindPlanInspector();
 }
+
 /* T3 目标版本悬浮窗已删（2026-11-14 内化进树）：版本列表/出下一版/切换
    全部由树内的版本展开块与 T3 分支卡的＋承担（govGoalVersionDialog）。 */
 
@@ -599,25 +618,24 @@ function inlineCard(real,depth,parent){
     assignW:real.assignW,assignD:real.assignD,assignM:real.assignM,
     goalRef:real.goalRef||null,_inline:true,_real:real};
 }
-/* 探针子树：子探针递归（更远一列）、落定后执行 Wood 跟随；试探不上画布（悬浮窗） */
+/* 探针子树：Wood（探索/执行）与子探针都作为探针的直接子节点 inline 展开；
+   不再有悬浮窗——“探索 Wood”直接接在探针卡之后。 */
 function addInlineProbeTree(vn){
   var real=vn._real;
-  var settled=!!(real.probe&&real.probe.settled);
+  vn._collapsed=!!real._p1fold;              /* 探针自身展开/收起（默认展开） */
   (real.children||[]).forEach(function(c){
     if(c.abandoned||c.closed)return;
     if(c.kind==='probe'){
-      if(settled)return;                     /* 落定＝子探针收敛（悬浮窗看历史） */
       var vc=inlineCard(c,vn.depth+2,vn);
       vc._collapsed=!!c._p1fold;
       vn.children.push(vc);vn.leaf=false;
       addInlineProbeTree(vc);
-    }else if(settled&&c.wlane==='exec'){
-      var wc=inlineCard(c,vn.depth+1,vn);    /* 执行 Wood 跟到探针之后 */
+    }else{
+      var wc=inlineCard(c,vn.depth+1,vn);    /* Wood（探索/执行）直接接在探针后 */
       wc._collapsed=!!c._p1fold;
       vn.children.push(wc);vn.leaf=false;
       addInlineWoodTree(wc);
     }
-    /* 试探（未落定期的内部 Wood）不上画布——悬浮窗查看 */
   });
 }
 function addInlineWoodTree(vn){
@@ -788,8 +806,23 @@ function batchAssignMonth(branch,mk){
     if(t==='T3'&&curGoal)return String(l.goalRef)===curGoal;
     return true;
   });
-  if(!leaves.length){
-    toastPlan('「'+branch.title+'」没有可配月的未排期叶'+(t==='T2'?'（T2 只配执行区叶＋落定探针的执行 Wood）':'')+
+  /* 探针包（2026-11-18）：分支拖到月份＝探针也整体过去。
+     探针本身 assignM=目标月；探针内非探针 Wood 递归继承（assignProbePackage）——
+     此前探针被排除，11 月详情里看不到探针及其内部 Wood。
+     顶层探针（父不是探针）为配月单元；子探针随父包，不单独配月。 */
+  var probes=[];
+  (function w(n){
+    (n.children||[]).forEach(function(c){
+      if(c.abandoned||c.closed)return;
+      if(c.kind==='probe'){
+        if(n.kind!=='probe'&&!c.assignM)probes.push(c);
+        w(c);                                  /* 子探针不推入；继续找其下的非探针 Wood 由包处理 */
+      }else w(c);
+    });
+  })(branch);
+  if(!leaves.length&&!probes.length){
+    toastPlan('「'+branch.title+'」没有可配月的未排期叶/探针'+
+      (t==='T2'?'（T2 配执行区叶＋探索区探针包）':'')+
       (t==='T3'&&curGoal?'（T3 只配当前目标 v'+(curV||'')+' 下的 Wood，旧版本保留）':''));
     return;
   }
@@ -798,7 +831,19 @@ function batchAssignMonth(branch,mk){
   leaves.forEach(function(l){
     try{assignPeriod(l,'m',mk,{noUndo:true});done++}catch(e){}
   });
-  toastPlan('已配月 '+mLabel(mk)+'：「'+branch.title+'」下 '+done+' 个未排期叶（一步可撤销）'+
+  var movedProbes=0,movedWood=0;
+  probes.forEach(function(p){
+    try{
+      assignPeriod(p,'m',mk,{noUndo:true});
+      movedProbes++;
+      movedWood+=assignProbePackage(p,'m',mk,{noUndo:true});
+    }catch(e){}
+  });
+  var bits=[];
+  if(done)bits.push(done+' 个未排期叶');
+  if(movedProbes)bits.push(movedProbes+' 个探针（连同探针内 '+movedWood+' 项 Wood）');
+  toastPlan('已配月 '+mLabel(mk)+'：「'+branch.title+'」'+
+    (bits.length?'下 '+bits.join(' + '):'没有可移动的卡')+'（一步可撤销）'+
     (t==='T3'&&curGoal?'（当前目标下的 Wood；旧版本目标的 Wood 已保留）':''));
   renderPlan();
 }
@@ -829,6 +874,7 @@ function canvasMeta(n){
     if(n.assignD)h+=' · '+n.assignD.slice(5);
     else if(n.assignW)h+=' · '+weekLabel(today().m,n.assignW);
     h=hrs+h;
+    h+=attachBadge(real.id,true);
     return h;
   }
   /* 分支卡：T3 标当前目标版本（切版本后这里跟着变） */
@@ -839,6 +885,7 @@ function canvasMeta(n){
   }
   if(months.length)h+='<span style="color:var(--lx-accent,#8B96F8)">'+months.map(mLabel).join(' · ')+'</span>';
   else h+='<span style="color:var(--bd-text-3,#6E7689)">未配月</span>';
+  h+=attachBadge(real.id,true);
   return h;
 }
 

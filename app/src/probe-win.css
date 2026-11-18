@@ -24,6 +24,9 @@ border-radius:7px;background:rgba(255,255,255,.03)}
 .probe-pwin .pw-ok{color:var(--lx-ph-green,#4CC38A);flex:none;font-size:10px}
 .probe-pwin .pw-t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--bd-text-2,#A7AEC0)}
 .probe-pwin .pw-h{flex:none;font-size:9px;color:var(--bd-text-3,#6E7689)}
+.probe-pwin .pw-row .pl-attach-badge{flex:none;cursor:pointer;font-size:9px;
+  color:var(--lx-ph-blossom,#E8A4C4);border-radius:4px;padding:0 2px}
+.probe-pwin .pw-row .pl-attach-badge:hover{background:rgba(232,164,196,.12);color:#fff}
 .probe-pwin .pw-x{flex:none;cursor:default;color:var(--bd-text-3,#6E7689);padding:0 3px}
 .probe-pwin .pw-x:hover{color:var(--lx-danger,#E5696F)}
 .probe-pwin .pw-tg{flex:none;cursor:default;color:var(--bd-text-3,#6E7689);font-size:11px;
@@ -48,3 +51,27 @@ padding:0 5px;border-radius:4px;line-height:1.1}
 border:1px solid var(--lx-line-1,rgba(255,255,255,.1));background:rgba(139,150,248,.08);
 color:var(--lx-accent,#8B96F8);font-size:11px}
 .probe-pwin .pw-add:hover{background:rgba(139,150,248,.2)}
+
+/* 决策记录（2026-11-18）：落定后的结论+理由全文，可编辑 */
+.probe-pwin .pw-decision{margin:7px 0 8px;padding:8px 9px;border:1px solid rgba(255,255,255,.09);
+  border-radius:8px;background:rgba(255,255,255,.03)}
+.probe-pwin .pw-dec-h{font-size:9px;font-weight:650;letter-spacing:.08em;
+  color:var(--lx-ph-green,#4CC38A);line-height:1.35}
+.probe-pwin .pw-dec-c{margin-top:4px;font-size:11px;line-height:1.55;
+  color:var(--bd-text,#E9ECF4);white-space:pre-wrap;overflow-wrap:anywhere}
+.probe-pwin .pw-dec-n{margin-top:5px;padding-top:5px;border-top:1px dashed var(--lx-line-1);
+  font-size:10px;line-height:1.55;color:var(--bd-text-2,#A7AEC0);
+  white-space:pre-wrap;overflow-wrap:anywhere}
+.probe-pwin .pw-dec-na{margin-top:5px;font-size:9.5px;line-height:1.5;color:var(--bd-text-3,#6E7689)}
+.probe-pwin .pw-decision .pw-add{margin-top:7px}
+
+/* 任务↔论文桥：Wood 行尾 📄，点击打开论文列表 */
+.probe-pwin .pw-papers{flex:none;margin-left:2px;font-size:10px;line-height:1;
+  cursor:pointer;opacity:.55;border-radius:4px;padding:1px 3px}
+.probe-pwin .pw-papers:hover{opacity:1;background:rgba(139,150,248,.16)}
+
+/* 极简新建：＋ 新建 → Wood / 子探针 二选一 */
+.probe-pwin .pw-foot{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.probe-pwin .pw-foot .pw-add{width:auto;flex:1 1 auto;margin-top:0}
+.probe-pwin .pw-newmenu{display:inline-flex;gap:6px}
+.probe-pwin .pw-newmenu .pw-add{background:rgba(139,150,248,.14)}

@@ -9,9 +9,10 @@ import {projectWeek,projectNode,realOf} from './week-projection.js';
 import {markRendered as viewsMark,showView} from './router.js';
 import {setDay,onWeek} from './period.js';
 import {renderTreePage} from './tree-page.js';
-import {govBadge, guardMut, lockGate} from './gov-ui.js';
+import {bindInspector,helpOf} from './inspector.js';
+import {attachBadge} from './attachments.js';
+import {govBadge, guardMut, lockGate, govProbeAddMenu} from './gov-ui.js';
 import {depOrderWarn,isProbe} from './governance.js';
-import {toggleProbeWin} from './probe-win.js';
 import {DAY_ORDER} from './week-docks-pixel.js';
 import {setWeekDockLevels,dockHitAt,setDropHover} from './ascii-sea.js';
 
@@ -26,6 +27,7 @@ var _cssDone=false;
 var _ro=false;          /* 当前查看的周是否只读（历史周） */
 var dcInst=null;        /* decomposer 实例 */
 var renderedWk=null;    /* 当前画布实例对应的周（同周重建时保留视角） */
+var _tempCtxClose=null; /* 周画布右键临时任务菜单的关闭器 */
 
 function dayCap(dk){return dayCapOf(data.caps,dk)}
 
@@ -112,6 +114,18 @@ function injectCSS(){
   /* P5 样式收口：CSS 已迁 src/weekview.css，无需运行时注入 */
 }
 
+function bindWeekInspector(){
+  if(document.body.dataset.view!=='week')return;
+  var host=document.querySelector('#viewWeek .wk-canvas');
+  var c=document.getElementById('wkCanvasArea');
+  if(!host||!c)return;
+  bindInspector(c,{
+    getInst:function(){return dcInst},
+    host:function(){return document.querySelector('#viewWeek .wk-canvas')},
+    refresh:function(){renderWeek(0)}
+  });
+}
+
 export function renderWeek(dir){
   viewsMark();
   injectCSS();
@@ -139,21 +153,44 @@ export function renderWeek(dir){
     options:{
     data:vroot,
     height:'100%',
-    hint:vroot.children.length?'':'暂无任务——点右上「＋临时任务」，或在宏观/今日页添加任务',
+    helpOf:helpOf,
+    afterRender:function(){requestAnimationFrame(bindWeekInspector)},
+    hint:vroot.children.length?'':'暂无任务——右键空白处「＋ 临时任务」，或在宏观/今日页添加任务',
     padBottom:12,    /* 日分配列在布局流内，底部只留呼吸空间 */
     hoursEditable:!_ro,
-    flowColumns:true,flowGap:52,               /* 流式列：子卡按父卡实际宽度退距（与月视图一致） */
+    flowColumns:true,flowGap:52,cardMaxW:214,  /* 流式列：子卡按父卡实际宽度退距（与月视图一致；本页卡上限 214） */
     onClick:function(n){
-      /* 点探针卡＝悬浮窗（与月视图同款，P2/P3 共用 probe-win）；再点同一探针＝关闭 */
+      /* 点探针卡＝展开/收起内联子树（2026-11-18 与顶层目标/月度一致，不再弹悬浮窗）；
+         折叠态 _p1fold 三视图共享。探针子树里的 Wood 同样可折叠。 */
       var real=realOf(n);
       if(isProbe(real)){
-        toggleProbeWin(real,'wkCanvasArea',function(){renderWeek()});
+        real._p1fold=!(real._p1fold===true);
+        renderWeek();
+        return;
       }
+      if(n._p1tree&&n.children&&n.children.length){
+        real._p1fold=!(real._p1fold===true);
+        renderWeek();
+      }
+    },
+    /* 子探针比父探针的 Wood 远一列（与月度一致） */
+    colOf:function(n){
+      return (n.kind==='probe'&&n.parent&&n.parent.kind==='probe')?1:0;
+    },
+    /* 探针卡「＋」＝Wood / 子探针 二选一（与顶层目标/月度同一个菜单） */
+    onPlus:function(n,el){
+      var real=realOf(n);
+      if(!real||real.kind!=='probe')return false;
+      if(_ro)return false;
+      govProbeAddMenu(real,el,function(){renderWeek()});
+      return true;
     },
     canPlus:function(n){
       if(_ro||n._virtualRoot||n._group)return false;
       var real=realOf(n);
-      if(real.abandoned||weekDepth(real)>=2)return false;
+      if(real.abandoned)return false;
+      if(real.kind==='probe')return true;   /* 探针＋＝Wood/子探针菜单（与月度一致） */
+      if(weekDepth(real)>=2)return false;
       return (isLeafN(real)?(real.hours||0):sumH(n))>0;
     },
     ops:{
@@ -244,7 +281,7 @@ export function renderWeek(dir){
           (n._poolCount?' \u00b7 未排期 '+n._poolCount:'');
         var s=0,cnt=0;n.children.forEach(function(t){
           if(t.abandoned)return;cnt++;s+=sumH(t)});
-        return cnt+'任务 \u00b7 '+Math.round(s)+'h';
+        return cnt+'任务 \u00b7 '+Math.round(s)+'h'+attachBadge(n._real&&n._real.id,true);
       }
       var leaf=isLeafN(n);
       var real0=realOf(n);
@@ -267,7 +304,7 @@ export function renderWeek(dir){
       var body=day?(h+' \u00b7 '+day):h;
       var tip=leaf&&!n.abandoned&&n.progress<1&&!tl.day&&real0.kind!=='probe';
       if(tip)body='<span style="color:#FF6A5A">断梢</span> \u00b7 '+body;
-      return n.abandoned?('已放弃 \u00b7 '+gb+body):gb+body;
+      return (n.abandoned?('已放弃 \u00b7 '+gb+body):gb+body)+attachBadge(real0.id,true);
     },
     brokenTip:function(n){
       if(!isLeafN(n)||n.abandoned||n.progress>=1)return false;
@@ -386,6 +423,21 @@ export function renderWeek(dir){
     }
   });
 
+  bindWeekInspector();
+
+  /* 临时任务入口（2026-11-18 恢复）：右键空白处 → 浮动「＋ 临时任务」按钮。
+     节点右键仍走对象菜单；探针窗/弹窗/右键菜单内不抢。 */
+  if(!el.__wkTempCtx){
+    el.__wkTempCtx=true;
+    el.addEventListener('contextmenu',function(e){
+      if(_ro)return;
+      var t=e.target;
+      if(!t||!t.closest)return;
+      if(t.closest('.dc-node,.probe-pwin,.gv-ov,.gv-ctx'))return;
+      e.preventDefault();
+      tempMenu(e.clientX,e.clientY);
+    });
+  }
   syncDockLoads(days);
 }
 
@@ -441,4 +493,70 @@ function toast(kind,msg){
   wrap.appendChild(t);
   setTimeout(function(){t.style.opacity='0';t.style.transition='opacity .24s';
     setTimeout(function(){t.remove()},260)},2400);
+}
+
+/* ---------- 临时任务：右键空白处 → ＋临时任务（2026-11-18 恢复） ----------
+   入口只负责把用户带到弹窗；写入仍走 mutations.addTemp（undo/持久化同源）。 */
+function tempMenu(x,y){
+  if(_tempCtxClose){_tempCtxClose();_tempCtxClose=null}
+  var m=document.createElement('div');
+  m.className='gv-ctx wk-temp-ctx';
+  m.innerHTML='<div class="gv-ctx-i">＋ 临时任务<small>本周日程池</small></div>';
+  document.body.appendChild(m);
+  m.style.left=Math.max(8,Math.min(x,innerWidth-230))+'px';
+  m.style.top=Math.max(8,Math.min(y,innerHeight-70))+'px';
+  var closed=false;
+  function close(){
+    if(closed)return;closed=true;
+    m.remove();
+    document.removeEventListener('pointerdown',outside,true);
+    if(_tempCtxClose===close)_tempCtxClose=null;
+  }
+  function outside(ev){if(!m.contains(ev.target))close()}
+  document.addEventListener('pointerdown',outside,true);
+  _tempCtxClose=close;
+  m.querySelector('.gv-ctx-i').onclick=function(){close();tempDialog()};
+}
+function tempDialog(){
+  if(_ro){toast('warn','历史周只读');return}
+  if(!wk)wk=today().w;
+  var days=weekDays(wk);
+  var ov=document.createElement('div');
+  ov.className='gv-ov';
+  ov.innerHTML='<div class="gv-card" style="width:min(430px,92vw)">'+
+    '<h4>新增临时任务 · '+escHtml(wkLabel(wk))+'</h4>'+
+    '<div class="gv-sec">标题</div>'+
+    '<input type="text" id="wkTmpT" placeholder="临时任务标题" autocomplete="off">'+
+    '<div class="gv-sec">工时</div>'+
+    '<input type="text" id="wkTmpH" inputmode="decimal" value="1">'+
+    '<div class="gv-sec">落日（可选）</div>'+
+    '<div class="wk-tmp-days" id="wkTmpD">'+
+      '<span data-d="" class="on">不落日 · 先放日程</span>'+
+      days.map(function(dk){return '<span data-d="'+dk+'">'+escHtml(dayLabel(dk))+'</span>'}).join('')+
+    '</div>'+
+    '<div class="gv-note">临时任务进本周「日程」组；选落日则直接进当天。之后可在周画布/今日页拖动、分解、删除。</div>'+
+    '<div class="gv-btns"><button class="no">取消</button><button class="ok">添加</button></div></div>';
+  document.body.appendChild(ov);
+  function close(){ov.remove()}
+  ov.querySelector('.no').onclick=close;
+  ov.addEventListener('pointerdown',function(e){if(e.target===ov)close()});
+  ov.querySelector('#wkTmpD').addEventListener('click',function(e){
+    var s=e.target.closest('span');
+    if(!s)return;
+    ov.querySelectorAll('#wkTmpD span').forEach(function(x){x.classList.remove('on')});
+    s.classList.add('on');
+  });
+  var input=ov.querySelector('#wkTmpT');
+  input.focus();
+  ov.querySelector('.ok').onclick=function(){
+    var title=input.value.trim();
+    if(!title){toast('warn','标题必填');input.focus();return}
+    var hours=parseFloat(ov.querySelector('#wkTmpH').value);
+    if(!(hours>0))hours=1;
+    var day=ov.querySelector('#wkTmpD span.on').getAttribute('data-d')||null;
+    addTemp({title:title,hours:hours,assignW:wk,assignD:day});
+    close();
+    toast('ok','临时任务已加入本周');
+    renderWeek(0);
+  };
 }

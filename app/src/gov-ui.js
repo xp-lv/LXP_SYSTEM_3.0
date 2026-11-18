@@ -10,6 +10,7 @@ import * as M from './mutations.js';
 import {judgeType,lockDesc,probeNeedsJudgment,effLock,isProbe,effTypeOf,underT4} from './governance.js';
 import {today} from './calendar.js';
 import {allocId} from './data.js';   /* 出版本对话框建卡/建版本号用 */
+import {attachmentsFor,formatSize} from './attachments.js';
 
 /* ================= 样式（幂等注入） ================= */
 var _cssIn=false;
@@ -21,11 +22,11 @@ function injectCSS(){
 /* ================= 基础件 ================= */
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){
   return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
-function overlay(title,bodyHTML,onOK,okLabel){
+function overlay(title,bodyHTML,onOK,okLabel,closeLabel){
   injectCSS();
   var ov=document.createElement('div');ov.className='gv-ov';
   ov.innerHTML='<div class="gv-card"><h4>'+esc(title)+'</h4>'+bodyHTML+
-    '<div class="gv-btns"><button class="no">取消</button>'+
+    '<div class="gv-btns"><button class="no">'+esc(closeLabel||'取消')+'</button>'+
     (onOK?'<button class="ok">'+esc(okLabel||'确定')+'</button>':'')+'</div></div>';
   document.body.appendChild(ov);
   function close(){ov.remove()}
@@ -193,6 +194,26 @@ export function govTypeDialog(node,after){
     if(after)after();
   },'落型');
   bindTypeForm(ui,cur,unknowns);
+}
+/* GV1.1 已知未知清单单独编辑（2026-11-18）：定型后仍可补齐/修订——它是活的探针种子，
+   不该被锁在定型表单里；只写 gov.unknowns（型别与判型证据不动）。 */
+export function govUnknownsDialog(node,after){
+  injectCSS();
+  var cur=((node.gov&&node.gov.unknowns)||[]).join('\n');
+  var body='<div class="gv-sec">已知未知清单 · 每行一条</div>'+
+    '<textarea id="gvUnkEdit" rows="6" placeholder="还不知道的东西，每行一条（如：哪条实验路线可行）">'+esc(cur)+'</textarea>'+
+    '<div class="gv-note">T2/T4 的探针种子：能列出来本身就是方法较清晰的信号。保存后可随时回来修订。</div>';
+  overlay('已知未知 · '+node.title,body,function(ov){
+    var list=ov.querySelector('#gvUnkEdit').value.split('\n')
+      .map(function(s){return s.trim()}).filter(Boolean);
+    var saved=null;
+    try{saved=M.setUnknowns(node,list)}
+    catch(e){govToast(esc(e.message));return false}
+    var n=saved&&saved.gov&&saved.gov.unknowns?saved.gov.unknowns.length:list.length;
+    govToast(n?'已保存 '+n+' 条已知未知（一步可撤销）':'已清空已知未知');
+    if(after)after();
+    return true;
+  },'保存');
 }
 /* ================= 建分支 · 定型合一（2026-11-05：与 Wood 同口径——先选后建） =================
    P1 根「＋」不再"先出内联框命名→再补定型弹窗"，一个表单一次完成：
@@ -388,10 +409,12 @@ export function govSettle(node,after){
   var body='<div class="gv-note">问题：'+esc(p.question||node.title)+
     ' ｜ 上限 '+(node.hours||0)+'h'+((p.rolls)?' · 已滚动 '+p.rolls+' 次':'')+
     (judge?'<br><b style="color:var(--lx-warn,#D9A13E)">投入上限已耗尽/超期——本次必须做出判定</b>':'')+'</div>'+
-    '<textarea id="svC" rows="3" placeholder="结论（必填——落定=答案交割，冻结提案的原料）"></textarea>'+
+    '<div class="gv-sec">结论（必填 · 答案交割 / 冻结提案的原料）</div>'+
+    '<textarea id="svC" rows="3" placeholder="一句话答案：这个探针问出了什么？"></textarea>'+
     '<div class="gv-type" id="svOut"><span data-v="continue" class="on">继续（信息支持推进）</span>'+
     '<span data-v="abandon">放弃（预设合法出口）</span></div>'+
-    '<input type="text" id="svN" placeholder="备注/放弃原因说明（选填）">';
+    '<div class="gv-sec">决策记录（选填 · 为什么这样判断 / 证据 / 下一步）</div>'+
+    '<textarea id="svN" rows="3" placeholder="例如：路线A在两组数据上稳定复现；放弃原因 / 取舍 / 后续动作"></textarea>';
   var ui=overlay('落定探针：'+node.title,body,function(ov){
     var v=ov.querySelector('#svOut span.on');
     guardMut(function(){
@@ -409,6 +432,30 @@ export function govSettle(node,after){
       s.classList.add('on');
     };
   });
+}
+/* GV7.1 已落定探针的决策记录（2026-11-18）：结论/理由可补可改，判定结果不变。
+   落定后探针窗只显示 20 字摘要——决策的具体内容必须有地方看/改。 */
+export function govProbeDecisionDialog(node,after){
+  injectCSS();
+  var s=node&&node.probe&&node.probe.settled;
+  if(!s){govToast('这个探针还没有落定');return}
+  var body='<div class="gv-note">问题：'+esc(node.probe.question||node.title)+
+    ' ｜ '+(s.outcome==='continue'?'落定：继续':'落定：放弃')+
+    (s.at?' · '+new Date(s.at).toLocaleString():'')+'</div>'+
+    '<div class="gv-sec">结论（答案交割 · 必填）</div>'+
+    '<textarea id="pdC" rows="3" placeholder="这个探针问出了什么？">'+esc(s.conclusion||'')+'</textarea>'+
+    '<div class="gv-sec">决策记录（为什么这样判断 / 证据 / 下一步）</div>'+
+    '<textarea id="pdN" rows="4" placeholder="例如：两组数据都指向路线A；放弃原因 / 取舍 / 后续动作">'+esc(s.note||'')+'</textarea>'+
+    '<div class="gv-note">落定后的补充：结论与理由可修订，继续/放弃的判定不变；每次修订记入治理事件。</div>';
+  overlay('决策记录 · '+node.title,body,function(ov){
+    var c=ov.querySelector('#pdC').value;
+    if(!c.trim()){govToast('结论必填');return false}
+    try{M.updateProbeSettled(node,{conclusion:c,note:ov.querySelector('#pdN').value})}
+    catch(e){govToast(esc(e.message));return false}
+    govToast('决策记录已更新');
+    if(after)after();
+    return true;
+  },'保存');
 }
 
 /* ================= GV8 依赖选择 ================= */
@@ -494,7 +541,8 @@ export function govGoalVersion(){
   },'追加');
 }
 var EV_ZH={retype:'定型',freeze:'冻结',goalv:'目标版本',close:'终点',
-  override:'解锁越过','probe-set':'建探针','probe-settle':'探针落定'};
+  override:'解锁越过','probe-set':'建探针','probe-settle':'探针落定',
+  'probe-decide':'决策记录'};
 export function govRecords(){
   injectCSS();
   var root=data.root;
@@ -762,6 +810,102 @@ function paintCtxMos(m){
     }
   }
 }
+/* ================= 论文面板（LXP 附件库 · 只读） =================
+   数据来自 LXP /api/attachments（ZCODE 通过附件 API 写入）。
+   Zotero 仍是文献库；这里显示任务↔论文链接与元数据快照。 */
+export async function govPapersDialog(node) {
+  injectCSS();
+  /* 连点不同任务块的 📄/📎：替换上一个附件对话框，不叠层 */
+  document.querySelectorAll('.gv-ov').forEach(function (o) {
+    var h = o.querySelector('h4');
+    if (h && h.textContent.indexOf('附件 ·') === 0) o.remove();
+  });
+  let d = null;
+  try { d = await attachmentsFor(node.id); }
+  catch (e) { govToast('读取附件失败：' + esc(e.message)); return; }
+  const papers = (d && d.papers) || [];
+  const files = (d && d.files) || [];
+  const links = (d && d.links) || [];
+  if (!papers.length && !files.length && !links.length) {
+    const code = (String(node.title || '').match(/^([A-Z]\d+(?:-W\d+)?)\b/) || [])[1] || '—';
+    const ui = overlay('附件 · ' + (node.title || ''), '<div class="gv-note">这个任务还没有附件。<br>' +
+      'ZCODE 通过 LXP 附件 API 关联论文/交付物（Zotero 维护书目/PDF）。</div>' +
+      '<div class="gv-note">任务代码：<b>' + esc(code) + '</b> · 任务 id：<b>' + esc(node.id) + '</b>' +
+      ' <button class="gv-copy" data-copy-id>复制 id</button></div>',
+      null, null, '关闭');
+    const cp = ui.ov.querySelector('[data-copy-id]');
+    if (cp) cp.onclick = function () {
+      const raw = String(node.id || '');
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(raw);
+      } catch (e) {}
+      cp.textContent = '已复制';
+      setTimeout(function () { cp.textContent = '复制 id'; }, 1200);
+    };
+    return;
+  }
+  const read = papers.filter(p => p.status === 'read').length;
+  const paperRows = papers.map(p => {
+    const st = p.status === 'read' ? '✅' : p.status === 'reading' ? '🟠' : p.status === 'skipped' ? '⛔' : '⚪';
+    const openLabel = p.attachmentKey ? '打开 PDF' : '在 Zotero 中打开';
+    const doi = p.doi ? ' · <a href="https://doi.org/' + esc(p.doi) + '" target="_blank" rel="noopener">DOI</a>' : '';
+    return '<div style="padding:9px 0;border-bottom:1px solid var(--lx-line-1,#1A1F2E)">' +
+      '<div style="font-size:12px;line-height:1.45">' + st + ' <b>' + esc(p.title || '(未命名论文)') + '</b></div>' +
+      '<div style="font-size:10.5px;color:var(--lx-text-3,#6E7689);margin:3px 0">' +
+      esc(p.authors || '') + ' · ' + esc(p.year || '') + ' · ' + esc(p.venue || '') + '</div>' +
+      '<div style="font-size:11px"><a href="' + esc(p.zoteroOpen) + '">' + openLabel + '</a>' + doi + '</div>' +
+      (p.note ? '<div style="font-size:10px;color:var(--lx-text-3,#6E7689);margin-top:3px">' + esc(p.note) + '</div>' : '') +
+      '</div>';
+  }).join('');
+  const fileRows = files.map(f => {
+    const meta = [f.isDir ? '目录' : formatSize(f.size), f.storage === 'link' ? '链接' : 'copy'].join(' · ');
+    return '<div style="padding:7px 0;border-bottom:1px solid var(--lx-line-1,#1A1F2E)">' +
+      '<div style="font-size:11.5px">' +
+      (f.downloadUrl ? '<a href="' + esc(f.downloadUrl) + '" target="_blank" rel="noopener">' + esc(f.name) + '</a>'
+        : esc(f.name)) + '</div>' +
+      '<div style="font-size:10px;color:var(--lx-text-3,#6E7689);margin-top:2px">' + esc(meta) +
+      (f.note ? ' · ' + esc(f.note) : '') + '</div>' +
+      (f.storage === 'link' && f.path ? '<div style="font-size:9.5px;color:var(--lx-text-3,#6E7689);margin-top:2px">' + esc(f.path) + '</div>' : '') +
+      '</div>';
+  }).join('');
+  const linkRows = links.map(l => {
+    return '<div style="padding:7px 0;border-bottom:1px solid var(--lx-line-1,#1A1F2E)">' +
+      '<div style="font-size:11.5px"><a href="' + esc(l.url) + '" target="_blank" rel="noopener">' +
+      esc(l.title || l.url) + '</a></div>' +
+      (l.note ? '<div style="font-size:10px;color:var(--lx-text-3,#6E7689);margin-top:2px">' + esc(l.note) + '</div>' : '') +
+      '</div>';
+  }).join('');
+  const body = '<div class="gv-note">来自 LXP 附件库（ZCODE 写入）；论文 PDF 由 Zotero 打开。</div>' +
+    (papers.length ? '<div class="gv-sec">论文 ' + papers.length + '（已读 ' + read + '）</div>' + paperRows : '') +
+    ((files.length || links.length) ? '<div class="gv-sec">交付物 ' + (files.length + links.length) + '</div>' + fileRows + linkRows : '');
+  overlay('附件 · ' + (node.title || ''), body, null, null, '关闭');
+}
+
+/* 探针卡「＋」的二选一菜单：Wood / 子探针（极简，不弹探针窗口）。
+   顶层目标画布与月度画布共用（2026-11-18 从 planner 收口到这）。 */
+export function govProbeAddMenu(probe,anchorEl,refresh){
+  injectCSS();
+  var old=document.querySelector('.pl-probe-add');if(old)old.remove();
+  var canWood=!(probe.probe&&probe.probe.settled&&underT4(probe));
+  var m=document.createElement('div');m.className='pl-probe-add';
+  m.innerHTML=(canWood?'<button type="button" data-k="wood">Wood</button>':'')+
+    '<button type="button" data-k="sub">子探针</button>';
+  document.body.appendChild(m);
+  var r=anchorEl.getBoundingClientRect();
+  m.style.left=Math.round(r.left+r.width/2)+'px';
+  m.style.top=Math.round(r.bottom+6)+'px';
+  function close(){m.remove();document.removeEventListener('pointerdown',outside,true)}
+  function outside(e){if(!m.contains(e.target))close()}
+  document.addEventListener('pointerdown',outside,true);
+  var w=m.querySelector('[data-k="wood"]');
+  if(w)w.onclick=function(){
+    close();
+    var lane=(probe.probe&&probe.probe.settled)?'exec':'try';
+    govWoodDialog(probe,refresh,{lane:lane});
+  };
+  m.querySelector('[data-k="sub"]').onclick=function(){close();govAddProbe(probe,refresh)};
+}
+
 export function govContextMenu(node,x,y,refreshFn){
   injectCSS();
   closeCtxMenu();
@@ -780,9 +924,15 @@ export function govContextMenu(node,x,y,refreshFn){
   /* —— T2 探索区：建探针 —— */
   if(node.zone==='explore')
     it('◇ 建探针卡',function(){govAddProbe(node,rf)});
+  /* —— 附件（任务↔论文/交付物，LXP 附件库；任何节点都能挂，含无代码的分支） —— */
+  if(!node.zone)
+    it('📎 附件…',function(){govPapersDialog(node)},'论文 / 交付物（LXP 附件库）');
   /* —— T3：建增量卡（一级） —— */
   if(t==='T3'&&!node.zone&&node.parent&&node.kind!=='increment')
     it('◆ 建增量卡',function(){govAddIncrement(node,rf)},'T3 流程切：本轮交付的半成品');
+  /* —— 已知未知清单（T2/T4 探针种子）单独修订 —— */
+  if(node.gov&&(node.gov.type==='T2'||node.gov.type==='T4')&&!node.zone&&!isProbe(node))
+    it('◇ 已知未知…',function(){govUnknownsDialog(node,rf)},'探针的种子（每行一条）');
   /* —— 探针：「＋」只分解子探针；Wood 执行面=点卡片展开（巷道）；落定入口 —— */
   if(isProbe(node)&&!(node.probe&&node.probe.settled)){
     it('◇ 建子探针',function(){govAddProbe(node,rf)},'细化问题——buy 继承本探针（R85）；Wood 执行面=点击探针卡片展开');

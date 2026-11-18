@@ -10,8 +10,9 @@ import {weekLabel,today} from './calendar.js';
 import * as q from './queries.js';
 import {effTypeOf,effZone,isBranch,isSched,isProbe,completionBlockers,underT4} from './governance.js';
 import {renderTreePage} from './tree-page.js';
-import {govBadge, guardMut, lockGate, govToast, govAddProbe, govWoodDialog} from './gov-ui.js';
-import {toggleProbeWin} from './probe-win.js';
+import {bindInspector,helpOf} from './inspector.js';
+import {attachBadge} from './attachments.js';
+import {govBadge, guardMut, lockGate, govToast, govAddProbe, govWoodDialog, govProbeAddMenu} from './gov-ui.js';
 import {escHtml} from './utils.js';
 import {getActiveIsland} from './world.js';
 import {treeColorOf} from './world.js';
@@ -50,28 +51,37 @@ function buildMonthTree(mk){
       dependsOn:real.dependsOn,extWait:real.extWait,extWaitState:real.extWaitState,
       due:real.due,closed:real.closed,_real:real};
   }
-  /* 探针树（2026-11-06 · 与 T2 分支详情同款显示）：
-     未落定探针＝带上子探针（+2 列、连线更远、往复迭代）；落定探针＝子探针全部收敛
-     （不占画布——悬浮窗「子探针」区查看历史），只有落定后新增的执行 Wood
-     （wlane=exec，真实任务）跟到探针之后（+1 列、标准外形）。
-     探针的内部分解 Wood 一律不上画布——试探/历史都在悬浮窗里。 */
+  /* 探针树（2026-11-18 · 与顶层目标画布完全一致）：
+     探针的 Wood（探索 try / 执行 exec）与子探针**全部 inline 展开**，不再弹悬浮窗——
+     “探索 Wood”直接接在探针卡之后（+1 列），子探针更远一列（+2 列，往复迭代）；
+     落定后子探针也不再收敛隐藏。折叠态记在真实节点的 _p1fold 上——
+     与顶层目标画布共享同一个开关，两边展开状态一致。 */
   function addProbeTree(vnode){
-    var settled=!!(vnode._real.probe&&vnode._real.probe.settled);
-    (vnode._real.children||[]).forEach(function(c){
+    var real=vnode._real;
+    vnode._collapsed=!!real._p1fold;
+    (real.children||[]).forEach(function(c){
       if(c.abandoned||c.closed)return;
       if(c.kind==='probe'){
-        if(settled)return;                     /* 落定＝子探针收敛：不占画布，悬浮窗查看 */
         var vc=cardOf(c,vnode.depth+2,vnode);
-        vc._collapsed=!!vc._real._p2fold;
+        vc._collapsed=!!c._p1fold;vc._p1tree=true;
         vnode.children.push(vc);vnode.leaf=false;
         addProbeTree(vc);
-      }else if(settled&&c.wlane==='exec'){
-        var wc=cardOf(c,vnode.depth+1,vnode);  /* 任务 Wood 跟到探针之后 */
-        wc._collapsed=!!wc._real._p2fold;
+      }else{
+        var wc=cardOf(c,vnode.depth+1,vnode);  /* Wood（探索/执行）直接接在探针后 */
+        wc._collapsed=!!c._p1fold;wc._p1tree=true;
         vnode.children.push(wc);vnode.leaf=false;
-        addWoodTree(wc);
+        addProbeWoodTree(wc);
       }
-      /* 其余（探针的内部分解 Wood＝试探）不上画布——悬浮窗查看 */
+    });
+  }
+  /* 探针子树里的 Wood 分解：同样走 _p1fold（与顶层目标共享） */
+  function addProbeWoodTree(vnode){
+    (vnode._real.children||[]).forEach(function(c){
+      if(c.abandoned||c.closed)return;
+      var vc=cardOf(c,vnode.depth+1,vnode);
+      vc._collapsed=!!c._p1fold;vc._p1tree=true;
+      vnode.children.push(vc);vnode.leaf=false;
+      addProbeWoodTree(vc);
     });
   }
   /* Wood 子树：全部可操作（＋分解/勾选/改名/删除），点卡折叠/展开隐藏——同 T1 的 Wood */
@@ -151,6 +161,19 @@ function dayInfo(n,mk){
   if(n.assignW)return ' · 第'+weekLabel(mk,n.assignW).replace(/[^\d]/g,'')+'周';
   return '';
 }
+function bindMonthInspector(){
+  if(document.body.dataset.view!=='month')return;
+  var host=document.querySelector('#viewMonth .mp-body');
+  var c=document.getElementById('mpCanvas');
+  if(!host||!c)return;
+  bindInspector(c,{
+    getInst:function(){return _dc},
+    host:function(){return document.querySelector('#viewMonth .mp-body')},
+    refresh:renderMonthPage
+  });
+  /* 右键对象菜单由 tree-page.js 统一绑定（bindNodeCtx），这里不重复挂 */
+}
+
 export function renderMonthPage(){
   viewsMark();
   css();
@@ -171,7 +194,9 @@ export function renderMonthPage(){
       '</div>';},
     options:{
     data:vroot,height:'100%',compact:true,
-    hint:'三要素：分支名＋型 · Wood（可操作/点卡折叠） · ◇探针（点卡开悬浮窗 · 拖入周框=落周） · 深层卡尾▸展开',
+    helpOf:helpOf,
+    afterRender:function(){requestAnimationFrame(bindMonthInspector)},
+    hint:'三要素：分支名＋型 · Wood（可操作/点卡折叠） · ◇探针（点卡=展开/收起内联子树 · 拖入周框=落周） · 深层卡尾▸展开',
     hoursEditable:true,padBottom:12,
     depthLimit:8,                              /* 探针树往复迭代：Wood+1 列 / 子探针+2 列 */
     flowColumns:true,flowGap:52,               /* 流式列：子卡按父卡实际宽度退距——长卡不贴子卡 */
@@ -260,21 +285,28 @@ export function renderMonthPage(){
         if(node._real)updateTask(node._real,{abandoned:!!on});
       }
     },
-    /* 点卡：探针＝悬浮窗（同 T2 的探针侧窗，再点同一探针＝关闭）；Wood＝展开/收起子树（隐藏）。
-       折叠态记在真实节点上——重构虚拟树不丢。探针的子树折叠用 ▸/▾ 毛玻璃。 */
+    /* 点卡：探针＝展开/收起内联子树（与顶层目标画布一致，2026-11-18 起不再弹悬浮窗）；
+       Wood＝展开/收起子级。折叠态记在真实节点上——重构虚拟树不丢。
+       探针子树用 _p1fold（与顶层目标共享开关），分支 Wood 用 _p2fold。 */
     onClick:function(n){
       if(n._virtualRoot||n._wrap)return;
       if(n.kind==='probe'&&n._real){
-        toggleProbeWin(n._real,'mpCanvas',renderMonthPage);   /* 点探针卡＝悬浮窗（P2/P3 共用） */
+        n._real._p1fold=!(n._real._p1fold===true);
+        renderMonthPage();
         return;
       }
       if(!(n&&n.children&&n.children.length))return;
       var r=n._real;
-      var underSettled=n.kind==='probe'&&n.parent&&n.parent.kind==='probe'&&
-        n.parent._real&&n.parent._real.probe&&n.parent._real.probe.settled;
-      if(underSettled)r._p2unfold=!(r._p2unfold===true);
+      if(n._p1tree)r._p1fold=!(r._p1fold===true);
       else r._p2fold=!(r._p2fold===true);
       renderMonthPage();
+    },
+    /* 探针卡「＋」＝Wood / 子探针 二选一（与顶层目标画布同一个菜单） */
+    onPlus:function(n,el){
+      var real=n._real;
+      if(!real||real.kind!=='probe')return false;
+      govProbeAddMenu(real,el,renderMonthPage);
+      return true;
     },
     canAbandon:function(n){return !!(n._real&&!n._wrap&&n.depth>=2&&!n._real.closed)},
     colorOf:function(n){return n._virtualRoot?null:treeColorOf(n._real||n)},
@@ -290,23 +322,22 @@ export function renderMonthPage(){
         (function cnt2(x){(x.children||[]).forEach(function(c){
           if(c._real&&c._real.assignM===mk)cards++;cnt2(c);
         })})(n);
-        return govBadge(n._real)+(cards?cards+' 项':'（空壳——去顶层分解）');
+        return govBadge(n._real)+(cards?cards+' 项':'（空壳——去顶层分解）')+attachBadge(n._real&&n._real.id,true);
       }
-      /* 探针卡：◇ 买向 · 落定态 · 子探针计数（内部分解 Wood 不上画布——悬浮窗查看） */
+      /* 探针卡：◇ 买向 · 落定态 · 子探针/Wood 计数（子树 inline 在卡后，点卡收起/展开） */
       if(n.kind==='probe'&&n._real){
         var pr=n._real.probe||{};
         var st=pr.settled?(pr.settled.outcome==='continue'?'已落定（继续）':'已落定（放弃）'):'探索中';
-        var subs=0,woods=0,tries=0;
+        var subs=0,woods=0;
         (n._real.children||[]).forEach(function(c){
           if(c.abandoned)return;
           if(c.kind==='probe')subs++;
-          else if(pr.settled&&c.wlane==='exec')woods++;
-          else tries++;
+          else woods++;
         });
         return '买'+(pr.buy==='goal'?'目标':'方法')+' · '+st+
-          (subs?' · 子探针×'+subs+(pr.settled?'（收敛）':''):'')+
+          (subs?' · 子探针×'+subs:'')+
           (woods?' · Wood×'+woods:'')+
-          (tries?' · 试探×'+tries+'（悬浮窗）':'')+dayInfo(n,mk);
+          dayInfo(n,mk)+attachBadge(n._real&&n._real.id,true);
       }
       /* Wood / 增量 / 任务卡 */
       var hrs=(n.hours||0)+'h';
@@ -317,7 +348,7 @@ export function renderMonthPage(){
         var bs=completionBlockers(n._real);
         if(bs.length)lockHtml=' <span style="color:var(--lx-warn,#D9A13E);font-size:9px">🔒'+bs.length+'</span>';
       }
-      return badges+hrs+dayInfo(n,mk)+lockHtml;
+      return badges+hrs+dayInfo(n,mk)+lockHtml+attachBadge(n._real?n._real.id:n.id,true);
     },
     drag:{
       /* 任何一级卡片都可拖（2026-11-06）：分支/版本组/探针/Wood——
@@ -361,6 +392,7 @@ export function renderMonthPage(){
     }
     }
   });
+  bindMonthInspector();
 }
 
 /* P1 月卡点击 → 进 P2 */

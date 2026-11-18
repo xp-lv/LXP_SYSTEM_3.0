@@ -16,7 +16,8 @@ import {data} from './state.js';
 import {updateTask,removeNode} from './mutations.js';
 import {escHtml} from './utils.js';
 import {underT4} from './governance.js';
-import {guardMut,govAddProbe,govWoodDialog,govSettle,inheritExecWoodMonth} from './gov-ui.js';
+import {guardMut,govAddProbe,govWoodDialog,govSettle,govProbeDecisionDialog,inheritExecWoodMonth} from './gov-ui.js';
+import {attachBadge} from './attachments.js';
 
 var _node=null;        /* 当前聚焦探针（真实节点） */
 var _hostId=null;      /* 挂载容器 id（每次渲染重查——宿主 innerHTML 会重建） */
@@ -95,6 +96,7 @@ export function renderProbeWin(){
           :'<span class="pw-ic2">'+(done?'✓':'□')+'</span>')+
         '<span class="pw-t" title="'+escHtml(w.title)+'">'+escHtml(w.title)+'</span>'+
         '<span class="pw-h">'+Math.round(w.hours||0)+'h</span>'+
+        attachBadge(w.id,true)+
         (has?'<span class="pw-tg" data-wt="'+w.id+'" title="'+(open?'收起':'展开')+'该 Wood 的内部分解">'+(open?'−':'＋')+'</span>':'')+
         (mode==='edit'?'<span class="pw-x" data-wn="'+w.id+'" title="删除">×</span>':'')+
         '</div>';
@@ -139,7 +141,7 @@ export function renderProbeWin(){
       escHtml(qOf(p))+'</span>'+
       '<span class="pw-close" title="关闭">✕</span></div>'+
     '<div class="pw-sub">'+(settled?
-      '<span style="color:var(--lx-ph-green,#4CC38A)">已落定（'+(p.probe.settled.outcome==='continue'?'继续':'放弃')+'）'+(p.probe.settled.conclusion?' · '+escHtml(String(p.probe.settled.conclusion).slice(0,20)):'')+'</span>':
+      '<span style="color:var(--lx-ph-green,#4CC38A)">已落定（'+(p.probe.settled.outcome==='continue'?'继续':'放弃')+'）</span>':
       '<span style="color:var(--lx-warn,#D9A13E)">探索中 · 买'+(p.probe&&p.probe.buy==='goal'?'目标':'方法')+'</span>')+
       (isTop?'':' · 子探针')+'</div>';
   /* 子探针窗口：返回上级（只在有上级探针时） */
@@ -148,6 +150,20 @@ export function renderProbeWin(){
   }
   if(!isTop){
     h+='<div class="pw-note">子探针的 Wood 与落定只作笔记——不决定顶层探针是否完成。</div>';
+  }
+
+  /* 决策记录（2026-11-18）：落定后的结论+理由全文。此前只在副标题里截 20 字，
+     决策的具体内容没有地方看/改——探针窗是它唯一的家。 */
+  if(settled){
+    var sd=p.probe.settled;
+    h+='<div class="pw-decision">'+
+      '<div class="pw-dec-h">决策记录 · '+(sd.outcome==='continue'?'继续':'放弃')+
+        (sd.at?' · '+new Date(sd.at).toLocaleString():'')+'</div>'+
+      '<div class="pw-dec-c">'+escHtml(sd.conclusion||'（未填写结论）')+'</div>'+
+      (sd.note?'<div class="pw-dec-n">'+escHtml(sd.note)+'</div>':
+        '<div class="pw-dec-na">还没有记录决策理由/证据</div>')+
+      '<button class="pw-add" data-act="decide">✎ 编辑决策记录</button>'+
+      '</div>';
   }
 
   if(settled&&!isTop&&!t4){
@@ -167,6 +183,7 @@ export function renderProbeWin(){
           (done?'<span class="pw-ok">✓</span>':'<span class="pw-box" data-wn="'+w.id+'" title="勾选=完成"></span>')+
           '<span class="pw-t">'+escHtml(w.title)+'</span>'+
           '<span class="pw-h">'+Math.round(w.hours||0)+'h</span>'+
+          attachBadge(w.id,true)+
           '<span class="pw-x" data-wn="'+w.id+'" title="删除">×</span></div>';
       }).join(''):'<div class="pw-empty">（落定后的正式执行，用 Wood 规划）</div>')+
       '<button class="pw-add" data-lane="exec">＋ 执行 Wood（三问定刀 · 自动继承月份）</button>';
@@ -175,17 +192,26 @@ export function renderProbeWin(){
       (woodRows(p,'record')||'<div class="pw-empty">（没有 Wood 记录）</div>');
   }else{
     h+='<div class="pw-sec">探索 Wood（找答案的确定工作：下数据 / 比数据 / 预实验）</div>'+
-      (woodsOf(p).length?woodRows(p,'edit'):'<div class="pw-empty">（还没有——做完一次看一次结果；点行尾＋看内部分解）</div>')+
-      '<button class="pw-add" data-lane="try">＋ 探索 Wood（三问定刀）</button>'+
-      '<button class="pw-add" data-act="settle">'+(isTop?'◆ 落定（结论+继续/放弃）':'◆ 落定（笔记 · 不影响顶层）')+'</button>';
+      (woodsOf(p).length?woodRows(p,'edit'):'<div class="pw-empty">（还没有——做完一次看一次结果；点行尾＋看内部分解）</div>');
   }
 
   /* 在线子探针链（未落定、非只读时）：继续分解 */
   if(!settled&&!readOnly){
     var subs=subProbeRows(p);
     h+='<div class="pw-sec">子探针（问题链 · 点进继续分解）</div>'+
-      (subs||'<div class="pw-empty">（还没有子探针）</div>')+
-      '<button class="pw-add" data-act="sub">＋ 子探针</button>';
+      (subs||'<div class="pw-empty">（还没有子探针）</div>');
+  }
+
+  /* 极简新建：一个＋，二选一（Wood / 子探针）；落定单独保留 */
+  if(!settled&&!readOnly){
+    h+='<div class="pw-foot">'+
+      '<button class="pw-add pw-new" data-new="menu" title="新建 Wood 或子探针">＋ 新建</button>'+
+      '<span class="pw-newmenu" data-newmenu style="display:none">'+
+        '<button class="pw-add" data-new="wood">Wood</button>'+
+        '<button class="pw-add" data-new="sub">子探针</button>'+
+      '</span>'+
+      '<button class="pw-add" data-act="settle">'+(isTop?'◆ 落定（结论+继续/放弃）':'◆ 落定（笔记 · 不影响顶层）')+'</button>'+
+      '</div>';
   }
 
   /* 顶层落定：最下方＝探针树（只有顶层有；子探针已收束） */
@@ -244,6 +270,19 @@ export function renderProbeWin(){
       if(pn){_node=pn;_openWood={};_openTree={};renderProbeWin()}
       return;
     }
+    var nw=e.target.closest('[data-new="wood"],[data-new="sub"]');
+    if(nw){
+      var kind=nw.getAttribute('data-new');
+      if(kind==='wood') govWoodDialog(p,afterChange,{lane:'try'});
+      else govAddProbe(p,afterChange);
+      return;
+    }
+    var nm=e.target.closest('[data-new="menu"]');
+    if(nm){
+      var menu=nm.parentElement.querySelector('[data-newmenu]');
+      if(menu) menu.style.display=(menu.style.display==='none'?'inline-flex':'none');
+      return;
+    }
     var add=e.target.closest('.pw-add');
     if(add&&add.dataset.lane){
       govWoodDialog(p,function(){
@@ -255,6 +294,10 @@ export function renderProbeWin(){
     var act=e.target.closest('[data-act]');
     if(act&&act.dataset.act==='settle'){
       govSettle(p,afterChange);
+      return;
+    }
+    if(act&&act.dataset.act==='decide'){
+      govProbeDecisionDialog(p,afterChange);
       return;
     }
     if(act&&act.dataset.act==='sub'){
