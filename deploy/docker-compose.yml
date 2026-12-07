@@ -24,6 +24,9 @@ services:
       - TOKEN=${TOKEN:?请设置 TOKEN 环境变量}
       - PORT=8080
       - NODE_ENV=production
+      # 滚动备份写到独立的 lxp-backup 卷（见文件末尾）。不设时落在数据卷内的 backup/，与数据同盘——
+      # 挡不住「误删数据卷」这类整卷故障。这个卷此前一直挂着，却没有任何东西写进去。
+      - BACKUP_DIR=/app/backup
     volumes:
       - lxp-data:/app/data         # 数据持久化（data.json 独立于容器生命周期）
       - lxp-backup:/app/backup     # 备份目录

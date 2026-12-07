@@ -13,7 +13,7 @@
 | 任务树 | `DATA_DIR/data.json`（既有，不改 schema） |
 | 附件清单（唯一事实源） | `DATA_DIR/attachments.json` |
 | 交付物副本 | `DATA_DIR/files/<sha256>/<name>`（内容寻址，不可变） |
-| 旧清单备份 | `DATA_DIR/backup/attachments-*.json`（最多 20 份） |
+| 旧清单备份 | `BACKUP_DIR/attachments-*.json`（按时间分级保留：最近 20 份 / 30 天 / 12 周） |
 | 已有大文件/文件夹（可选） | `DELIVERABLES_ROOT` 下，只存相对路径（link 模式） |
 
 - `DATA_DIR` 默认 `app/data`，可用环境变量覆盖。
@@ -42,6 +42,10 @@ curl -s http://127.0.0.1:8081/api/agent | head -c 600
 - 本机回环（`127.0.0.1` / `localhost`）直接可用，不需要令牌——ZCODE 和本机浏览器都走这条。
 - 远程/隧道访问：`Authorization: Bearer <TOKEN>`。
 - 下载 URL 自带 `exp+sig` 签名（5 分钟），供 `<a>` / PDF 查看器使用，不需要 Bearer。
+- 回环免令牌只对「本机页面 / 本机脚本」成立：请求若带了 `Origin` 或 `Sec-Fetch-Site`，来源必须是本机
+  （别的网站上的页面让浏览器向 127.0.0.1 发请求 → 401）。curl 与本机脚本不带这些头，不受影响。
+- 可选的只读令牌：服务端设了 `READ_TOKEN` 后，`Authorization: Bearer <READ_TOKEN>` 只能调 GET 接口，
+  写接口返回 403 `read_only_token`（给只读展示 / 巡检用）。
 
 ---
 
@@ -183,7 +187,20 @@ GET /api/attachments/summary
 GET /api/agent/health
 ```
 
-返回 `{ok, version, filesDir, deliverablesRoot, manifestFile}`。
+返回 `{ok, version, filesDir, deliverablesRoot, manifestFile, manifestError}`。
+
+- `attachments.json` 读不出来（不是合法 JSON / 结构不符）时进入**故障态**：`ok:false`，`manifestError`
+  给出原因。故障态期间所有写接口返回 **503**，读接口也返回 503（不会把"读不出来"伪装成"没有附件"）。
+- 原始字节另存为 `DATA_DIR/backup/attachments-CORRUPT-<内容哈希>.json`（不参与滚动清理）。
+- 修复或从备份恢复 `attachments.json` 后**不需要重启**：下一次写入前会重读，读通即恢复服务。
+- `data.json` 读不出来时任务查询同样返回 503。
+
+```bash
+curl -s http://127.0.0.1:8081/api/agent/health        # ok 应为 true
+```
+
+不带鉴权的 `GET /api/health`（容器健康检查用）返回 `{ok, time, dataDirWritable, manifestReadable}`：
+数据目录不可写或附件清单不可读时 `ok:false`；状态码始终 200（这两种故障都不该靠重启容器解决），且不含任何路径信息。
 
 ### 3.10 签名下载
 
@@ -255,6 +272,10 @@ node deploy/backup-lxp-data.mjs
 
 把 `DATA_DIR` 下的 `data.json`、`attachments.json`、`files/` 复制到 `DATA_DIR/backup/full-<时间戳>/`，默认保留最近 10 份。应用内“导出 JSON”仍然只是任务数据，不含交付物文件。
 
+服务端自己的滚动备份（每次写入前保留旧档）按时间分级保留——最近 20 份全留、每天一份留 30 天、每周一份留 12 周
+（`app/backup-retention.js`）。落点由 `BACKUP_DIR` 决定：不设在 `DATA_DIR/backup/`；`deploy/docker-compose.yml`
+里设成了独立的 `lxp-backup` 卷。全量备份脚本可用 `LXP_BACKUP_ROOT=/app/backup` 指到同一个卷。
+
 ---
 
 ## 7. 限制与注意
@@ -262,6 +283,9 @@ node deploy/backup-lxp-data.mjs
 - raw 上传上限 200MB（`express.raw`），超大文件后续改流式/分片。
 - copy 文件按 `sha256` 去重；同一文件挂多个任务会共享内容，但每条附件记录独立。
 - 删除任务不会自动删文件；当前不做自动 GC。需要清理时手动查 `attachments.json` 的引用。
+- 服务端对整包写入做**结构性校验**（节点是对象 / 有数字 id / id 不重复）：不合的文档返回 400 `invalid_document`。
+- 写接口返回 **503** = 附件清单处于故障态（见 §3.9），不是重试能解决的问题：先看 `/api/agent/health` 的 `manifestError`，
+  修复或恢复 `attachments.json` 后再继续，不要试图用重复 POST "顶过去"。
 - link 模式只适合“服务端能访问的同一台机器/共享盘”；跨设备请用 copy。
 - 不要把 `TOKEN`、`DATA_DIR`、`DELIVERABLES_ROOT` 暴露到公网；Zotero Local API `23119` 不要暴露。
 - `attachments.json` 和 `files/` 一起备份；只备份 data.json 会丢交付物。

@@ -33,6 +33,12 @@ ZCODE 是主要写入者；**LXP 附件 API 是唯一写入口**。不要直接�
 - 改数据前先备份：`node deploy/backup-lxp-data.mjs`（data.json + attachments.json + files/）
 
 ## 代码约定
-- 前端写入统一走 `app/src/mutations.js`，不要旁路直接改 `data` 树
-- 单测：`node app/tests/run.mjs`；当前基线 116 通过 / 7 失败（7 个是既有管线门槛用例，与附件无关）
+- 前端写入统一走 `app/src/mutations.js`，不要旁路直接改 `data` 树，也不要在它之外调用 `touch()`
+  （`tests/check.mjs` 有规则守着）。缺原语就先在 `mutations.js` 里加
+- 模块间通信用 `app/src/store.js` 的事件（`store.on` / `store.emit`），不要用字符串注册表或 `window` 上的自定义事件
+- 新增节点字段不需要到处登记：撤销快照按规则自动收录（`app/src/rules.js` 的 `isAtomicField`）；
+  下划线开头的字段视为界面状态，不进快照也不存档
+- 封锁 / 方法冻结机制已整体删除（2026-11）；终态分支只读（R106）对所有写原语强制
+- 单测：`node app/tests/run.mjs`；架构规则：`node app/tests/check.mjs`。两者都必须全绿
+  （退出码 0）——CI 与 `deploy/Dockerfile` 都会运行它们，不绿则构建失败；有失败先修再提交
 - 不要把 `TOKEN`、`DATA_DIR`、`DELIVERABLES_ROOT`、Zotero Local API（23119）暴露到公网

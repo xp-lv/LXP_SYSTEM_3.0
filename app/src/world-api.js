@@ -9,6 +9,8 @@ export function getTrees(){return api.getTrees?api.getTrees():[]}
 export function getWorldIsland(){return api.getWorldIsland?api.getWorldIsland():null}
 export function getIslands(){return api.getIslands?api.getIslands():[]}
 export function treeColorOf(t){return api.treeColorOf?api.treeColorOf(t):null}
+/* 按树 id 激活（撤销回放跨树时用）：返回是否成功 */
+export function activateTreeById(id){return api.activateTreeById?api.activateTreeById(id):false}
 
 /* —— 全部树根（原 weekview.allTreeRoots / week-vtree.treeRoots / today.treeRoots 三份合一） —— */
 export function allTreeRoots(){

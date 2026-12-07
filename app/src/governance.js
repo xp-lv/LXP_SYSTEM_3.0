@@ -1,61 +1,33 @@
 /**
  * @file 方法论治理（模块 12 一期）——纯函数层
- * 开关表状态 / 封锁 / 探针 / 依赖 / 终点的派生与校验；无 DOM、node 可测。
+ * 探针 / 依赖 / 终点的派生与校验；无 DOM、node 可测。
  * 字段约定（docs/design/6-数据契约 §J，schema v3，全部可缺省）：
  *   kind:'task'|'probe'|'milestone'（缺省=task）
  *   gov:{type:'T1'|'T2'|'T3'|'T4',typedAt,goal:[0|1×3],method:[0|1×3],due}（容器专用 R59）
- *   frozen:时间戳（T2 方法区冻结，R64；与排期层 frozenM 无关——R65 防混淆）
- *   contract:{end,due,nonGoals}   lock:{scope:'self'|'down',mode:'transient'|'standing',reason}
+ *   contract:{end,due,nonGoals}
+ *   （封锁 lock / 方法冻结 frozen 这一套——R62–R65、R102——已整体删除：2026-11-05 拍板取消
+ *     冻结与封锁的设置入口之后，锁既不生效也无法清除，只剩每个 T2 探索区上一把摘不掉的 🔒。）
  *   probe:{question,buy:'method'|'goal',goCond,stopCond,rolls,settled:{outcome,conclusion,at}}
  *          （hours=投入上限；settled=落定，结论必填——AI-DOC/11 M3 修订）
  *   dependsOn:[节点id]（限同树、无环 R69）  extWait:true（外部等待 R70）
  *   closed:{kind:'satisfied'|'abandoned',at,note}（分支终点 R73）  closeNote（叶级放弃原因）
  *   树根：goalVersions:[{v,at,goal,verify}]（R75）  events:[{type,nid,at,note}]（R76）
  */
-import {effTimeline} from './calendar.js';
+import {effTimeline,weekLabel,today} from './calendar.js';
 import {allocId} from './data.js';
+/* 节点状态谓词（终态 / 挂起 / 算数）的实现在 node-status.js——它零依赖，data.js 的 derive
+   也要用；放在本文件会形成 data ↔ governance 的静态循环依赖。这里原样再导出，既有引用不变。 */
+import {isTerminal,closedAncestor,suspendedBy,isActive,staleLevels} from './node-status.js';
+export {isTerminal,closedAncestor,suspendedBy,isActive};
 
 /* ================= 通用判定 ================= */
 
 /** 是否探针卡（kind='probe'）。 */
 export function isProbe(n){return !!n&&n.kind==='probe'}
 
-/**
- * 终态判定（R73 派生，不改写子叶）：自身 abandoned/closed，或任一祖先 closed。
- * 终态子树从负载/欠账/逾期统计中剔除（queries 层消费）。
- */
-export function isTerminal(n){
-  if(!n)return false;
-  if(n.abandoned||n.closed)return true;
-  for(var x=n.parent;x;x=x.parent){if(x.closed)return true}
-  return false;
-}
-
 /** 探针未落定：未 settle、未完成、未放弃（名额占用中，R67）。 */
 export function probeUnsettled(n){
   return isProbe(n)&&!(n.probe&&n.probe.settled)&&n.progress<1&&!n.abandoned;
-}
-
-/* ================= 封锁（R62/R63/R65） ================= */
-
-/**
- * 有效封锁：沿祖先链（含自身）找到第一把未失效的锁。
- * 失效条件：锁所在节点已 frozen（冻结即整体解锁，R64）。
- * @returns {null|{by:Object,lock:Object}} by=持锁节点（toast 指明锁来源）
- */
-export function effLock(n){
-  for(var x=n;x;x=x.parent){
-    if(x.lock&&!x.frozen)return{by:x,lock:x.lock};
-  }
-  return null;
-}
-
-/** 锁的中文描述（toast 用）。 */
-export function lockDesc(lock){
-  if(!lock)return'';
-  return lock.scope==='self'
-    ?'常态封锁（'+(lock.mode||'standing')+'）'
-    :'下游封锁（'+(lock.mode||'transient')+'，方法冻结即解锁）';
 }
 
 /* ================= 探针（R66–R68） ================= */
@@ -85,6 +57,40 @@ export function nearestGov(n,type){
 export function isSched(n){
   return !!n&&!(n.children&&n.children.length)&&
     (n.kind==null||n.kind==='task'||n.kind==='probe'||n.kind==='increment');
+}
+
+/** 排期卡片：叶子任务/增量卡，或探针卡（带子探针/Wood 的探针仍是排期单元）。 */
+export function isSchedCard(n){
+  return !!n&&(n.kind==='probe'||isSched(n));
+}
+
+/** 排期卡盘点（顶栏读数、悬停卡分支汇总用）：未排日 / 已排日 / 已完成 三者互斥，
+ *  加起来就是全部排期卡；已放弃、或处在终态/挂起分支里不算数的另计（out）。
+ *  dayless 与逐个问 isDayUnscheduled 数出来的一样——同一套"仍算数"判定。 */
+export function schedStats(root){
+  var s={dayless:0,dayed:0,done:0,out:0,total:0};
+  (function w(m){(m&&m.children||[]).forEach(function(x){
+    if(isSchedCard(x)){s.total++;
+      if((x.progress||0)>=1)s.done++;
+      else if(x.abandoned||!isActive(x))s.out++;
+      else if(effTimeline(x).day)s.dayed++;
+      else s.dayless++}
+    w(x)})})(root);
+  return s}
+
+/** 未排日（2026-11-24 拍板，取代已作废的「断梢」）：排期卡片未完成、仍算数（不在终态或挂起
+ *  分支里），且沿父链都排不到具体某一天。三个规划页卡片上的空心红环、世界里的红光、
+ *  悬停果卡与顶栏读数里的「未排日」都只问这里——同一个判定，不在各页各写一份。 */
+export function isDayUnscheduled(n){
+  return !!n&&isSchedCard(n)&&(n.progress||0)<1&&!n.abandoned&&isActive(n)&&!effTimeline(n).day;
+}
+
+/** 圆环的悬停说明：排到了哪一级（已落周 / 只配了月 / 还没有排期）。 */
+export function daylessTip(n){
+  var tl=effTimeline(n);
+  if(tl.week)return '未排日 · 已落周 '+(+tl.week.slice(5,7))+'月'+weekLabel(tl.week.slice(0,7),tl.week);
+  if(tl.month)return '未排日 · 只配了 '+(+tl.month.slice(5))+'月';
+  return '未排日 · 还没有排期';
 }
 
 /** R96 分支谓词（单一权威判定点，视图与原语禁止自行按 leaf/depth 推断）：
@@ -126,13 +132,6 @@ export function effZone(n){
  *  执行只走顶层画布的 ➜ 转化＝spawn T1/T2/T3 子分支）。
  *  探针在 T4 分支之下（双域内）→ true；spawn 出的 T1/T2/T3 子分支有自己的型 → false。 */
 export function underT4(n){return effTypeOf(n)==='T4'}
-
-/** 有效冻结（区级）：沿祖先链最近 zone 容器是否已冻结（冻结解锁探索区，
- *  冻结落在探索区节点上——freezeMethod 的转发目标）。 */
-export function zoneFrozen(n){
-  for(var x=n;x;x=x.parent){if(x.zone)return !!x.frozen}
-  return false;
-}
 
 /** R97 分支月份集合（派生量）：其排期主体叶子 assignM 的并集——容器零分配字段。 */
 export function branchMonths(branch){
@@ -226,9 +225,10 @@ export function criticalPath(root){
 
 /* ================= 事件流与版本（R75/R76） ================= */
 
-var EVENT_TYPES=['retype','freeze','goalv','close','override','probe-set','probe-settle','probe-decide'];
+/* 'freeze' / 'override' 是已删除的封锁机制留下的历史事件类型：旧档里可能有，读取不受影响，但不再产生 */
+var EVENT_TYPES=['retype','goalv','close','probe-set','probe-settle','probe-decide'];
 
-/** 追加治理事件（解锁/点亮/审计的唯一依据）。
+/** 追加治理事件（审计与记录的依据）。
  *  每条带稳定 id（单口分配器，多设备合并按 id 求并集，R76）；
  *  R99 值快照：携带对象 ref{id,title,kind,effType}——引用永不悬空，对象删除后事件自足可读，
  *  nid 降级为跳转索引。 */
@@ -285,13 +285,6 @@ export function lockedBy(node){
   });
   return out;
 }
-/** 分支挂起（2026-11-17）：沿祖先链找 suspendedAt（含自身）——挂起分支内的任务不催办、
- *  不算逾期、不进周/今日视图。 */
-export function suspendedBy(n){
-  for(var x=n;x;x=x.parent){if(x.suspendedAt)return x}
-  return null;
-}
-
 /** R110 外部前置锁：extWait 且未 resolved → 不可完成。 */
 export function extWaitLocked(node){
   return !!(node&&node.extWait&&node.extWaitState!=='resolved');
@@ -319,4 +312,29 @@ export function isDue(n,dayKey){
   var d=String(n.due);
   if(d.length===7)d+='-28';
   return d<dayKey;
+}
+
+/* ================= 周期清算与超时（模块 14，R125–R134，2026-12-01） ================= */
+
+/** R128 三类超时（纯派生）：返回超时层级的数组（'d' 日 / 'w' 周 / 'm' 月，可叠加），不超时为空数组。
+ *  只问三样：当前有效分配（effTimeline）、完成态、是否算数（isActive）。
+ *  探针与临时任务同一口径，不豁免（R128 拍板）。t 缺省＝今天。 */
+export function overdueLevels(n,t){
+  if(!isSchedCard(n)||(n.progress||0)>=1||n.abandoned||!isActive(n))return[];
+  return staleLevels(effTimeline(n),t||today());
+}
+var OD_NAME={d:'日超时',w:'周超时',m:'月超时'};
+/** 层级数组 → 文案，如 "周超时·日超时"。 */
+export function overdueLabel(levels){return (levels||[]).map(function(l){return OD_NAME[l]||l}).join('·')}
+
+/** R129：这一级周期还没过期，才允许往里排（周分配以月未超时为前提，日分配以周未超时为前提）。 */
+export function periodOpen(level,key,t){
+  t=t||today();key=String(key);
+  return level==='d'?key>=t.d:level==='w'?key>=t.w:key>=t.m;
+}
+
+/** 卡片上的"未排日"圆环说明（三个规划页共用）：未排到日、且没有超时——超时的块由红色感叹号
+ *  与超时标签表达（R128），不再叠一个空心环。 */
+export function unschedTip(n){
+  return isDayUnscheduled(n)&&!overdueLevels(n).length?daylessTip(n):null;
 }

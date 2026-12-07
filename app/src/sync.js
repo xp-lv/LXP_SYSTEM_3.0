@@ -13,6 +13,7 @@
  */
 
 import { merge3, docEqual } from './sync-merge.js';
+import {store} from './store.js';
 
 const TOKEN_KEY = 'lxp_token';
 const DATA_KEY = 'lxp_redesign';
@@ -21,6 +22,8 @@ const BAK_KEY = 'lxp_redesign.bak';
 const CONFLICT_PREFIX = 'lxp_redesign.conflict.';
 const PULL_INTERVAL = 1000;   /* 云端版本检查间隔（毫秒） */
 const PUSH_DEBOUNCE = 400;    /* 本地变更推送防抖（毫秒） */
+const RETRY_MIN = 1000;       /* 推送在途中失败（断网/服务重启/5xx）后的重试退避：1s 起步翻倍 */
+const RETRY_MAX = 30000;      /* 封顶 30s；一旦送达即复位 */
 const SYNC_CHANNEL = 'lxp-system-sync';
 
 /* ── 令牌管理 ── */
@@ -44,6 +47,10 @@ let baseServerSavedAt = 0;
 let pushTimer = null;
 let pullTimer = null;
 let isPushing = false;
+let _pushDirty = false;       /* 有尚未确认送达服务端的本地变更 */
+let retryDelay = RETRY_MIN;
+let _attVersion = null;        /* 上次看到的附件清单版本（/api/meta.metaVersion） */
+let _reachablePrev = null;   /* 上一次轮询是否可达（null=还没轮询过）；由 false 变 true = 服务恢复 */
 let _applying = false;        /* 正在把合并结果导入页面 */
 let _syncing = false;         /* 正在拉取/合并 */
 let _exportFn = null;         /* 从内存导出整包文档 */
@@ -97,6 +104,7 @@ async function pushCloud(data, baseVersion) {
       const j = await r.json().catch(() => ({}));
       return { ok: false, conflict: true, serverVersion: j.serverVersion };
     }
+    if (r.status === 401) return { ok: false, unauthorized: true };
     if (!r.ok) return { ok: false };
     return await r.json().catch(() => ({ ok: false }));
   } catch (e) { return { ok: false }; }
@@ -127,15 +135,29 @@ function readBase() {
   } catch (e) {}
   return null;
 }
+/* 本地存档写不进去——几乎总是配额满了（这里常态下存着整份文档的 6 份副本）。此前错误被吞掉：
+   用户完全不知道离线副本和合并基准已经停止更新，直到某天发现本机的改动没有留下来。
+   只提示一次；数据仍在内存与服务器上，不打断操作。 */
+let _storageWarned = false;
+function warnStorage(what) {
+  if (_storageWarned) return;
+  _storageWarned = true;
+  try { console.warn('[sync:storage]', what); } catch (e) {}
+  try {
+    if (window.__notify && window.__notify.banner)
+      window.__notify.banner('浏览器本地存档写入失败（' + what + '，多为存储空间已满）。数据仍在内存和服务器上，' +
+        '但本机的离线副本与合并基准已停止更新——建议先导出备份，再清理本站点的存储数据。');
+  } catch (e) {}
+}
 function saveBase(doc, serverSavedAt) {
   baseDoc = doc;
   baseServerSavedAt = serverSavedAt || 0;
   try {
     localStorage.setItem(BASE_KEY, JSON.stringify({ serverSavedAt: baseServerSavedAt, doc: doc }));
-  } catch (e) {}
+  } catch (e) { warnStorage('合并基准'); }
 }
 function setLocal(doc) {
-  try { localStorage.setItem(DATA_KEY, JSON.stringify(doc)); } catch (e) {}
+  try { localStorage.setItem(DATA_KEY, JSON.stringify(doc)); } catch (e) { warnStorage('离线副本'); }
 }
 function pruneKeys(prefix, keep) {
   try {
@@ -208,6 +230,14 @@ function initChannel() {
       if (e.key === DATA_KEY) setTimeout(pullNow, 80);
     });
   } catch (e) {}
+  try {
+    /* 网络恢复 / 标签页回到前台：把在途中失败、还没送达的变更立即补推
+       （后台标签页的定时器会被浏览器节流，不能只靠退避定时器） */
+    window.addEventListener('online', function () { if (_pushDirty) schedulePush(); });
+    document.addEventListener('visibilitychange', function () {
+      if (_pushDirty && document.visibilityState === 'visible') schedulePush();
+    });
+  } catch (e) {}
 }
 function bcPost(msg) { try { if (_bc) _bc.postMessage(msg); } catch (e) {} }
 
@@ -268,21 +298,51 @@ async function reconcile(local, cloud, serverAt, opts) {
 export function pushOnChange(exportFn) {
   if (exportFn) _exportFn = exportFn;
   if (_migrationPending) return;
+  _pushDirty = true;
   bcPost({ type: 'changed' });
   schedulePush();
 }
-function schedulePush() {
+function schedulePush(delay) {
   if (pushTimer) clearTimeout(pushTimer);
   pushTimer = setTimeout(function () {
     pushTimer = null;
     flushPush();
-  }, PUSH_DEBOUNCE);
+  }, delay != null ? delay : PUSH_DEBOUNCE);
+}
+/* 推送在途中失败（断网 / 服务重启 / 5xx）：按 1s→2s→…→30s 退避重试，直到送达。
+   此前这里是直接放弃——变更要等到下一次本地编辑才会被顺带推上去，服务器重启或
+   切换网络之后的最后一次编辑可能长时间只停在本地，其它设备看到的是旧数据。 */
+function scheduleRetry() {
+  schedulePush(retryDelay);
+  retryDelay = Math.min(RETRY_MAX, retryDelay * 2);
+}
+function markDelivered() {
+  _pushDirty = false;
+  retryDelay = RETRY_MIN;
 }
 async function flushPush() {
-  if (!_exportFn || _applying || _migrationPending) return;
+  if (!_exportFn) return;
+  if (_applying) { schedulePush(); return; }
+  if (_migrationPending) return;                 /* 用户选定迁移方式后 finishMigration 会重新调度 */
   if (isPushing) { schedulePush(); return; }
   isPushing = true;
   try {
+    /* 版本未知（离线启动后 lastSavedAt 仍是 0）：不能带 null 推——服务端对空 baseVersion
+       不做冲突检查，会直接盖掉别的设备在这期间写入的内容。先拉云端：有数据就走三向合并、
+       带真实版本号重推；拉不到就等重试；只有云端确实还没有数据时才允许无版本写入。 */
+    if (!lastSavedAt) {
+      const probe = await fetchCloud();
+      if (!probe) { scheduleRetry(); return; }
+      if (probe.error) return;                   /* 401：等令牌，不重试 */
+      if (probe.data) {
+        if (!baseDoc) { scheduleRetry(); return; }   /* 没有共同祖先：交给 pullNow 的迁移选择条 */
+        if (uiBusy()) { scheduleRetry(); return; }   /* 合并结果要应用到页面，等用户停下输入 */
+        const res = await reconcile(_exportFn(), probe.data, probe.savedAt, { applyLive: true });
+        if (res && res.conflictAgain) { scheduleRetry(); return; }
+        if (res && res.ok) markDelivered(); else scheduleRetry();
+        return;
+      }
+    }
     const local = _exportFn();
     const d = JSON.parse(JSON.stringify(local));
     prepare(d);
@@ -292,20 +352,23 @@ async function flushPush() {
       setLocal(d);
       saveBase(d, r.savedAt);
       bcPost({ type: 'pushed', savedAt: r.savedAt });
+      markDelivered();
       return;
     }
-    if (!r.conflict) return;
-    if (uiBusy()) { schedulePush(); return; }
+    if (r.unauthorized) { _pushDirty = false; return; }  /* 401：变更留在本地存档，下次启动或下次编辑再送；不反复重试 */
+    if (!r.conflict) { scheduleRetry(); return; }
+    if (uiBusy()) { scheduleRetry(); return; }
     let cloud = await fetchCloud();
-    if (!cloud || !cloud.data) return;
+    if (!cloud || !cloud.data) { scheduleRetry(); return; }
     let res = await reconcile(local, cloud.data, cloud.savedAt, { applyLive: true });
     if (res && res.conflictAgain) {
       cloud = await fetchCloud();
       if (cloud && cloud.data) {
         const local2 = _exportFn ? _exportFn() : local;
-        await reconcile(local2, cloud.data, cloud.savedAt, { applyLive: true });
-      }
+        res = await reconcile(local2, cloud.data, cloud.savedAt, { applyLive: true });
+      } else res = null;
     }
+    if (res && res.ok) markDelivered(); else scheduleRetry();
   } catch (e) {
     console.warn('[sync:push]', e.message);
   } finally {
@@ -320,6 +383,19 @@ async function pullNow() {
   _syncing = true;
   try {
     const meta = await fetchMeta();
+    /* 服务端从"不可达"恢复为"可达"的那一刻（上次轮询失败、这次成功）：如果有还没送达的
+       本地变更，立刻补推，不等退避定时器（连续失败后会退到 30s 一试）。只在恢复瞬间触发，
+       服务端可达但持续报错时仍按退避节奏重试。 */
+    const reachable = !!(meta && !meta.error);
+    /* 附件清单版本变了（ZCODE 挂了新论文 / 交付物）→ 通知角标与检视栏重新拉取。
+       走 store 事件而不直接 import attachments.js——它为了 authHeaders 已经 import 了本模块。
+       旧服务端不返回 metaVersion：当作没有这回事。 */
+    if (meta && meta.metaVersion != null) {
+      if (_attVersion != null && meta.metaVersion !== _attVersion) store.emit('attachments:version', meta.metaVersion);
+      _attVersion = meta.metaVersion;
+    }
+    if (reachable && _reachablePrev === false && _pushDirty && !isPushing) schedulePush();
+    _reachablePrev = reachable;
     if (!meta || meta.error) return;
     const serverAt = meta.savedAt;
     if (!serverAt || serverAt <= lastSavedAt) return;
@@ -404,8 +480,9 @@ function showMigrationBar(local, cloud, serverAt) {
   mk('保留本地', function () {
     const cur = _exportFn ? _exportFn() : local;
     backupLocal(cur);
+    _pushDirty = true;                      /* 没推成功（断网/冲突）时由重试机制接手 */
     pushPrepared(cur, serverAt).then(function (ok) {
-      if (ok === true) saveBase(cur, lastSavedAt);
+      if (ok === true) { saveBase(cur, lastSavedAt); markDelivered(); }
       finishMigration();
     });
   });
@@ -416,6 +493,7 @@ function showMigrationBar(local, cloud, serverAt) {
       setLocal(cloud);
       lastSavedAt = serverAt;
       saveBase(cloud, serverAt);
+      markDelivered();                      /* 以云端为准：本地没有待推的变更 */
     }
     finishMigration();
   });
@@ -426,8 +504,9 @@ function showMigrationBar(local, cloud, serverAt) {
     if (r.conflicts.length) backupConflict(cloud, r.conflicts);
     if (applyDoc(r.doc)) {
       setLocal(r.doc);
+      _pushDirty = true;
       pushPrepared(r.doc, serverAt).then(function (ok) {
-        if (ok === true) saveBase(r.doc, lastSavedAt);
+        if (ok === true) { saveBase(r.doc, lastSavedAt); markDelivered(); }
         finishMigration();
       });
     } else {
@@ -438,6 +517,7 @@ function showMigrationBar(local, cloud, serverAt) {
 function finishMigration() {
   _migrationPending = false;
   clearBar();
+  if (_pushDirty) schedulePush();           /* 迁移期间被挡住的推送补上 */
   pullNow();
 }
 function showConflictBar(count, key) {

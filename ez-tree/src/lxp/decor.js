@@ -102,6 +102,10 @@ function textures() {
    避免“大金叶 / 小金叶”两套外观。 */
 export function getGoldLeafTexture() { return textures().gold; }
 
+/* 全部标记贴图的画布也对宿主开放：果穗树（app/src/demo/berries.js）把它们拼进一张图集，
+   每颗果是点云里的一个点——花 / 金叶的样子与原先的贴片完全一致。 */
+export function getMarkerTextures() { return textures(); }
+
 const hashOf = (x, y, z) => {
   const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
   return s - Math.floor(s);

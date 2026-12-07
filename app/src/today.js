@@ -1,28 +1,35 @@
 import THREE from './three.js';
-import {clamp,escHtml} from './utils.js';
+import {clamp,escHtml,mulberry32} from './utils.js';
 import {markRendered as viewsMark,showView} from './router.js';
-import {pickMeshes} from './state.js';
+import {pickMeshes,state} from './state.js';
 import {scene} from './scene.js';
 import {data} from './state.js';
-import {updateTask,updateTemp,touch,addTemp,removeTemp,bulkMakeup,setCloseNote,completeOf,resolveExtWait} from './mutations.js';
-import {govSettle,govBadge,bindGovBadges} from './gov-ui.js';
-import {probeNeedsJudgment,probeUnsettled,completionBlockers,isDue} from './governance.js';
+import {updateTask,updateTemp,addTemp,removeTemp,bulkMakeup,setCloseNote,completeOf,resolveExtWait,
+        toggleChecklistItem,addChecklistItem,removeChecklistItem,renameChecklistItem,renameNode,
+        setOrder,ensureOrder,setExec} from './mutations.js';
+import {govSettle,govBadge,bindGovBadges,govMenuAt} from './gov-ui.js';
+import {inlineEdit} from './inline-edit.js';
+import {completionBlockers,isDue,overdueLevels,overdueLabel} from './governance.js';
 import {notify} from './notify.js';
-import {today,dayLabel,weekKeyOf,weekDays,addDays,parse,dstr,dayCapOf,effTimeline} from './calendar.js';
-import {setWeek,viewDay,setTodayMounted,todayMounted} from './period.js';
+import {today,dayLabel,weekKeyOf,weekDays,addDays,parse,dstr,dayCapOf,effTimeline,dayStartMs,canWithdraw} from './calendar.js';
+import {setWeek,setDay,viewDay,setTodayMounted,todayMounted} from './period.js';   /* setDay：日条上点别的日子（2026-12-01 补——原先漏了它，一点就 ReferenceError） */
 import {buildWeekVTree} from './week-vtree.js';
 import {flyWeekBubbles} from './transition.js';
 import {frameToday} from './camera.js';
-import {getIslands,getWorldIsland,treeColorOf} from './world.js';
-import {allTreeRoots,nodeInWorld} from './world-api.js';
+import {getIslands,getWorldIsland,treeColorOf,resolveActive,focusWorldEnv} from './world.js';
+import {allTreeRoots,nodeInWorld,getTrees} from './world-api.js';
+import {getPref,setPref} from './persistence.js';
 import {islandRadiusOf} from './slots.js';
-import {derive} from './data.js';
-import {rebuild} from './tree.js';
+
+import {rebuild,treeGroup} from './tree.js';
 import {store} from './store.js';
 import {STAGE} from './demo/stage.js';
 import {setEnvFocus} from './demo/env.js';
+import {addIslandTicker} from './demo/floatingIsland.js';   /* 落叶堆的飘叶要每帧更新（2026-12-01） */
+import {planLeafPile,airLeafPose} from './demo/leaf-pile-model.js';   /* 落叶堆的布局（纯计算，有单测） */
+import {planFruits} from './demo/fruit-layout.js';                    /* 落果的摆位（纯计算，有单测） */
 import * as q from './queries.js';
-import {projectWeek} from './week-projection.js';
+
 
 /* ================= 今日视角 v2 =================
    左：3D 周计划树舞台（落果=本周超时 / 落叶堆=本周前欠账 → 点击选补点）
@@ -31,9 +38,14 @@ import {projectWeek} from './week-projection.js';
 var _cssDone=false;
 var _doneOpen=false;    /* 已完成组展开态（默认折叠） */
 var _histRO=false;      /* 历史日视角只读（R28/R33） */
+var _tpUserRatio=null;  /* 竖屏抽屉：用户拖手柄定下的高度（占屏高的比例）；null = 没拖过，用样式表的定高 */
+var _tpDrag=null;       /* 手柄拖动中：{id:指针,offY:按下点离抽屉上沿的距离} */
 
 /* ===== 执行区（05.6 v10）：入档"正在执行"状态（data.exec，多设备同步） ===== */
-var _exec=[];             /* [{nodeId, startedAt, decomposed, editing, page}] */
+/* 每一项 {nodeId, startedAt, pausedMs, pauseStart, touchedAt, decomposed, editing, page}
+   计时（2026-12-01）：走了多久 = now − startedAt − pausedMs；pauseStart 有值就是暂停中。
+   touchedAt = 最近一次开始 / 暂停 / 继续 的时刻，「隔天清」按它判 */
+var _exec=[];
 var _execTimer=null;
 var _zoneCollapsed=false;
 var _execRestored=false;   /* 只恢复一次（避免每次 enterToday 都覆盖） */
@@ -43,10 +55,11 @@ var _execRestored=false;   /* 只恢复一次（避免每次 enterToday 都覆�
 function execSave(){
   try{
     data.exec={items:_exec.map(function(e){return{
-      nodeId:e.nodeId,startedAt:e.startedAt,decomposed:e.decomposed,page:e.page||0
+      nodeId:e.nodeId,startedAt:e.startedAt,decomposed:e.decomposed,page:e.page||0,
+      pausedMs:e.pausedMs||0,pauseStart:e.pauseStart||0,touchedAt:e.touchedAt||e.startedAt
       /* editing 不持久化——重载后输入框关闭 */}}),
       collapsed:_zoneCollapsed};
-    touch();          /* 变更广播单通道（07.3）→ main 存档 + 云同步（防抖推送） */
+    setExec(data.exec);   /* 经变更服务广播（07.3）→ main 存档 + 云同步（防抖推送） */
   }catch(e){}
 }
 function execRestore(){
@@ -60,11 +73,34 @@ function execRestore(){
       return n&&!n.abandoned&&n.progress<1;
     }).map(function(e){
       return{nodeId:e.nodeId,startedAt:e.startedAt||Date.now(),
+        pausedMs:e.pausedMs||0,pauseStart:e.pauseStart||0,touchedAt:e.touchedAt||e.startedAt||Date.now(),
         decomposed:!!e.decomposed,editing:false,page:e.page||0};
     });
   }catch(e){}
 }
 function execFind(nodeId){return _exec.find(function(e){return e.nodeId===nodeId})}
+/* 走了多少毫秒：扣掉暂停的那几段 */
+function execElapsed(e,now){return Math.max(0,(e.pauseStart||now)-e.startedAt-(e.pausedMs||0))}
+/* 暂停 / 继续：原先计时是挂钟时间，点了一下就一直走，离开、睡觉都在算（2026-12-01） */
+function execTogglePause(nodeId){
+  var e=execFind(nodeId);if(!e)return;
+  var now=Date.now();
+  if(e.pauseStart){e.pausedMs=(e.pausedMs||0)+now-e.pauseStart;e.pauseStart=0}
+  else e.pauseStart=now;
+  e.touchedAt=now;
+  execSave();execRender();
+}
+function execIsStale(e,now){return (e.touchedAt||e.startedAt)<dayStartMs(now)}
+/* 隔天清（2026-12-01）：上一次开始 / 暂停 / 继续在今天分界（凌晨 5 点）之前的，不再算「正在执行」。
+   原先状态跨天照留、挂钟一路计下去——昨晚忘了关，今早就显示「执行中 15 小时」 */
+function execDropStale(){
+  var now=Date.now(),before=_exec.length;
+  _exec=_exec.filter(function(e){return !execIsStale(e,now)});
+  if(_exec.length===before)return false;
+  execSave();
+  notify.toast('已清掉之前留下的 '+(before-_exec.length)+' 条执行记录（计时隔天不续算）');
+  return true;
+}
 /* 执行标记就地更新（交互优化）：只改目标卡片，不重建整张清单（保留滚动/悬停态） */
 function execMark(nodeId,on){
   var card=document.querySelector('#viewToday .td-task[data-nid="'+nodeId+'"]');
@@ -86,7 +122,8 @@ function execMark(nodeId,on){
 function execAdd(nodeId){
   if(_histRO)return;
   if(execFind(nodeId))return;
-  _exec.push({nodeId:nodeId,startedAt:Date.now(),decomposed:false,editing:false,page:0});
+  var now=Date.now();
+  _exec.push({nodeId:nodeId,startedAt:now,pausedMs:0,pauseStart:0,touchedAt:now,decomposed:false,editing:false,page:0});
   execSave();
   execRender();
   execMark(nodeId,true);          /* 清单侧"⚡ 执行中"就地打标（不重建列表） */
@@ -104,6 +141,30 @@ function execFmt(ms){
   var p2=function(n){return(n<10?'0':'')+n};
   return h>0?h+':'+p2(m)+':'+p2(ss):p2(m)+':'+p2(ss);
 }
+/* 竖屏执行区限高：按「整张卡的行」取整，避免最后一张卡被截在半腰（用户：卡片会被切割，切割位置不是屏幕边缘）。
+   横屏清掉内联高度，回到 CSS 的浮层规则。 */
+function fitExecZoneHeight(zone){
+  zone=zone||document.getElementById('execZone');
+  if(!zone)return;
+  if(!isPortrait()){zone.style.maxHeight='';return}
+  var pairs=zone.querySelectorAll('.ez-pair');
+  if(!pairs.length){zone.style.maxHeight='';return}
+  var ph=Math.max(1,Math.round(pairs[0].getBoundingClientRect().height));
+  var gap=10;
+  var title=zone.querySelector('.ez-title');
+  var th=0;
+  if(title){th=Math.round(title.getBoundingClientRect().height+
+    (parseFloat(getComputedStyle(title).marginBottom)||0))}
+  /* 竖屏抽屉定高（2026-12-04，用户：加执行卡/加任务卡都不要改变抽屉尺寸）：执行区最多占
+     「抽屉去掉标题栏」的一半，清单至少留另一半、在列表里滚；再叠一层屏幕上限 min(30vh,420px) */
+  var tp=zone.closest('.tp'),hd=tp?tp.querySelector('.tp-head'):null;
+  var avail=tp?tp.clientHeight-(hd?hd.offsetHeight:0):innerHeight*0.44;
+  var cap=Math.min(innerHeight*0.30,420,avail*0.5);
+  /* 标题行和卡片行之间也有一个行距（flex-wrap 的 row-gap）：整行高＝标题 + N×(卡高+行距)。
+     原先漏算标题下面那个行距，满 3 行时差 10px、最后一行卡底被裁掉一截（2026-12-04） */
+  var rows=Math.max(1,Math.floor((cap-th)/(ph+gap)));
+  zone.style.maxHeight=Math.ceil(th+rows*(ph+gap))+'px';
+}
 function execRender(){
   var zone=document.getElementById('execZone');
   if(!zone)return;
@@ -118,7 +179,9 @@ function execRender(){
   zone.classList.remove('collapsed');
   if(!_exec.length){
     execTickStop();
-    zone.innerHTML='<div class="ez-pill">⚡ 点击右侧清单任务开始执行</div>';   /* 空态药丸（05.6 v5） */
+    zone.innerHTML='<div class="ez-pill">⚡ 点击清单里的任务开始执行</div>';   /* 空态药丸（05.6 v5） */
+    zone.style.maxHeight='';
+    dockExec();
     return;
   }
   var h='<div class="ez-title">⚡ 正在执行'+
@@ -136,14 +199,22 @@ function execRender(){
     h+='<div class="ez-pair" data-grp="'+e.nodeId+'">';
     /* ── 主卡 ── */
     h+='<div class="ez-main">';
+    /* 头槽 / 中槽（05.6 v10 的槽位，2026-12-01 按它摆）：没分解时计时器占中槽、任务名占满头槽（最多两行）；
+       已分解时计时器缩成小字放在名字前，中槽让给分段进度条。
+       原先计时器一直挤在名字前面，名字只剩 81px 宽、还不换行——「P4-W2 提炼 …」。
+       计时器可以点：暂停 / 继续（2026-12-01）。原先是挂钟时间，开了就一直走 */
+    var paused=!!e.pauseStart,decomposed=sn>0;
+    var tmHtml='<span class="ez-time num'+(paused?' paused':'')+(decomposed?' small':'')+'" data-exec-t="'+e.nodeId+'" title="'+(paused?'已暂停 · 点击继续计时':'点击暂停计时')+'">'+execFmt(execElapsed(e,Date.now()))+'</span>';
     h+='<div class="ez-main-top">';
-    h+='<span class="ez-time num" data-exec-t="'+e.nodeId+'">'+execFmt(Date.now()-e.startedAt)+'</span>';
+    if(decomposed)h+=tmHtml;
     h+='<span class="ez-name" title="'+escHtml(n.title)+'">'+escHtml(n.title)+'</span>';
     h+='<span class="ez-close" data-exec-x="'+e.nodeId+'" title="停止执行">×</span>';
     h+='</div>';
-    h+='<div class="ez-prog-line"><span class="ez-bar">';
-    for(var k=0;k<Math.max(sn,1);k++)h+='<i class="ez-seg'+(k<(sn?doneS:0)?' on':'')+'"></i>';
-    h+='</span><span class="ez-prog">'+(sn?doneS:0)+'/'+Math.max(sn,1)+'</span></div>';
+    if(decomposed){
+      h+='<div class="ez-prog-line"><span class="ez-bar">';
+      for(var k=0;k<sn;k++)h+='<i class="ez-seg'+(k<doneS?' on':'')+'"></i>';
+      h+='</span><span class="ez-prog">'+doneS+'/'+sn+'</span></div>';
+    }else h+='<div class="ez-mid">'+tmHtml+'</div>';
     h+='<div class="ez-mfoot">'+
       '<button class="ez-okbtn'+(wait?' wait':'')+'" data-exec-ok="'+e.nodeId+'">✓ 完成'+(sn?' · '+doneS+'/'+sn:'')+'</button>'+
       '<button class="ez-dcbtn" data-exec-decomp="'+e.nodeId+'" title="添加子任务">＋</button></div>'+
@@ -185,7 +256,7 @@ function execRender(){
       var subs=n.checklist||[];
       var doneS=subs.filter(function(s){return s.done}).length;
       if(subs.length===0||doneS===subs.length){
-        if(writeDone(n,true))completeWithRitual(btn.closest('.ez-main'),n.id);
+        requestDone(n,btn.closest('.ez-main'));     /* 前置没满足的先确认（R109/R110 提示不拦截） */
         return;
       }
       btn.classList.remove('shake');void btn.offsetWidth;btn.classList.add('shake');
@@ -197,20 +268,20 @@ function execRender(){
   zone.querySelectorAll('[data-exec-x]').forEach(function(x){
     x.onclick=function(ev){ev.stopPropagation();execRemove(+x.dataset.execX);enterToday()}; /* enterToday 同步清单执行标记 */
   });
+  /* ── 绑定：点计时器 = 暂停 / 继续（2026-12-01）── */
+  zone.querySelectorAll('[data-exec-t]').forEach(function(tm){
+    tm.onclick=function(ev){ev.stopPropagation();execTogglePause(+tm.dataset.execT)};
+  });
   /* ── 绑定：子项完成/取消（全勾 → 父自动完成 → 粒子先于移出 T9g）── */
   zone.querySelectorAll('[data-st]').forEach(function(t){
     t.onclick=function(ev){ev.stopPropagation();
       var p=t.dataset.st.split('-');
       var n=nodeAnyById(+p[0]);
       if(n&&n.checklist&&n.checklist[+p[1]]){
-        n.checklist[+p[1]].done=!n.checklist[+p[1]].done;
+        if(!tryWrite(function(){toggleChecklistItem(n,+p[1])}))return;
         var allDone=n.checklist.every(function(x){return x.done});
-        if(allDone&&n.progress<1){
-          if(writeDone(n,true))
-            completeWithRitual(t.closest('.ez-pair').querySelector('.ez-main'),n.id);
-        }else{
-          touch();enterToday();
-        }
+        if(allDone&&n.progress<1)requestDone(n,t.closest('.ez-pair').querySelector('.ez-main'));
+        enterToday();
       }
     };
   });
@@ -219,8 +290,8 @@ function execRender(){
     d.onclick=function(ev){ev.stopPropagation();
       var p=d.dataset.sd.split('-');
       var n=nodeAnyById(+p[0]);
-      if(n&&n.checklist)n.checklist.splice(+p[1],1);
-      touch();enterToday();
+      if(n)tryWrite(function(){removeChecklistItem(n,+p[1])});
+      enterToday();
     };
   });
   /* ── 绑定：[＋ 分解]（05.6 v6：子面板尾部直接新增编辑态子块，主卡无输入行）── */
@@ -239,9 +310,8 @@ function execRender(){
         if(v){
           var n=nodeAnyById(+inp.dataset.add);
           if(n){
-            n.checklist=n.checklist||[];
-            n.checklist.push({t:v,done:false});    /* 《6》§B：{t,done} */
-            touch();enterToday();                  /* editing 保持 → 落名转成品卡并追加空块 */
+            tryWrite(function(){addChecklistItem(n,v)});   /* 《6》§B：{t,done}；editing 保持 → 落名转成品卡并追加空块 */
+            enterToday();
           }
         }else if(e2){e2.editing=false;execRender()} /* 空 Enter = 收回 */
       }
@@ -266,16 +336,143 @@ function execRender(){
   });
   updateTrailNav();
   execTick();                                  /* 恢复/重渲染后重启计时（否则重载后计时停在首帧） */
+  dockExec();
+  fitExecZoneHeight(zone);
 }
+/* ---------- 竖屏（2026-12-01）：抽屉的高度、执行区的去处 ----------
+   竖屏下面板是底部抽屉（today.css），高度随清单长短变——日条、toast 和 3D 取景都要跟着它走：
+   ResizeObserver 量抽屉的实际高度，写成 :root 上的 --tp-h（CSS 用）和 state.tpSheetH（loop.js 的取景用）。
+   横屏下面板是定高的右栏，不用量 */
+var _tpRO=null;
+function isPortrait(){return !!window.matchMedia&&matchMedia('(orientation: portrait)').matches}
+/* 量一次抽屉的实际高度，写进 --tp-h 和 state.tpSheetH（tpWatch / 手柄拖动共用）。
+   横屏时另写 state.tpSideW：面板在右边（today.css 的 .tp），从它的左沿到屏幕右沿这一竖条是面板——loop.js 的取景让开它（2026-12-06） */
+function tpPushH(tp){
+  if(!tp)return;
+  var rect=tp.getBoundingClientRect();
+  var h=Math.round(rect.height);
+  document.documentElement.style.setProperty('--tp-h',h+'px');
+  state.tpSheetH=h;
+  var side=isPortrait()||rect.left<innerWidth*.3?0:Math.round(innerWidth-rect.left),hadSide=!!state.tpSideW;
+  state.tpSideW=side;
+  /* 横屏下第一次量到右边的面板（进今日页时面板的 DOM 在取景之后才画出来）：岛要落在面板左边那一段的正中、镜头要退远一点，
+     按新布局把取景重来一次。之后清单重渲染、拖窗口都不再触发（面板在右边时 side 一直大于 0） */
+  if(!hadSide&&side&&state.view==='today')frameToday(STAGE.treeH);
+}
+function tpWatch(el){
+  var tp=el&&el.querySelector('.tp');
+  if(!tp)return;
+  tpPushH(tp);
+  if(!isPortrait()||typeof ResizeObserver==='undefined')return;
+  if(_tpRO)_tpRO.disconnect();
+  /* 每次重渲染都换一个新的：回调闭包里抓着的是这一次的 tp，复用旧的会一直去量已经换掉的那块（高度 0） */
+  _tpRO=new ResizeObserver(function(){tpPushH(tp)});
+  _tpRO.observe(tp);
+}
+/* ---------- 竖屏抽屉的手柄（2026-12-04，用户：任务区最上方放一根可拖动的横杠，拖它改任务区占屏的范围）----------
+   抽屉默认定高 48vh（today.css）。拖手柄时把高度写成 .tp 的内联 height（盖过样式表的 clamp），
+   松手后按「占屏高的比例」记进偏好（persistence 的 prefs），下次进今日页、转屏、改窗口都按比例还原；
+   双击手柄恢复默认。范围：最小放手柄 + 标题栏 + 几行清单；最大给日条和顶栏留出位置（抽屉上沿不低于 64px）。
+   日条、toast（--tp-h）和取景（state.tpSheetH）跟着抽屉的实际高度走：拖动中每一步同步量一次（tpPushH），
+   不等 ResizeObserver——它的回调要等到下一帧才来，拖得快时日条会慢半拍；tpWatch 的 ResizeObserver 仍留着兜底。
+   拖动的 move / up 挂在 window 上而不是靠指针捕获：重渲染会换掉手柄元素，捕获会跟着丢，拖到一半就断 */
+var TP_RATIO_KEY='tpSheetRatio';
+function tpSheetRange(){
+  var lo=Math.max(200,Math.round(innerHeight*.16));
+  var hi=Math.max(lo,innerHeight-198);        /* 12 底边距 + 日条 96（含上沿小字）+ 间距 26 + 顶栏 64：再高日条就钻到顶栏下面 */
+  return [lo,hi];
+}
+function applyTpSheetH(tp){
+  tp=tp||document.querySelector('#viewToday .tp');
+  if(!tp)return;
+  if(!isPortrait()){tp.style.height='';tpPushH(tp);return}   /* 横屏是定高的右栏（top/bottom 撑开），不留内联高度 */
+  var r=_tpUserRatio!=null?_tpUserRatio:getPref(TP_RATIO_KEY);
+  if(typeof r!=='number'||!isFinite(r)||r<=0){tp.style.height='';tpPushH(tp);return}
+  r=Math.min(.95,Math.max(.1,r));
+  var rg=tpSheetRange();
+  tp.style.height=Math.round(Math.min(rg[1],Math.max(rg[0],r*innerHeight)))+'px';
+  tpPushH(tp);
+}
+function tpGripDown(e){
+  if(e.button!==undefined&&e.button!==0)return;
+  var tp=e.currentTarget.closest('.tp'),r=tp?tp.getBoundingClientRect():null;
+  if(!r)return;
+  _tpDrag={id:e.pointerId,offY:e.clientY-r.top};
+  e.currentTarget.classList.add('on');
+  e.preventDefault();e.stopPropagation();
+  addEventListener('pointermove',tpGripMove);
+  addEventListener('pointerup',tpGripUp);
+  addEventListener('pointercancel',tpGripUp);
+}
+function tpGripMove(e){
+  if(!_tpDrag||e.pointerId!==_tpDrag.id)return;
+  var tp=document.querySelector('#viewToday .tp');
+  if(!tp||!isPortrait()){tpGripUp();return}
+  var rg=tpSheetRange();
+  var h=Math.min(rg[1],Math.max(rg[0],(innerHeight-12)-e.clientY+_tpDrag.offY));   /* 抽屉底边固定在 innerHeight-12 */
+  tp.style.height=Math.round(h)+'px';
+  tpPushH(tp);                            /* 日条 / 取景即时跟上，不等下一帧 */
+  _tpUserRatio=Math.min(.95,Math.max(.1,h/innerHeight));
+  fitExecZoneHeight(document.getElementById('execZone'));
+  e.preventDefault();
+}
+function tpGripUp(e){
+  if(_tpDrag&&e&&e.pointerId!==_tpDrag.id)return;
+  _tpDrag=null;
+  removeEventListener('pointermove',tpGripMove);
+  removeEventListener('pointerup',tpGripUp);
+  removeEventListener('pointercancel',tpGripUp);
+  var g=document.getElementById('tpGrip');
+  if(g)g.classList.remove('on');
+  if(_tpUserRatio!=null)setPref(TP_RATIO_KEY,_tpUserRatio);
+}
+function tpGripDbl(){
+  _tpUserRatio=null;setPref(TP_RATIO_KEY,null);
+  applyTpSheetH();
+  fitExecZoneHeight(document.getElementById('execZone'));
+}
+/* 竖屏把执行区并进抽屉（排在清单上面）：原先钉在左上角，压在世界岛的树枝和崖壁上，
+   深色玻璃卡在深色石头上看不见。每次重渲染 #execZone 都重新建在 #viewToday 下，所以每次 execRender 归一次位；
+   回到横屏再挪回去 */
+function dockExec(){
+  var zone=document.getElementById('execZone');
+  if(!zone||!zone.parentElement)return;
+  var host=zone.parentElement;
+  if(isPortrait()){
+    var tp=host.classList.contains('tp')?host:host.querySelector('.tp');
+    if(tp&&zone.parentElement!==tp)tp.insertBefore(zone,tp.querySelector('.tp-body'));
+  }else if(host.classList.contains('tp')){
+    host.parentElement.appendChild(zone);       /* 横屏：回到 #viewToday 的末尾（.tp-days 后面） */
+  }
+}
+/* 窗口尺寸 / 方向变了（2026-12-01）：执行区按新方向归位，抽屉重量一次——不刷新页面也会切过来。
+   resize 去抖一下（事件来的时候方向可能还没切完）；方向媒体查询的 change 也接上，两个里哪个先到都行 */
+var _rszT=null;
+function onOrientChange(){
+  clearTimeout(_rszT);
+  _rszT=setTimeout(function(){
+    var el=document.getElementById('viewToday');
+    if(!el||!el.querySelector('.tp'))return;
+    tpGripUp();applyTpSheetH(el.querySelector('.tp'));              /* 比例不变，按新的屏高重算 */
+    tpWatch(el);dockExec();fitExecZoneHeight(document.getElementById('execZone'));
+  },120);
+}
+addEventListener('resize',onOrientChange,{passive:true});
+try{
+  var _mq=matchMedia('(orientation: portrait)');
+  if(_mq.addEventListener)_mq.addEventListener('change',onOrientChange);else _mq.addListener(onOrientChange);
+}catch(e){}
 function execTick(){
   if(_execTimer)return;
   _execTimer=setInterval(function(){
     if(!_exec.length)return;
+    if(execDropStale()){execRender();return}     /* 页面开着跨过了凌晨 5 点：隔天清 */
+    var now=Date.now();
     _exec.forEach(function(e){
       var el=document.querySelector('[data-exec-t="'+e.nodeId+'"]');
       if(el){
-        el.textContent=execFmt(Date.now()-e.startedAt);
-        el.classList.remove('pulse');void el.offsetWidth;el.classList.add('pulse');
+        el.textContent=execFmt(execElapsed(e,now));
+        if(!e.pauseStart){el.classList.remove('pulse');void el.offsetWidth;el.classList.add('pulse')}
       }
     });
   },1000);
@@ -405,44 +602,47 @@ function openMkp(node){
   var dn=document.getElementById('mkDone');
   if(dn)dn.onclick=function(){
     if(_histRO)return;
-    if(writeDone(mkpNode,true)){
-      ov.classList.remove('open');
-      enterToday();
-    }
+    ov.classList.remove('open');
+    requestDone(mkpNode,null);   /* 没有前置拦着就直接完成；有就弹确认（R109/R110 提示不拦截） */
   };
   var ab=document.getElementById('mkAbandon');
   if(ab)ab.onclick=function(){
     if(_histRO)return;
-    if(mkpNode.lvl==='temp'){
-      if(!confirm('删除此临时任务？'))return;
-      removeTemp(mkpNode.id);
-    }else{
-      if(!confirm('放弃「'+mkpNode.title+'」？\n将从今日清单、落果/落叶堆和逾期统计中移除；任务保留在树中，可随时恢复。'))return;
-      updateTask(mkpNode,{abandoned:true});
-      /* 放弃原因留痕（R73：放弃是预设合法出口，不是失败）——选填 */
-      var note=prompt('放弃原因（选填，将留痕）：');
-      if(note&&note.trim())setCloseNote(mkpNode,note.trim());
-    }
+    var node=mkpNode,isTemp=node.lvl==='temp';
     ov.classList.remove('open');
-    enterToday();
+    /* 页面自己的确认框（2026-12-01）：原先是浏览器原生的 confirm，放弃原因再跟一个原生 prompt */
+    if(isTemp)askConfirm({title:'删除这个临时任务？',body:'「'+node.title+'」会从日程池里删掉。',ok:'删除',
+      onOk:function(){removeTemp(node.id);execRemove(node.id);enterToday()}});
+    else askConfirm({title:'放弃「'+node.title+'」？',ok:'放弃',
+      body:'将从今日清单、落果/落叶堆和逾期统计中移除；任务保留在树中，可随时恢复。',
+      input:'放弃原因（选填，将留痕）',
+      onOk:function(reason){
+        if(!tryWrite(function(){updateTask(node,{abandoned:true})}))return;
+        /* 放弃原因留痕（R73：放弃是预设合法出口，不是失败）——选填 */
+        if(reason)tryWrite(function(){setCloseNote(node,reason)});
+        execRemove(node.id);
+        enterToday();
+      }});
   };
   var all=document.getElementById('mkAllToday');
   if(all)all.onclick=function(){
     if(_histRO)return;
     var t1=today();
     var items=debtItems(t1,weekKeyOf(parse(t1.d)));
-    if(!items.length){ov.classList.remove('open');return}
-    if(!confirm('把当前所有逾期/欠账任务（'+items.length+' 项）全部补到今天？'))return;
-    bulkMakeup(items,t1.d);
     ov.classList.remove('open');
-    enterToday();
+    if(!items.length)return;
+    askConfirm({title:'全部补到今天？',ok:'全部补到今天',
+      body:'把当前的 '+items.length+' 项逾期 / 欠账任务都补到今天（'+t1.d+'）。',
+      onOk:function(){bulkMakeup(items,t1.d);enterToday()}});
   };
   ov.classList.add('open');
 }
 function writeMakeup(iso){
   if(!mkpNode)return;
-  if(mkpNode.lvl==='temp')updateTemp(mkpNode.id,{makeup:iso});
-  else updateTask(mkpNode,{makeup:iso});
+  tryWrite(function(){
+    if(mkpNode.lvl==='temp')updateTemp(mkpNode.id,{makeup:iso});
+    else updateTask(mkpNode,{makeup:iso});
+  });
 }
 /* 落果点击 → 补点选择器（interact 'fallen' 路由，T5） */
 export function openFallenMkp(node){openMkp(node)}
@@ -452,45 +652,38 @@ var _backlog=null;
 function backlogAnchor(n){
   var tl=effTimeline(n);
   if(tl.day)return tl.day.slice(5);
-  if(!tl.week)return '—';
-  var d=weekDays(tl.week)[0];
-  return '周'+d.slice(5);
+  if(tl.week)return '周'+weekDays(tl.week)[0].slice(5);
+  return tl.month?'月'+(+tl.month.slice(5)):'—';      /* 月超时：只配了月（模块 14 / R128） */
 }
 export function openBacklogPanel(){
   closeBacklogPanel();
   var t0=today();
   var vw=weekKeyOf(parse(t0.d));               /* 落叶堆按真实今天常驻 */
   var ls=q.leafPile(allTreeRoots(),data.temps,weekDays(vw)[0],t0.d);
-  /* 探索投入·待落定（M3/M10：探针豁免债务口径，单独归类呈现） */
-  var probes=[];
-  allTreeRoots().forEach(function(r){
-    (function w(n){
-      if(probeUnsettled(n)&&probeNeedsJudgment(n,t0.d))probes.push(n);
-      n.children.forEach(w);
-    })(r);
-  });
+  /* 每行标出超时层级（R128）。探针与任务块同一套清算，不再单列"探索投入·待落定"（2026-12-01 拍板）。 */
   var el=document.createElement('div');el.id='backlogPanel';
   el.innerHTML='<div class="bl-head">落叶堆 \u00b7 本周前的欠账 '+ls.length+' 项 \u00b7 点击选补点</div>'+
     (ls.length?ls.map(function(l){
+      var lv=overdueLevels(l,t0);
       return '<div class="bl-it" data-nid="'+l.id+'"><span class="num">'+escHtml(backlogAnchor(l))+'</span>'+
-        '<span class="n">'+escHtml(l.title)+'</span><span class="h num">'+Math.round(l.hours||0)+'h</span></div>';
-    }).join(''):'<div class="bl-empty">没有历史欠账 🍃</div>')+
-    (probes.length?'<div class="bl-head" style="margin-top:6px">◇ 探索投入 \u00b7 待落定 '+probes.length+
-      ' 项 \u00b7 点击落定（R68）</div>'+probes.map(function(p){
-      return '<div class="bl-it" data-probe="'+p.id+'"><span class="num" style="color:#C9A0E8">◇</span>'+
-        '<span class="n">'+escHtml(p.title)+'</span><span class="h num">≤'+Math.round(p.hours||0)+'h'+
-        ((p.probe&&p.probe.rolls)?'\u00b7滚'+p.probe.rolls:'')+'</span></div>';
-    }).join(''):'');
+        '<span class="n">'+escHtml(l.title)+'</span><span class="od-tag od-'+(lv[lv.length-1]||'x')+'">'+
+        escHtml(overdueLabel(lv))+'</span><span class="h num">'+Math.round(l.hours||0)+'h</span></div>';
+    }).join(''):'<div class="bl-empty">没有历史欠账 🍃</div>');
   document.body.appendChild(el);_backlog=el;
-  el.style.left='24px';el.style.top='84px';
+  /* 摆位（2026-12-01）：原先钉死在左上角 (24, 84)——执行区也在那儿，有任务在执行时整块盖住执行中的卡片。
+     改成排在执行区下面（执行区只有空态药丸时就在它下面一点），底下给日条留出位置 */
+  var zone=document.getElementById('execZone'),zr=zone?zone.getBoundingClientRect():null;
+  if(isPortrait()&&zr){
+    /* 竖屏：执行区在抽屉里，欠账面板从它往上开（往下开会伸出屏幕底） */
+    el.style.left='16px';el.style.bottom=Math.round(innerHeight-zr.top+12)+'px';
+    el.style.maxHeight=Math.max(160,zr.top-100)+'px';
+  }else{
+    var top=zr?Math.round(Math.min(Math.max(84,zr.bottom+12),innerHeight-300)):84;
+    el.style.left='16px';el.style.top=top+'px';
+    el.style.maxHeight=Math.max(160,Math.min(innerHeight*0.6,innerHeight-top-140))+'px';
+  }
   el.querySelectorAll('.bl-it').forEach(function(it){
     it.onclick=function(){
-      if(it.dataset.probe){                     /* 探索投入 → 落定（结论+出口） */
-        var p=nodeAnyById(+it.dataset.probe);
-        closeBacklogPanel();
-        if(p)govSettle(p);
-        return;
-      }
       var n=nodeAnyById(+it.dataset.nid);
       closeBacklogPanel();
       if(n)openMkp(n);
@@ -510,9 +703,14 @@ function closeBacklogPanel(){
 }
 
 /* ---------- 今日页挂载/卸载/渲染 ---------- */
-var _savedRoot=null,_fruitGroup=null,_pileGroup=null;
-var _fruitGeo=null,_fruitStemGeo=null,_fruitLeafGeo=null,_fruitRingGeo=null,_fruitGlowTex=null;
+/* 今日页挂载期间 data.root 被换成周虚拟树；这里记住"原来激活的是哪棵树"——只记树 id，
+   不记对象引用。停留期间只要有一次远端同步/备份导入，world.importDoc 就会把 trees 换成
+   一批新对象：按引用装回去的话，离开今日页后 data.root 指向的是一棵不在 trees 里的
+   孤儿树，规划页上的编辑存不下来也同步不出去，撤销也失效。 */
+var _savedRootId=null,_fruitGroup=null,_pileGroup=null;
+var _fruitGeo=null,_fruitStemGeo=null,_fruitLeafGeo=null,_fruitGlowTex=null,_fruitRingGeos=[];   /* 光环一片一个几何（贴着地表），_fruitRingGeos 收着销毁 */
 var _lastListDay=null;   /* 交互优化：同日重渲染保持清单滚动位置 */
+var _scrollTopNext=false;   /* 下一次渲染完滚回顶部（新建的临时任务排在最上面，原先保持滚动位置，新卡在可视区外看不见） */
 
 /* ===== 今日小岛 = 世界岛右下方那座带石环/心形耕地的卫星岛（同一座，不另建） ===== */
 var _stageGroup=null,_stageBody=null,_stageHeightAt=null;
@@ -530,7 +728,13 @@ function stageClamp(x,z,maxR){
   return{x:x,z:z};
 }
 function stageY(x,z){
-  var y=_stageHeightAt?_stageHeightAt(x,z):STAGE.groundY;
+  /* 屏幕上的地面高度（2026-12-06）：按小岛建好的网格插值——心形田里是田面（比地形高 1 个多单位），田外是地形网格。
+     落在地上的东西都按它放。原先只问按公式算的地形高度 stageGround：落果沉在田面底下，脚下的光环整个藏在田里 */
+  var y=null;
+  if(_stageBody){
+    var s=_stageBody.scale,h=(_stageBody.meshHeightAt||_stageBody.heightAt)((x-STAGE.x)/s,(z-STAGE.z)/s);
+    if(h!=null)y=(_stageBody.position.y+h)*s;
+  }
   return y==null?STAGE.groundY:y;
 }
 function ensureStageRock(){
@@ -556,20 +760,46 @@ function ensureStageRock(){
 /* 启动即定位到世界岛上的卫星岛（不新增岛体） */
 export function initTodayStage(){ensureStageRock();rebuild();refreshLeafPile(true)}
 
-/* ---------- 落果 3D（05.3：心形土壤上的秋果，点击开补点） ---------- */
+/* ---------- 落果 3D（05.3：心形土壤上的秋果，点击开补点） ----------
+   摆位在 demo/fruit-layout.js（槽位表，2026-12-06）：让开周树贴地的树根、果与果不互相插进去、让开落叶堆 / 源头潭 / 花。
+   原先离树轴 10–26 的一圈里按 id 撒开：周树的树根在树高 160 时伸到 19、320 时到 49，果子贴在根上、大树时整颗埋进去。
+   这里只管建网格：果的大小、果柄和小叶的朝向、材质都还是按任务 id 做种子（2026-12-01：原先是 Math.random，
+   清单每重渲染一次整组果子重新随机一遍，勾一个子项果子都挪一下，看着像在抖） */
+function fruitSeed(id){return(((id%2147483647)*48271+11)|0)>>>0}
+/* 落果要让开的圆地（世界坐标）：落叶堆（最大时半径 33，再留一点）、石圈缺口里的源头潭、石圈里和石圈边的花 */
+function fruitAvoid(){
+  var R=STAGE.R0||300,s=_stageBody?_stageBody.scale:1,m=_stageBody,out=[{x:STAGE.x-PILE_X*R,z:STAGE.z+PILE_Z*R,r:45}];
+  if(!m)return out;
+  if(m.pool)out.push({x:STAGE.x+m.pool.x*s,z:STAGE.z+m.pool.z*s,r:m.pool.r*s});
+  (m.flowers||[]).forEach(function(f){out.push({x:STAGE.x+f.x*s,z:STAGE.z+f.z*s,r:6})});
+  return out;
+}
+/* 落果脚下的光环：顶点按当地地表高度铺（田面有起伏、草坪有坡）。
+   原先是平的一张圆片，钉在地形上方 0.18——心形田的田面比地形高 1 个多单位，落在田里的果光环整个在田面底下，看不见 */
+function groundRingGeo(cx,cz,y0,rIn,rOut){
+  var SEG=32,rows=[rIn,(rIn+rOut)*.5,rOut],pos=[],idx=[],k,j,a,x,z;
+  for(k=0;k<rows.length;k++)for(j=0;j<=SEG;j++){
+    a=j/SEG*Math.PI*2;x=cx+Math.cos(a)*rows[k];z=cz+Math.sin(a)*rows[k];
+    pos.push(x-cx,stageY(x,z)+.25-y0,z-cz);
+  }
+  for(k=0;k<rows.length-1;k++)for(j=0;j<SEG;j++){
+    var p=k*(SEG+1)+j,q=p+1,u=p+SEG+1,v=u+1;idx.push(p,q,u,q,v,u);
+  }
+  var geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  geo.setIndex(idx);geo.computeVertexNormals();
+  return geo;
+}
 function buildFallenFruits(list){
   removeFallenFruits();
   if(!list||!list.length)return;
   var g=new THREE.Group();
-  var n=Math.min(list.length,40);
-  var s=_stageBody?_stageBody.scale:1;
-  var maxR=(STAGE.R0||300)*.88;
+  var n=Math.min(list.length,40),shown=list.slice(0,n);
   var tx=STAGE.treeX!=null?STAGE.treeX:STAGE.x;
   var tz=STAGE.treeZ!=null?STAGE.treeZ:STAGE.z;
   _fruitGeo=new THREE.SphereGeometry(1,12,9);
   _fruitStemGeo=new THREE.CylinderGeometry(1,1,1,5);
   _fruitLeafGeo=makeLeafGeometry();
-  _fruitRingGeo=new THREE.RingGeometry(.9,1.25,20);
   var palette=[0xd94b2b,0xe08a25,0xc23a2b,0xd9a13e,0xb84a1e];
   var mats=palette.map(function(c){
     return new THREE.MeshStandardMaterial({
@@ -604,33 +834,31 @@ function buildFallenFruits(list){
     map:_fruitGlowTex,color:0xff8a4a,transparent:true,opacity:.16,
     blending:THREE.AdditiveBlending,depthWrite:false
   });
+  var plan=planFruits(shown,{axis:{x:tx,z:tz},rootR:STAGE.rootR||0,
+    innerR:_stageBody&&_stageBody.lawnRadius||STAGE.R0*.6,avoid:fruitAvoid(),seedOf:fruitSeed});
   for(var i=0;i<n;i++){
-    var r=6.0+Math.random()*3.0;
+    var f=plan[i],fid=shown[i].id,r=f.r;
+    var rnd=mulberry32((fruitSeed(fid)^0x9E3779B9)>>>0);   /* 果柄、小叶的朝向：另一条种子，不和摆位抢数 */
     var fg=new THREE.Group();
-    var a=i*2.399963+Math.random()*.3;
-    var rr=Math.min(.80*s,10+Math.sqrt(i+1)*3.8+Math.random()*4);
-    var p=stageClamp(tx+Math.cos(a)*rr,tz+Math.sin(a)*rr*.85,maxR);
-    fg.position.set(p.x,stageY(p.x,p.z),p.z);
-    var fruit=new THREE.Mesh(_fruitGeo,mats[i%mats.length]);
+    fg.position.set(f.x,stageY(f.x,f.z),f.z);
+    var fruit=new THREE.Mesh(_fruitGeo,mats[((fid%5)+5)%5]);
     fruit.scale.set(r,r*.92,r);
     fruit.position.y=r*.88;
     fruit.castShadow=true;fruit.receiveShadow=true;
-    fruit.userData.pick={kind:'fallen',node:list[i]};   /* 真实任务节点：补点写真数据（R17） */
+    fruit.userData.pick={kind:'fallen',node:shown[i]};   /* 真实任务节点：补点写真数据（R17） */
     pickMeshes.push(fruit);fg.add(fruit);
     var stem=new THREE.Mesh(_fruitStemGeo,stemMat);
     stem.scale.set(r*.06,r*.45,r*.06);
     stem.position.y=r*1.72+r*.22;
-    stem.rotation.z=(Math.random()-.5)*.35;
+    stem.rotation.z=(rnd()-.5)*.35;
     stem.castShadow=true;fg.add(stem);
-    var leaf=new THREE.Mesh(_fruitLeafGeo,leafMats[i%leafMats.length]);
+    var leaf=new THREE.Mesh(_fruitLeafGeo,leafMats[((fid%3)+3)%3]);
     leaf.scale.setScalar(r*.30);
     leaf.position.set(r*.18,r*2.02,0);
-    leaf.rotation.set(-Math.PI/2+(Math.random()-.5)*.35,Math.random()*Math.PI*2,0);
+    leaf.rotation.set(-Math.PI/2+(rnd()-.5)*.35,rnd()*Math.PI*2,0);
     leaf.castShadow=true;fg.add(leaf);
-    var ring=new THREE.Mesh(_fruitRingGeo,ringMat);
-    ring.rotation.x=-Math.PI/2;
-    ring.position.y=.18;
-    ring.scale.setScalar(r*1.55);
+    var ring=new THREE.Mesh(groundRingGeo(f.x,f.z,fg.position.y,r*1.55*.9,r*1.55*1.25),ringMat);
+    _fruitRingGeos.push(ring.geometry);
     fg.add(ring);
     var glow=new THREE.Sprite(glowMat);
     glow.position.y=r*.9;
@@ -654,12 +882,10 @@ function removeFallenFruits(){
   if(_fruitGeo){_fruitGeo.dispose();_fruitGeo=null}
   if(_fruitStemGeo){_fruitStemGeo.dispose();_fruitStemGeo=null}
   if(_fruitLeafGeo){_fruitLeafGeo.dispose();_fruitLeafGeo=null}
-  if(_fruitRingGeo){_fruitRingGeo.dispose();_fruitRingGeo=null}
+  _fruitRingGeos.forEach(function(geo){geo.dispose()});_fruitRingGeos=[];
   if(_fruitGlowTex){_fruitGlowTex.dispose();_fruitGlowTex=null}
 }
-/* ---------- 落叶堆 3D（05.3：石环内左前侧草坪，点击回看欠账） ---------- */
-var _pileLeafGeo=null,_pileMoundGeo=null;
-/* 枫叶轮廓：五裂 + 叶柄；顶点沿叶面轻微弯曲，避免纯平面纸片感 */
+/* 枫叶轮廓（落果上那一片小叶用；落叶堆 2026-12-01 起改用下面自己的两头尖叶形）：五裂 + 叶柄；顶点沿叶面轻微弯曲，避免纯平面纸片感 */
 function makeLeafGeometry(){
   var sh=new THREE.Shape();
   var pts=[
@@ -683,110 +909,154 @@ function makeLeafGeometry(){
   geo.computeVertexNormals();
   return geo;
 }
+/* ---------- 落叶堆 3D（05.3：石环内左前侧草坪，点击回看欠账；2026-12-01 重做） ----------
+   原先：一个光滑的深棕穹顶，上头撒一把带尖角的枫叶星（大小一样、朝向乱转），四周均匀撒一圈，再有几片一动不动悬在半空——
+   远看像撒了糖针的巧克力蛋糕。现在按「一堆叶子是怎么堆起来的」做：
+   · 轮廓：三个鼓包摞成一堆，外沿随方位角带一点起伏，不是正圆的穹顶
+   · 铺法：叶子像瓦片，顺着堆面躺、叶尖朝坡下，叶柄那头微微翘起搭在上一层上；只在小范围里歪
+   · 颜色：按埋的深浅分——底下和窝里是深褐 / 赭红，中段橙，顶上金黄；每片再带一点差别。整组往画里的暖褐靠，不用糖果色
+   · 散尾：下风一侧的草地上叶子由密到稀拖出去一小段
+   · 落地：堆底顺着草面压一圈淡影；几片叶子从堆的上空往下飘，落进堆里缩没，循环（island-life 的飘叶一个路数；
+     2026-12-06 起落点在堆里、起点就在落点旁边——原先从周树的树冠里起落，一路穿过枝干）
+   叶片是两头尖的简单形状，中脉折一道。随机数按欠账清单做种子（同一批欠账每次堆出来一个样） */
+var _pileLeafGeo=null,_pileLeafGeo2=null,_pileMoundGeo=null,_pileShadowGeo=null,_pileShadowTex=null,_pileAir=null,_pileUnstep=null;
+/* 落叶堆的堆心（岛心的 −x、+z 方向，比例乘岛半径）：石圈内、离心形田远一点的下风处。
+   2026-12-06 从 0.54 挪到 0.40：堆最大时从堆心伸出去 45（鼓包 1.22 倍的底半径 33，加半片叶子）。原先堆心在 157、
+   外沿到了 202，早过了石圈内壁的约束 0.585R（167）——靠石圈那一侧的叶子全被压在约束圆上，成了一面贴墙的平面。
+   现在 118 + 45 = 163，离墙还有 4。落果也让开这一块地（fruitAvoid） */
+var PILE_X=.40,PILE_Z=.10;
+
+/* 一片叶子：长 1，沿 +z（叶柄在原点、叶尖在 z=1），宽 slim ? 0.34 : 0.56，两边顺着中脉往上折 16°——
+   平躺时边沿微翘；平涂着色时两个半边一亮一暗，才有体积 */
+function makePileLeafGeometry(slim){
+  var w=slim?0.17:0.28,lift=Math.tan(0.28);
+  var edge=[[0.45,0.10],[1,0.34],[0.90,0.62],[0.52,0.85]];      /* 半边叶缘：[宽度的比例, 长度的比例] */
+  var pos=[],idx=[];
+  for(var side=-1;side<=1;side+=2){
+    var b=pos.length/3;
+    pos.push(0,0,0, 0,0,1);                                     /* 中脉：柄、尖 */
+    for(var j=0;j<edge.length;j++)pos.push(side*edge[j][0]*w,lift*edge[j][0]*w,edge[j][1]);
+    for(var k=0;k<edge.length-1;k++)idx.push(b,b+2+k,b+3+k);
+    idx.push(b,b+2+edge.length-1,b+1);
+  }
+  var geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/* 堆的上空最低的枝干离地多高（世界单位；2026-12-06）：周树的树冠盖到堆的上空时，飘叶从枝干底下开始落，不从枝干里穿出来。
+   只看小岛上的那棵周树的木质网格；没有枝干盖着（小树的冠不到堆）返回 null——飘叶照旧从树冠的高度落 */
+function pileCanopyY(cx,cz,r){
+  var isl=getWorldIsland(),mini=isl&&isl._body&&isl._body.mini;
+  if(!mini||STAGE.treeX==null)return null;
+  var gy=(mini.position.y+mini.heightAt((cx-STAGE.x)/mini.scale,(cz-STAGE.z)/mini.scale))*mini.scale;
+  var best=Infinity,v=new THREE.Vector3();
+  treeGroup.children.forEach(function(grp){
+    var inner=grp.children[0];
+    if(!inner||!inner.isGroup||Math.hypot(inner.position.x-STAGE.treeX,inner.position.z-STAGE.treeZ)>1)return;
+    inner.updateWorldMatrix(true,true);
+    inner.children.forEach(function(m){
+      if(!m.isMesh||m.isInstancedMesh||!m.geometry||!m.geometry.attributes||!m.geometry.attributes.position)return;
+      var p=m.geometry.attributes.position;
+      for(var i=0;i<p.count;i++){
+        v.fromBufferAttribute(p,i).applyMatrix4(m.matrixWorld);
+        if(v.y>gy+45&&v.y<best&&Math.hypot(v.x-cx,v.z-cz)<r)best=v.y;   /* +45：堆顶（最高 19）以上才算枝干；比这还低的枝干脆不管 */
+      }
+    });
+  });
+  return best<Infinity?best-14:null;                 /* −14：叶子长 7–9，从枝干底下一点起落，不从枝干里出来 */
+}
 function buildLeafPile(list){
   removeLeafPile();
   if(!list||!list.length)return;
   var g=new THREE.Group();
   var s=_stageBody?_stageBody.scale:1;
-  var maxR=(STAGE.R0||300)*.90;
-  var size=Math.min(1,.55+list.length*.06);
-  var pileR=Math.min(.75*s*size,maxR*.16);
-  var pileH=.46*s*size;
-  /* 石环内部左前侧草坪：以岛心为基准，不再沿树向围栏外扇出 */
-  var px=STAGE.x-.50*(STAGE.R0||300);
-  var pz=STAGE.z+.12*(STAGE.R0||300);
-  var py=stageY(px,pz);
-  /* 深色丘体只负责填缝和承托，表层由真实叶片覆盖 */
-  _pileMoundGeo=new THREE.SphereGeometry(1,16,10);
-  var mound=new THREE.Mesh(_pileMoundGeo,new THREE.MeshStandardMaterial({
-    color:new THREE.Color(0x3b2514).convertSRGBToLinear(),roughness:1,
-    flatShading:true,side:THREE.DoubleSide}));
-  mound.position.set(px,py+pileH*.16,pz);
-  mound.scale.set(pileR*.98,pileH*.60,pileR*.90);
-  mound.rotation.y=Math.random()*Math.PI*2;
-  mound.castShadow=true;mound.receiveShadow=true;
-  mound.userData.pick={kind:'pile'};
-  pickMeshes.push(mound);g.add(mound);
-  /* 秋色叶盘：橙/黄/红/褐/少量青绿，按实例上色 */
-  var cols=[0x8e2b1f,0xb43b1e,0xd35a1f,0xe08a25,0xe6b23a,0xc9a24a,0x8a8a32,0x6f7f2f,0x7a4a24];
-  var n=Math.min(280,Math.max(80,list.length*7+60));
-  _pileLeafGeo=makeLeafGeometry();
-  var leafMat=new THREE.MeshStandardMaterial({
-    color:0xffffff,roughness:.88,metalness:0,side:THREE.DoubleSide,
-    emissive:new THREE.Color(0x1a0d05).convertSRGBToLinear(),emissiveIntensity:.06
+  var maxR=(STAGE.R0||300)*.585;                /* 石圈内壁在 0.6R：兜底，叶子不钻进石头（堆心离墙够远，平时用不上） */
+  var seed=20261201;list.forEach(function(x){seed=(seed+(x.id%1000003))|0});
+  var pc=[STAGE.x-PILE_X*(STAGE.R0||300),STAGE.z+PILE_Z*(STAGE.R0||300)];
+  var plan=planLeafPile({
+    count:list.length,rnd:mulberry32(seed),ground:stageY,
+    clamp:function(x,z){var p=stageClamp(x,z,maxR);return[p.x,p.z]},
+    centre:pc,                                      /* 石圈内左前侧：离心形田远一点（见 PILE_X） */
+    heart:{x:STAGE.x,z:STAGE.z,hw:2.6*s,hh:2.4*s},                    /* 心形田：散尾不拖上去 */
+    treeH:STAGE.treeH||170,airTop:pileCanopyY(pc[0],pc[1],48)
   });
-  var leaves=new THREE.InstancedMesh(_pileLeafGeo,leafMat,n);
-  leaves.frustumCulled=false;                  /* 实例分布远大于单片叶的包围球 */
-  leaves.castShadow=false;leaves.receiveShadow=true;   /* 丘体投影即可，避免单片叶投出孤立大黑影 */
-  var dummy=new THREE.Object3D();
-  var zAxis=new THREE.Vector3(0,0,1),nrm=new THREE.Vector3();
-  var quat=new THREE.Quaternion(),spin=new THREE.Quaternion(),col=new THREE.Color();
-  for(var i=0;i<n;i++){
-    var a=Math.random()*Math.PI*2,mode=Math.random();
-    var x,z,y,sc,rr,p;
-    if(mode<.82){                               /* 丘面：沿穹顶分层铺叶 */
-      var u=Math.sqrt(Math.random());
-      var dome=Math.pow(1-u*u,.65);
-      rr=pileR*u*.98;
-      p=stageClamp(px+Math.cos(a)*rr,pz+Math.sin(a)*rr*.92,maxR);
-      y=stageY(p.x,p.z)+pileH*(.12+.82*dome)+(Math.random()-.5)*1.6;
-      nrm.set(Math.cos(a)*u*.55,1,Math.sin(a)*u*.55);
-      sc=2.8+Math.random()*3.0;
-    }else if(mode<.96){                         /* 堆脚：散落在草坪上 */
-      rr=pileR*(.95+Math.random()*.85);
-      p=stageClamp(px+Math.cos(a)*rr,pz+Math.sin(a)*rr*.92,maxR);
-      y=stageY(p.x,p.z)+.8+Math.random()*1.8;
-      nrm.set((Math.random()-.5)*.25,1,(Math.random()-.5)*.25);
-      sc=3.0+Math.random()*3.0;
-    }else{                                      /* 少量斜插叶：补足轮廓 */
-      rr=pileR*(.55+Math.random()*.55);
-      p=stageClamp(px+Math.cos(a)*rr,pz+Math.sin(a)*rr*.92,maxR);
-      y=stageY(p.x,p.z)+pileH*(.16+Math.random()*.55);
-      nrm.set(Math.cos(a)*.5,.8,Math.sin(a)*.5);
-      sc=2.4+Math.random()*2.0;
+  var lin=function(c){return new THREE.Color(c).convertSRGBToLinear()};
+  var groundY=stageY(plan.shadow.x,plan.shadow.z);
+
+  /* —— 芯：只为填叶子之间的缝。比叶子壳缩进去一成，不露出来 —— */
+  _pileMoundGeo=new THREE.SphereGeometry(1,14,10);
+  var moundMat=new THREE.MeshStandardMaterial({color:lin(0x4a2818),roughness:1,metalness:0,flatShading:true});
+  plan.lobes.forEach(function(L){
+    var m=new THREE.Mesh(_pileMoundGeo,moundMat);
+    m.position.set(L.x,L.y,L.z);m.scale.set(L.rx,L.ry,L.rz);
+    m.castShadow=true;m.receiveShadow=true;
+    m.userData.pick={kind:'pile'};
+    pickMeshes.push(m);g.add(m);
+  });
+
+  /* —— 落地影：顺着草面的一圈淡影（顶点贴着地面高度走，草面有起伏也不会被埋），堆才不像浮在草上 —— */
+  var cv=document.createElement('canvas');cv.width=cv.height=128;
+  var cx=cv.getContext('2d'),gr=cx.createRadialGradient(64,64,6,64,64,62);
+  gr.addColorStop(0,'rgba(0,0,0,.5)');gr.addColorStop(.55,'rgba(0,0,0,.26)');gr.addColorStop(1,'rgba(0,0,0,0)');
+  cx.fillStyle=gr;cx.fillRect(0,0,128,128);
+  _pileShadowTex=new THREE.CanvasTexture(cv);
+  _pileShadowGeo=new THREE.PlaneGeometry(1,1,10,10);
+  _pileShadowGeo.rotateX(-Math.PI/2);
+  var sp=_pileShadowGeo.attributes.position,sh0=plan.shadow;
+  for(var vi=0;vi<sp.count;vi++){
+    var wx=sh0.x+sp.getX(vi)*sh0.w,wz=sh0.z+sp.getZ(vi)*sh0.d;
+    sp.setXYZ(vi,wx,stageY(wx,wz)+0.7,wz);
+  }
+  _pileShadowGeo.computeVertexNormals();
+  var shadow=new THREE.Mesh(_pileShadowGeo,new THREE.MeshBasicMaterial({map:_pileShadowTex,transparent:true,depthWrite:false,opacity:.8}));
+  shadow.renderOrder=1;g.add(shadow);
+
+  /* —— 叶子：两种叶形各一个实例网格 —— */
+  _pileLeafGeo=makePileLeafGeometry(false);
+  _pileLeafGeo2=makePileLeafGeometry(true);
+  var leafMat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.9,metalness:0,side:THREE.DoubleSide,flatShading:true,
+    emissive:lin(0x1a0d05),emissiveIntensity:.05});
+  var dm=new THREE.Object3D(),m4=new THREE.Matrix4(),col=new THREE.Color();
+  plan.leaves.forEach(function(arr,k){
+    var mesh=new THREE.InstancedMesh(k?_pileLeafGeo2:_pileLeafGeo,leafMat,Math.max(1,arr.length));
+    arr.forEach(function(it,i){
+      /* m 是列主序的 3×3（x = 叶子的右，y = 上，z = 叶尖） */
+      m4.set(it.m[0],it.m[3],it.m[6],0, it.m[1],it.m[4],it.m[7],0, it.m[2],it.m[5],it.m[8],0, 0,0,0,1);
+      dm.position.set(it.x,it.y,it.z);dm.quaternion.setFromRotationMatrix(m4);dm.scale.setScalar(it.s);dm.updateMatrix();
+      mesh.setMatrixAt(i,dm.matrix);
+      mesh.setColorAt(i,col.setHex(it.col).convertSRGBToLinear().multiplyScalar(it.b));
+    });
+    mesh.count=arr.length;
+    mesh.instanceMatrix.needsUpdate=true;
+    if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
+    mesh.frustumCulled=false;                 /* 实例摊得比单片叶的包围球大得多 */
+    mesh.castShadow=false;mesh.receiveShadow=true;   /* 芯投影就够了：单片叶投出去是一片片孤立的黑影 */
+    mesh.userData.pick={kind:'pile'};
+    pickMeshes.push(mesh);g.add(mesh);
+  });
+
+  /* —— 飘叶：从周树的树冠上转着、晃着落下来，落进堆里缩没；歇一会儿再落（每帧由岛体的 loop 带着走） —— */
+  var air=plan.air,AIR=air.length;
+  _pileAir=new THREE.InstancedMesh(_pileLeafGeo2,leafMat,Math.max(1,AIR));
+  _pileAir.frustumCulled=false;
+  air.forEach(function(L,i){_pileAir.setColorAt(i,lin(L.col))});
+  if(_pileAir.instanceColor)_pileAir.instanceColor.needsUpdate=true;
+  _pileAir.userData.pick={kind:'pile'};
+  pickMeshes.push(_pileAir);g.add(_pileAir);
+  var stepAir=function(t){
+    for(var i=0;i<AIR;i++){
+      var P=airLeafPose(air[i],t,groundY,plan.H);
+      dm.position.set(P.p[0],P.p[1],P.p[2]);dm.rotation.set(P.r[0],P.r[1],P.r[2]);dm.scale.setScalar(P.s);
+      dm.updateMatrix();_pileAir.setMatrixAt(i,dm.matrix);
     }
-    nrm.normalize();
-    quat.setFromUnitVectors(zAxis,nrm);
-    spin.setFromAxisAngle(zAxis,Math.random()*Math.PI*2);
-    quat.multiply(spin);
-    dummy.position.set(p.x,y,p.z);
-    dummy.quaternion.copy(quat);
-    dummy.scale.setScalar(sc);
-    dummy.updateMatrix();
-    leaves.setMatrixAt(i,dummy.matrix);
-    col.set(cols[Math.floor(Math.random()*cols.length)]).convertSRGBToLinear();
-    leaves.setColorAt(i,col);
-  }
-  leaves.instanceMatrix.needsUpdate=true;
-  if(leaves.instanceColor)leaves.instanceColor.needsUpdate=true;
-  leaves.userData.pick={kind:'pile'};
-  pickMeshes.push(leaves);g.add(leaves);
-  /* 几片悬在堆上方的落叶：对应参考图里正在飘落的叶子 */
-  var airMat=leafMat.clone();
-  airMat.emissive=new THREE.Color(0x3a1c08).convertSRGBToLinear();
-  airMat.emissiveIntensity=.45;
-  var air=new THREE.InstancedMesh(_pileLeafGeo,airMat,4);
-  air.frustumCulled=false;
-  air.castShadow=false;air.receiveShadow=false;
-  for(var k=0;k<4;k++){
-    var aa=Math.random()*Math.PI*2;
-    var ar=pileR*(.75+Math.random()*.8);
-    nrm.set((Math.random()-.5)*1.2,.25+Math.random()*.75,(Math.random()-.5)*1.2).normalize();
-    quat.setFromUnitVectors(zAxis,nrm);
-    spin.setFromAxisAngle(zAxis,Math.random()*Math.PI*2);
-    quat.multiply(spin);
-    dummy.position.set(px+Math.cos(aa)*ar,py+pileH*(1.15+Math.random()*.75),pz+Math.sin(aa)*ar*.9);
-    dummy.quaternion.copy(quat);
-    dummy.scale.setScalar(2.0+Math.random()*1.4);
-    dummy.updateMatrix();
-    air.setMatrixAt(k,dummy.matrix);
-    col.set(cols[Math.floor(Math.random()*6)]).convertSRGBToLinear();
-    air.setColorAt(k,col);
-  }
-  air.instanceMatrix.needsUpdate=true;
-  if(air.instanceColor)air.instanceColor.needsUpdate=true;
-  air.userData.pick={kind:'pile'};
-  pickMeshes.push(air);g.add(air);
+    _pileAir.instanceMatrix.needsUpdate=true;
+  };
+  stepAir(0);
+  _pileUnstep=addIslandTicker(stepAir);
+
   scene.add(g);_pileGroup=g;
 }
 function removeLeafPile(){
@@ -799,7 +1069,11 @@ function removeLeafPile(){
   });
   scene.remove(_pileGroup);_pileGroup=null;
   if(_pileLeafGeo){_pileLeafGeo.dispose();_pileLeafGeo=null}
+  if(_pileLeafGeo2){_pileLeafGeo2.dispose();_pileLeafGeo2=null}
   if(_pileMoundGeo){_pileMoundGeo.dispose();_pileMoundGeo=null}
+  if(_pileShadowGeo){_pileShadowGeo.dispose();_pileShadowGeo=null}
+  if(_pileShadowTex){_pileShadowTex.dispose();_pileShadowTex=null}
+  if(_pileUnstep){_pileUnstep();_pileUnstep=null}
 }
 
 /* ---------- 落叶堆常驻：按真实今天的历史欠账构建，离开今日不销毁 ---------- */
@@ -833,12 +1107,49 @@ function scheduleLeafPileRefresh(){
 }
 store.on('data',function(){registerPilePicks();scheduleLeafPileRefresh()});
 
+/* 今日卡原地改名（2026-12-04）：状态记在模块里，页面因执行区/计时/同步重渲染时
+   按草稿把输入框重开——原先输入框被重渲染拆掉，改名就丢了（用户：成功率不高）。 */
+var _renameSt=null;   /* {id,draft} */
+function todayRenameEditor(card,n,resume){
+  var nameEl=card.querySelector('.td-name');
+  if(!nameEl)return false;
+  if(nameEl.querySelector('input'))return true;
+  var draft=_renameSt?_renameSt.draft:n.title;
+  nameEl.classList.add('editing');
+  inlineEdit(nameEl,draft,function(v){
+    var t=(v||'').trim();
+    _renameSt=null;
+    if(t&&t!==n.title){
+      tryWrite(function(){
+        if(n.lvl==='temp')updateTemp(n.id,{title:t});
+        else renameNode(n,t);
+      });
+    }
+    enterToday();
+  },{className:'td-name-edit',caretEnd:!!resume,
+    onInput:function(v){if(_renameSt)_renameSt.draft=v},
+    onClose:function(){_renameSt=null}});
+  return true;
+}
+function beginTodayRename(card,n){
+  _renameSt={id:n.id,draft:n.title};
+  todayRenameEditor(card,n,false);
+}
+function resumeTodayRename(){
+  if(!_renameSt)return;
+  var card=document.querySelector('#viewToday .td-task[data-nid="'+_renameSt.id+'"]');
+  if(!card)return;
+  var n=nodeAnyById(_renameSt.id);
+  if(!n)return;
+  todayRenameEditor(card,n,true);
+}
 export function enterToday(){
   var el=document.getElementById('viewToday');
   if(!el)return;
   viewsMark();
   injectCSS();
   if(!_execRestored){execRestore();_execRestored=true}  /* 首次进今日页恢复执行状态 */
+  execDropStale();                                    /* 隔天清：之前留下的执行记录不续算（2026-12-01） */
   var t0=today();
   var vd=viewDay()||t0.d;               /* 日视角：默认真今天（05.4） */
   /* 交互优化：同一日重渲染（完成/台账变更）保持清单滚动位置；切日则回顶 */
@@ -852,7 +1163,11 @@ export function enterToday(){
   var isTd=vd===t0.d;
   _histRO=vd<t0.d;                     /* 历史日视角：只读（R28/R33）；执行区不渲染但状态保留（05.6 v10） */
   ensureStageRock();                    /* 小岛常驻：世界岛不再隐藏，两岛同处一片天空 */
-  if(!todayMounted()){_savedRoot=data.root;setTodayMounted(true)}
+  if(!todayMounted()){
+    var cur=data.root;
+    _savedRootId=(cur&&cur.id!=null&&!(cur._virtual||cur._virtualRoot))?cur.id:null;
+    setTodayMounted(true);
+  }
   var vroot=buildWeekVTree(t0,vw);
   data.root=vroot;
   var treeH=weekTreeHeight(vroot);
@@ -871,7 +1186,7 @@ export function enterToday(){
   var todayLs=q.dayItems(allTreeRoots(),vd,data.temps);
   var maxOrder=0;
   todayLs.forEach(function(l){if(l.order!=null&&l.order>maxOrder)maxOrder=l.order});
-  todayLs.forEach(function(l){if(l.order==null)l.order=++maxOrder});
+  ensureOrder(todayLs.filter(function(l){return l.order==null}).map(function(l){return [l,++maxOrder]}));
   todayLs.sort(function(a,b){return(a.order||0)-(b.order||0)});
   var undone=todayLs.filter(function(l){return l.progress<1});
   var done=todayLs.filter(function(l){return l.progress>=1});
@@ -880,6 +1195,7 @@ export function enterToday(){
   var pct=totalH>0?Math.round(doneH/totalH*100):0;      /* 工时加权（05.5） */
   var dayCap=dayCapOf(data.caps,vd);
   var h='<div class="tp">';
+  h+='<div class="tp-grip" id="tpGrip" title="拖动调整任务区高度 · 双击恢复默认"><i></i></div>';
   h+='<div class="tp-head"><div>';
   h+='<div class="tp-date">'+dayLabel(vd).split(' ')[0]+' '+(+vd.slice(8))+
     (isTd?'<span class="tp-chip-today">今天</span>':'<span class="tp-chip-m">'+(+vd.slice(5,7))+'月</span>')+'</div>';
@@ -911,11 +1227,18 @@ export function enterToday(){
   h+='<div class="tp-days" id="tpDays"></div>';
   if(!_histRO)h+='<div id="execZone"></div>';   /* 05.6/R33：仅非历史日渲染执行区 */
   el.innerHTML=h;
-  if(_scrollKeep){var _nb=el.querySelector('.tp-body');if(_nb)_nb.scrollTop=_scrollKeep}
+  applyTpSheetH(el.querySelector('.tp'));
+  var _gg=el.querySelector('.tp-grip');
+  if(_gg){_gg.addEventListener('pointerdown',tpGripDown);_gg.addEventListener('dblclick',tpGripDbl)}
+  var _nb=el.querySelector('.tp-body');
+  if(_scrollTopNext){_scrollTopNext=false;if(_nb)_nb.scrollTop=0}
+  else if(_scrollKeep&&_nb)_nb.scrollTop=_scrollKeep;
   bindGovBadges(el);
   bindToday();
+  tpWatch(el);
   execRender();
   renderDayStrip(vd,vw,t0);
+  resumeTodayRename();
 }
 export function leaveToday(){
   /* 执行区状态保留（05.6 v10）——切视图不清空，计时以 startedAt 续算。
@@ -924,8 +1247,8 @@ export function leaveToday(){
   var wi2=getWorldIsland();
   if(todayMounted()){
     setTodayMounted(false);
-    data.root=_savedRoot;
-    _savedRoot=null;
+    data.root=restoreRealRoot(_savedRootId);
+    _savedRootId=null;
     rebuild();
     refreshLeafPile();
     if(wi2&&wi2.boundingBox){
@@ -936,9 +1259,21 @@ export function leaveToday(){
         c.sphGoal.r=clamp(R*2.05,700,2600);
         c.startCamEase(2200);
       });
-      try{setEnvFocus(wi2.boundingBox.cx,120,wi2.boundingBox.cz,R*1.25)}catch(e){}
+      try{focusWorldEnv()}catch(e){}
     }
   }
+}
+
+/* 离开今日页：按 id 找回那棵树的**现**对象（同步/导入会换对象，id 不变）。
+   找不到（树在停留期间被删除或归档）就退回当前仍然有效的 data.root，
+   再不行交给 world 重新解析激活树。返回的一定是 trees 里的活树，或者 null。 */
+function restoreRealRoot(id){
+  var trees=getTrees();
+  var t=id!=null?trees.find(function(x){return x.id===id}):null;
+  if(t)return t;
+  if(data.root&&trees.indexOf(data.root)>=0)return data.root;
+  resolveActive();
+  return data.root;
 }
 
 /* ---------- 底部日条（05.4：与周规划 7 泡泡同源同款） ----------
@@ -1017,11 +1352,14 @@ function taskCard(l){
   var p=done?100:(subs.length?Math.round(doneSubs/subs.length*100):0);
   var hasSubs=subs.length>0;
   var executing=!!execFind(l.id);
-  /* R109/R110 硬锁状态：依赖/外部前置未满足 → 灰化+状态列 */
+  var canEdit=!_histRO&&!done;
+  /* 前置提示（R109/R110/R112，提示不拦截——2026-12-01 对齐规则书）：卡上写明还差几项，悬停看全，
+     点环时弹确认，确认后仍可完成。原先是硬锁：卡整张压暗到 55%，一行提示又长又截断，点环只报第一条 */
   var blockers=done?[]:completionBlockers(l);
   var locked=blockers.length>0;
-  var lockHtml=locked?' <span class="lock-flag" style="color:var(--lx-warn,#D9A13E);font-size:10px">🔒 '+
-    blockers.map(function(b){return escHtml(b.message)}).join('；')+'</span>':'';
+  var nDep=blockers.filter(function(b){return b.kind==='dep'}).length,nExt=blockers.length-nDep;
+  var lockTxt=(nDep?'等 '+nDep+' 项前置':'')+(nDep&&nExt?' · ':'')+(nExt?'等外部前置':'');
+  var lockHtml=locked?' <span class="lock-flag" title="'+escHtml(blockers.map(function(b){return b.message}).join('\n'))+'">🔒 '+lockTxt+'</span>':'';
   var sub;
   if(l.lvl==='temp'){
     sub='<span class="temp-tag" title="临时任务（全局日程池）">程</span>';
@@ -1041,26 +1379,29 @@ function taskCard(l){
     +(l.extWaitDue?(String(l.extWaitDue)<t0.d?' · 已超预计返回 '+l.extWaitDue:' · 预计 '+l.extWaitDue+' 返回'):'');
   var extBtn=(!done&&l.extWait&&l.extWaitState!=='resolved')?
     '<span class="ext-resolve" data-ext="'+l.id+'" title="'+extTip+'" style="cursor:default;font-size:10px;color:var(--lx-ok,#4CC38A);padding:2px 6px;border:1px solid var(--lx-ok,#4CC38A);border-radius:5px">✓已到货</span>':'';
-  return '<div class="td-task'+(done?' done':'')+(executing?' executing':'')+(locked?' dep-locked':'')+'" data-nid="'+l.id+'"'+
-    (done?'':' data-rise style="--i:'+(_cardSeq++)+';--rise-base:60ms"')+
-    (locked?' style="opacity:.55"':'')+'>'+
-    '<span class="ring'+(done?' done':(locked?' zero':(p===0?' zero':'')))+'" style="--p:'+(locked?0:p)+'%" data-act="done"'+(locked?' data-locked="1"':'')+'></span>'+
-    '<div style="flex:1;min-width:0"><span class="td-name" title="'+escHtml(l.title)+'">'+escHtml(l.title)+'</span>'+
-    pb+dueBadge+extBtn+'<span class="td-sub">'+sub+lockHtml+'</span></div>'+
-    (l.makeup?'<span class="mk-tag" title="补点 '+l.makeup+'">补 '+l.makeup.slice(5)+'</span>':'')+
-    '<span class="hrs num">'+Math.round(l.hours||0)+'h</span>'+
-    (!_histRO&&!done?'<span class="td-del" data-del="'+l.id+'" data-temp="'+(l.lvl==='temp'?1:0)+'" title="'+(l.lvl==='temp'?'删除临时任务':'移出今日排期')+'">×</span>':'')+
-    '</div>'+
-    (hasSubs||!done&&!_histRO?'<div class="sub-chips">'+
+  var plus='<span class="sub-plus" data-nid="'+l.id+'" title="添加子项">\uff0b</span>';
+  /* 子项行（卡内第二行）：有子项才有。原先没有子项的卡也出一行、里面只有一个「＋」——
+     而且卡片的 </div> 早关了一行，这一行掉在卡片外面（2026-12-01 修） */
+  var chips=hasSubs?'<div class="sub-chips">'+
       subs.map(function(s,i){
         return '<span class="sub-chip'+(s.done?' done':'')+'" data-si="'+i+'" data-nid="'+l.id+'">'+
           '<button class="sub-ck'+(s.done?' on':'')+'" data-sub="'+l.id+'|'+i+'" title="'+(s.done?'取消':'完成')+'">\u2713</button>'+
           '<span class="sub-cn" title="'+escHtml(s.t)+'" data-edit="'+l.id+'|'+i+'">'+escHtml(s.t)+'</span>'+
           (!_histRO?'<span class="sub-dl" data-sd="'+l.id+'|'+i+'" title="删除">×</span>':'')+
           '</span>';
-      }).join('')+
-      (!_histRO&&!done?'<span class="sub-plus" data-nid="'+l.id+'" title="添加子项">\uff0b</span>':'')+
-      '</div>':'');
+      }).join('')+(canEdit?plus:'')+'</div>':'';
+  /* 主行：环 · 标题和角标 / 副标题 · 补点角标 · 工时 · ＋（没有子项行时放这儿）· × */
+  return '<div class="td-task'+(done?' done':'')+(executing?' executing':'')+(locked?' dep-locked':'')+'" data-nid="'+l.id+'"'+
+    (done?'':' data-rise style="--i:'+(_cardSeq++)+';--rise-base:60ms"')+'>'+
+    '<span class="ring'+(done?' done':(p===0?' zero':''))+'" style="--p:'+p+'%" data-act="done"'+(locked?' data-locked="1"':'')+'></span>'+
+    '<div class="td-main"><div class="td-line"><span class="td-name" title="'+escHtml(l.title)+'">'+escHtml(l.title)+'</span>'+
+      pb+dueBadge+extBtn+'</div><span class="td-sub">'+sub+lockHtml+'</span></div>'+
+    (l.makeup?'<span class="mk-tag" title="补点 '+l.makeup+'">补 '+l.makeup.slice(5)+'</span>':'')+
+    '<span class="hrs num">'+Math.round(l.hours||0)+'h</span>'+
+    (canEdit&&!hasSubs?plus:'')+
+    (canEdit?'<span class="td-del" data-del="'+l.id+'" data-temp="'+(l.lvl==='temp'?1:0)+'" title="'+(l.lvl==='temp'?'删除临时任务':'移出今日排期')+'">×</span>':'')+
+    chips+
+    '</div>';
 }
 
 /* ---------- 交互 ---------- */
@@ -1080,8 +1421,9 @@ function nodeAnyById(id){
   if(n)return n;
   return tempAnyById(data.temps,id);
 }
-/* 完成/撤回写入（R28+R98 完成动词路由）：探针→落定；增量/交付→勾选；撤回=仅"今天完成的"可撤 */
-function writeDone(n,val){
+/* 完成/撤回写入（R28+R98 完成动词路由）：探针→落定；增量/交付→勾选；撤回=仅"今天完成的"可撤。
+   force：前置没满足、用户已在确认框里点了「仍然完成」——带它放行（R109/R110 提示不拦截） */
+function writeDone(n,val,force){
   /* R98 completeOf 路由——视图零 kind 特判的例外：探针需开表单，先行拦截 */
   if(val&&n.kind==='probe'&&!(n.probe&&n.probe.settled)){govSettle(n);return false}
   if(n.kind==='increment'&&val&&!n.progress){
@@ -1091,16 +1433,34 @@ function writeDone(n,val){
     },600);
   }
   if(!val){
-    var todayStart=new Date();todayStart.setHours(0,0,0,0);
-    if(!n.completedAt||n.completedAt<todayStart.getTime()){
+    /* R28 撤回边界与清算同界（05:00，模块 14）："今天"＝本应用日，不再按 00:00 算 */
+    if(!canWithdraw(n.completedAt)){
       notify.toast('仅限今天完成的任务可点环撤回（R28）');
       return false;
     }
   }
-  completeOf(n,val);   /* R98：task/increment=勾选；probe 走落定；milestone 拒绝 */
-  return true;
+  /* 规则拒绝的写操作要变成提示，而不是让异常从点击处理器里飞出去：
+     终态分支只读（R106）等走这里。前置没满足的不再走到这儿——requestDone 先看过一遍 */
+  return tryWrite(function(){completeOf(n,val,force?{force:true}:undefined)});   /* R98：task/increment=勾选；probe 走落定；milestone 拒绝 */
 }
-/* 完成编排（T16/T9c/T9g）：金色粒子 → 移出执行区 → 重渲染（顺序不可倒） */
+/* 规则拒绝的写操作统一提示并返回 false；成功返回 true。 */
+function tryWrite(fn){
+  try{fn();return true}
+  catch(e){notify.toast((e&&e.message)||String(e));return false}
+}
+/* 完成（R98 + R109/R110 提示不拦截，2026-12-01）：前置没满足的先弹确认、把还差什么列全，确认以后带 force 放行。
+   原先是硬锁：点环只报第一条前置，任务怎么都勾不了——和规则书对不上（AI-DOC/2 的 A1 待对齐项） */
+function requestDone(n,host){
+  var blockers=completionBlockers(n);
+  if(!blockers.length){if(writeDone(n,true))completeWithRitual(host,n.id);return}
+  askConfirm({title:'前置还没完成',ok:'仍然完成',cancel:'先不做',
+    body:'「'+n.title+'」还等着：\n· '+blockers.map(function(b){return b.message}).join('\n· ')+
+      '\n\n确认后仍可完成，前置照旧记着。',
+    onOk:function(){if(writeDone(n,true,true))completeWithRitual(host,n.id)}});
+}
+/* 完成编排（T16/T9c/T9g）：金色粒子 → 移出执行区 → 重渲染（顺序不可倒）。
+   完成后的 toast 带「撤销」（2026-12-01）：原先卡片直接沉进默认折叠的已完成组，Ctrl+Z 又不响应，
+   点错了要展开组、找到卡、再点环才撤得回 */
 function completeWithRitual(ritualHost,nodeId){
   viewsMark();                                /* 仪式期间挡住订阅重渲染 */
   if(ritualHost)ripeRitual(ritualHost);
@@ -1108,6 +1468,11 @@ function completeWithRitual(ritualHost,nodeId){
     execRemove(nodeId);
     enterToday();
   },460);
+  var n=nodeAnyById(nodeId);
+  if(n)notify.toast('✓ 已完成「'+(n.title.length>22?n.title.slice(0,22)+'…':n.title)+'」',6500,{label:'撤销',onClick:function(){
+    var cur=nodeAnyById(nodeId);
+    if(cur&&writeDone(cur,false))enterToday();            /* R28：只限今天完成的可撤 */
+  }});
 }
 var sortDrag=null;
 function bindToday(){
@@ -1129,6 +1494,7 @@ function bindToday(){
         if(l.order!=null&&l.order<minO)minO=l.order});
       addTemp({title:nm,hours:hh,assignD:vd,assignW:weekKeyOf(parse(vd)),order:minO-1});   /* 可撤销（R34） */
       if(!(hh>0))notify.toast('临时任务未填工时——按 0h 计（R26）');
+      _scrollTopNext=true;                      /* 新卡排在最上面：滚过去让它看得见（2026-12-01） */
       enterToday();
     });
   };
@@ -1142,29 +1508,21 @@ function bindToday(){
       var w=el.querySelector('.done-wrap');if(w)w.classList.toggle('open',_doneOpen);
     };
   });
-  /* 完成/取消：完成走「熟柿仪式」（环充能+果粒迸发）后延迟重渲染；
-     取消即时重渲染；历史日一律只读（R28/R33） */
+  /* 完成/撤回：完成走「熟柿仪式」（环充能+果粒迸发）后延迟重渲染；
+     取消即时重渲染；历史日一律只读（R28/R33）。
+     前置没满足的（data-locked）：弹确认，确认后仍可完成（R109/R110 提示不拦截，2026-12-01；原先是 toast 拦死） */
   el.querySelectorAll('[data-act="done"]').forEach(function(ck){
     ck.onclick=function(e){
       e.stopPropagation();
-      /* R109/R110 硬锁：locked 环点击 → toast 拦截，不开完成 */
-      if(ck.dataset.locked){
-        var lc=ck.closest('.td-task');
-        var ln=lc?nodeAnyById(+lc.dataset.nid):null;
-        if(ln){
-          var bs=completionBlockers(ln);
-          notify.toast(bs.length?bs[0].message:'🔒 等前置完成');
-        }
-        return;
-      }
       var card=ck.closest('.td-task');
       var n=nodeAnyById(+card.dataset.nid);
       if(!n)return;
       if(_histRO){notify.toast('历史日视角只读（R33）');return}
-      var toDone=n.progress<1;
-      if(!writeDone(n,toDone))return;
-      if(toDone)completeWithRitual(card,n.id);
-      else enterToday();
+      if(n.progress>=1){                       /* 已完成的：点环 = 撤回（R28 只限今天完成的） */
+        if(writeDone(n,false))enterToday();
+        return;
+      }
+      requestDone(n,card);
     };
   });
   /* R110 外部前置触发按钮 */
@@ -1173,16 +1531,29 @@ function bindToday(){
       e.stopPropagation();
       var n=nodeAnyById(+btn.dataset.ext);
       if(!n)return;
-      resolveExtWait(n);
+      if(!tryWrite(function(){resolveExtWait(n)}))return;
       notify.toast('✓ 外部前置已触发——依赖链解锁');
       enterToday();
     };
+  });
+  /* 右键任务卡：改名（2026-12-04，用户：今日页面右键任务块也要能够改名）。
+     历史日只读；改名走 renameNode（树任务）/ updateTemp（临时任务），失败（R106 终态）由 tryWrite 提示 */
+  el.querySelectorAll('.td-task').forEach(function(card){
+    card.addEventListener('contextmenu',function(e){
+      if(_histRO){e.preventDefault();notify.toast('历史日视角只读（R33）');return}
+      var n=nodeAnyById(+card.dataset.nid);
+      if(!n)return;
+      e.preventDefault();e.stopPropagation();
+      govMenuAt(e.clientX,e.clientY,[{label:'✎ 改名',hint:'',fn:function(){
+        beginTodayRename(card,n);
+      }}],n.title);
+    });
   });
   /* 执行区：点击任务卡主体（非环非按钮）= 开始执行（05.6 T9a） */
   el.querySelectorAll('.td-task').forEach(function(card){
     card.addEventListener('click',function(e){
       if(_histRO)return;
-      if(e.target.closest('[data-act],.sub-plus,.sub-ck,.sub-chip,.sub-dl,.sub-edit'))return;
+      if(e.target.closest('[data-act],.sub-plus,.sub-ck,.sub-chip,.sub-dl,.sub-edit,.td-name-edit'))return;
       var n=nodeAnyById(+card.dataset.nid);
       if(!n||n.progress>=1)return;
       execAdd(n.id);
@@ -1194,31 +1565,27 @@ function bindToday(){
       e.stopPropagation();
       var n=nodeAnyById(+sp.dataset.nid);
       if(n){
-        n.checklist=n.checklist||[];
-        n.checklist.push({t:'新子项',done:false});
-        touch();
+        tryWrite(function(){addChecklistItem(n,'新子项')});
       }
       enterToday();
     };
   });
-  /* ── 任务卡删除（临时=直接删 / 树任务=移出排期）── */
+  /* ── 任务卡删除（临时=直接删 / 树任务=移出排期）：页面自己的确认框，原先是浏览器原生 confirm（2026-12-01）── */
   el.querySelectorAll('.td-del').forEach(function(dl){
     dl.onclick=function(e){
       e.stopPropagation();
       var id=+dl.dataset.del;
       var isTemp=dl.dataset.temp==='1';
-      if(isTemp){
-        if(!confirm('删除此临时任务？'))return;
-        removeTemp(id);                     /* 可撤销（R34） */
-        execRemove(id);
-      }else{
-        var n=nodeAnyById(id);
-        if(!n)return;
-        if(!confirm('将「'+n.title+'」移出今日排期？（任务保留在树中，可在周规划重新排期）'))return;
-        updateTask(n,{assignD:null});
-        execRemove(id);
-      }
-      enterToday();
+      var n=nodeAnyById(id);
+      if(!n)return;
+      if(isTemp)askConfirm({title:'删除这个临时任务？',body:'「'+n.title+'」会从日程池里删掉。',ok:'删除',
+        onOk:function(){removeTemp(id);execRemove(id);enterToday()}});         /* 可撤销（R34） */
+      else askConfirm({title:'移出今日排期？',body:'「'+n.title+'」保留在树中，可以在周规划里重新排期。',ok:'移出',
+        onOk:function(){
+          if(!tryWrite(function(){updateTask(n,{assignD:null})}))return;
+          execRemove(id);
+          enterToday();
+        }});
     };
   });
   /* ── 子项删除（hover ×，直接删）── */
@@ -1227,8 +1594,8 @@ function bindToday(){
       e.stopPropagation();
       var p=sd.dataset.sd.split('|');
       var n=nodeAnyById(+p[0]);
-      if(n&&n.checklist)n.checklist.splice(+p[1],1);
-      touch();enterToday();
+      if(n)tryWrite(function(){removeChecklistItem(n,+p[1])});
+      enterToday();
     };
   });
   /* ── 子项双击改名（原位输入框）── */
@@ -1250,8 +1617,7 @@ function bindToday(){
       function fin(v){
         inp.remove();cn.style.display='';
         if(v&&v!==old){
-          n.checklist[+p[1]].t=v;
-          touch();
+          tryWrite(function(){renameChecklistItem(n,+p[1],v)});
         }
         enterToday();
       }
@@ -1272,11 +1638,9 @@ function bindToday(){
       var nid=+p[0],si=+p[1];
       var n=nodeAnyById(nid);
       if(!n||!n.checklist||!n.checklist[si])return;
-      n.checklist[si].done=!n.checklist[si].done;
+      if(!tryWrite(function(){toggleChecklistItem(n,si)}))return;
       var all=n.checklist.every(function(s){return s.done});
-      if(all&&n.progress<1){
-        if(writeDone(n,true))completeWithRitual(mr.closest('.td-task'),n.id);
-      }else touch();
+      if(all&&n.progress<1)requestDone(n,mr.closest('.td-task'));   /* 粒子先于移出；前置没满足的先确认 */
       enterToday();
     };
   });
@@ -1285,7 +1649,7 @@ function bindToday(){
     card.addEventListener('pointerdown',function(e){
       if(e.button!==0)return;
       if(_histRO)return;
-      if(e.target.closest('[data-act],.sub-plus,.sub-ck,.sub-chip,.sub-dl,.sub-edit,.td-del'))return;
+      if(e.target.closest('[data-act],.sub-plus,.sub-ck,.sub-chip,.sub-dl,.sub-edit,.td-del,.td-name-edit'))return;
       sortDrag={card:card,moved:false,px0:e.clientX,py0:e.clientY};
       window.addEventListener('pointermove',sortMove);
       window.addEventListener('pointerup',sortUp);
@@ -1301,45 +1665,73 @@ function sortMove(e){
     sortDrag.mids=sortDrag.cards.map(function(c){
       var r=c.getBoundingClientRect();return r.top+r.height/2});
     sortDrag.h=sortDrag.card.getBoundingClientRect().height+6;
+    /* 两列（竖屏、抽屉够宽）：落点要看指针在这一行里左半还是右半，反馈也改成竖线 */
+    sortDrag.twoCol=isPortrait()&&matchMedia('(min-width: 900px)').matches;
+    sortDrag.xs=sortDrag.cards.map(function(c){
+      var r=c.getBoundingClientRect();return r.left+r.width/2});
     sortDrag.cards.forEach(function(c){
       if(c!==sortDrag.card)c.style.transition='transform .08s ease'});
   }
   if(!sortDrag.moved)return;
   sortDrag.card.style.opacity=.4;
-  /* 落点（与 sortUp 同口径：首个基准中点在指针之下的卡） */
-  var ti=sortDrag.cards.length;
-  for(var i=0;i<sortDrag.cards.length;i++){
-    if(sortDrag.cards[i]===sortDrag.card)continue;
-    if(e.clientY<sortDrag.mids[i]){ti=i;break}
-  }
+  /* 落点（与 sortUp 同口径） */
+  var ti=sortDropIdx(sortDrag,e.clientX,e.clientY);
   var di=sortDrag.cards.indexOf(sortDrag.card);
-  sortDrag.cards.forEach(function(c,i){
+  if(!sortDrag.twoCol)sortDrag.cards.forEach(function(c,i){     /* 两列时卡片让不动位，只画竖线 */
     if(c===sortDrag.card)return;
     var y=0;
     if(di<ti&&i>di&&i<ti)y=-sortDrag.h;
     else if(di>ti&&i>=ti&&i<di)y=sortDrag.h;
     c.style.transform=y?'translateY('+y+'px)':'';
   });
-  /* 插入位间隙线 */
+  /* 插入位间隙线：单列是横线；两列是在目标卡左沿（末尾时是末卡右沿）的一根竖线 */
   var body=document.querySelector('#viewToday .tp-body');
   if(body){
     var line=document.getElementById('dropLine');
     if(!line){line=document.createElement('div');line.id='dropLine';body.appendChild(line)}
     var ref=(ti<sortDrag.cards.length)?sortDrag.cards[ti]:sortDrag.cards[sortDrag.cards.length-1];
     var rr=ref.getBoundingClientRect(),br=body.getBoundingClientRect();
-    var topPx=(ti<sortDrag.cards.length?rr.top-3:rr.bottom+3)-br.top+body.scrollTop;
-    line.style.top=topPx+'px';
+    if(sortDrag.twoCol){
+      line.classList.add('v');
+      line.style.left=((ti<sortDrag.cards.length?rr.left-6:rr.right+4)-br.left+body.scrollLeft)+'px';
+      line.style.top=(rr.top-br.top+body.scrollTop)+'px';
+      line.style.height=rr.height+'px';
+    }else{
+      line.classList.remove('v');
+      line.style.height='';
+      var topPx=(ti<sortDrag.cards.length?rr.top-3:rr.bottom+3)-br.top+body.scrollTop;
+      line.style.top=topPx+'px';
+    }
   }
+}
+/* 落点索引（让位反馈和落点同一口径）：首个基准中点在指针之下的卡；两列时再按指针横坐标定在这一行的哪张卡前 */
+function sortDropIdx(d,x,y){
+  var n=d.cards.length,ti=n;
+  for(var i=0;i<n;i++){
+    if(d.cards[i]===d.card)continue;
+    if(y<d.mids[i]){ti=i;break}
+  }
+  if(d.twoCol&&ti<n){
+    var j=ti;                                   /* 这一行里指针左边最后一张卡（下一张中点相同才算同一行；被拖的那张跳过） */
+    for(var k=ti+1;k<n&&Math.abs(d.mids[k]-d.mids[ti])<2;k++){
+      if(d.cards[k]===d.card)continue;
+      if(x>d.xs[k])j=k;else break;
+    }
+    ti=(x>d.xs[j])?j+1:j;
+  }
+  return ti;
 }
 
 /* ---------- 熟柿仪式（T16：≈460ms 编排） ----------
    环充能至 100%（--p 过渡）→ 任务名划线扫过 → 熟柿金脉冲 →
    数粒柿色果粒自环心迸发；随后整体重渲染沉入已完成组 */
+var _ritualSeq=0;
 function ripeRitual(card){
   card.classList.add('completing');
   var ring=card.querySelector('.ring');
   if(ring)ring.style.setProperty('--p','100%');
-  /* 果粒迸发（柿色系：熟柿/黄柿/半熟） */
+  /* 果粒迸发（柿色系：熟柿/黄柿/半熟）。随机数走自己的种子序列（本模块不再用 Math.random，check.mjs 看着） */
+  var rnd=mulberry32(20261202+(++_ritualSeq));
   var COLORS=['#D97618','#E8A44C','#D9C46A','#C25A2B'];
   var host=ring||card;
   var hr=host.getBoundingClientRect(),cr=card.getBoundingClientRect();
@@ -1347,8 +1739,8 @@ function ripeRitual(card){
   if(!card.style.position||card.style.position==='static')card.style.position='relative';
   for(var i=0;i<7;i++){
     var p=document.createElement('span');
-    var ang=Math.PI*2*(i/7)+Math.random()*.6;
-    var dist=26+Math.random()*20;
+    var ang=Math.PI*2*(i/7)+rnd()*.6;
+    var dist=26+rnd()*20;
     p.style.cssText='position:absolute;left:'+cx+'px;top:'+cy+'px;width:5px;height:5px;'+
       'border-radius:50%;background:'+COLORS[i%COLORS.length]+';'+
       'pointer-events:none;z-index:5;box-shadow:0 0 6px rgba(217,118,24,.5)';
@@ -1357,7 +1749,7 @@ function ripeRitual(card){
       p.animate([
         {transform:'translate(-50%,-50%) scale(1)',opacity:1},
         {transform:'translate(calc(-50% + '+Math.cos(ang)*dist+'px),calc(-50% + '+Math.sin(ang)*dist+'px)) scale(.25)',opacity:0}
-      ],{duration:380+Math.random()*140,easing:'cubic-bezier(.22,1,.36,1)',fill:'forwards'});
+      ],{duration:380+rnd()*140,easing:'cubic-bezier(.22,1,.36,1)',fill:'forwards'});
     }catch(e){}
     setTimeout(function(){p.remove()},560);
   }
@@ -1378,10 +1770,8 @@ function sortUp(e){
   var cards=d.cards||[...document.querySelectorAll('.td-task')];
   var target=null;
   if(d.mids){
-    for(var i=0;i<cards.length;i++){
-      if(cards[i]===d.card)continue;
-      if(e.clientY<d.mids[i]){target=cards[i];break}
-    }
+    var ti=sortDropIdx(d,e.clientX,e.clientY);  /* 与让位反馈同一口径（两列也算）；落在自己原位上 = 不动 */
+    if(ti<cards.length)target=cards[ti];
   }else{
     for(var k=0;k<cards.length;k++){
       var r=cards[k].getBoundingClientRect();
@@ -1395,14 +1785,12 @@ function sortUp(e){
   }
   /* 更新 order（树任务 + 临时任务） */
   var ids=[...document.querySelectorAll('.td-task')].map(function(c){return +c.dataset.nid});
-  ids.forEach(function(nid,idx){
-    var n=nodeAnyById(nid);
-    if(n)n.order=idx;
-  });
-  touch();
+  setOrder(ids.map(function(nid,idx){return [nodeAnyById(nid),idx]}));   /* 树任务 + 临时任务，一次写入 = 一步撤销 */
 }
 
-/* ＋临时：命名+工时小浮层（R26：工时可空/0，快速记录优先） */
+/* ＋临时：命名+工时小浮层（R26：工时可空/0，快速记录优先）。
+   名称栏里按回车 = 跳到工时栏（2026-12-01）：原先直接确定，任务以 0h 建好才提示没填工时，
+   而工时在今日页又改不了——顺手一回车就留下一个不计负载的任务 */
 function tmpPrompt(title,done){
   var ov=document.createElement('div');ov.className='pt-np-ov';
   ov.innerHTML='<div class="pt-np"><div class="t">'+title+'</div>'+
@@ -1416,8 +1804,33 @@ function tmpPrompt(title,done){
   ov.querySelector('.ok').onclick=tryOk;
   ov.addEventListener('pointerdown',function(e){if(e.target===ov)fin(null)});
   ov.addEventListener('keydown',function(e){
-    if(e.key==='Enter')tryOk();
+    if(e.key==='Enter'&&!e.isComposing){       /* 输入法组字中的回车不算 */
+      if(e.target===a){if(!a.value.trim())return;b.focus();b.select();return}
+      tryOk();
+    }
     if(e.key==='Escape')fin(null);
+    e.stopPropagation()});
+}
+/* 页面自己的确认框（2026-12-01）：同「＋临时」一个组件（.pt-np）。
+   原先删除 / 移出 / 放弃用的是浏览器原生的 confirm，放弃原因再跟一个原生 prompt，和页面的 toast、浮层不是一路。
+   o = {title, body, ok, cancel, input（占位文字，给了就带一个输入框）, onOk(输入框的值)} */
+function askConfirm(o){
+  var ov=document.createElement('div');ov.className='pt-np-ov';
+  ov.innerHTML='<div class="pt-np ask"><div class="t">'+escHtml(o.title)+'</div>'+
+    (o.body?'<div class="ask-body">'+escHtml(o.body).replace(/\n/g,'<br>')+'</div>':'')+
+    (o.input?'<input class="a" type="text" placeholder="'+escHtml(o.input)+'">':'')+
+    '<div class="btns"><button class="no">'+escHtml(o.cancel||'取消')+'</button><button class="ok">'+escHtml(o.ok||'确定')+'</button></div></div>';
+  document.body.appendChild(ov);
+  var inp=ov.querySelector('input');if(inp)inp.focus();
+  var closed=false;
+  function fin(v){if(closed)return;closed=true;ov.remove();
+    if(v)o.onOk(inp?inp.value.trim():undefined)}
+  ov.querySelector('.no').onclick=function(){fin(false)};
+  ov.querySelector('.ok').onclick=function(){fin(true)};
+  ov.addEventListener('pointerdown',function(e){if(e.target===ov)fin(false)});
+  ov.addEventListener('keydown',function(e){
+    if(e.key==='Escape')fin(false);
+    if(e.key==='Enter'&&!e.isComposing)fin(true);
     e.stopPropagation()});
 }
 /* 补点选择器 Esc 关闭（capture 阶段先于 interact 的相机复位） */

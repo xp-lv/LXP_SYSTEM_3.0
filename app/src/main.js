@@ -1,11 +1,11 @@
 import './debug.js';                           // 调试探针（副作用模块）
 import {state,data} from './state.js';
 import {fixAspect,renderer} from './scene.js';
-import {resetCam} from './camera.js';
+import {resetCam,snapCam} from './camera.js';
 import {animate} from './loop.js';
 import {initWorld,onTreeChanged,exportDoc,getTrees} from './world.js';
 import {rebuild} from './tree.js';
-import {onRender,setWorldRef} from './mutations.js';
+import {onRender} from './mutations.js';
 import * as worldMod from './world.js';
 import {setSelected,renderPlan} from './planner.js';
 import {renderWeek} from './weekview.js';
@@ -13,6 +13,7 @@ import {setWeek} from './period.js';
 import {initViews,refreshCurrentView,showView} from './views.js';
 import {initAsciiSea} from './ascii-sea.js';
 import {store} from './store.js';
+import {notify} from './notify.js';
 import * as persist from './persistence.js';
 import {initDemoPanels} from './demo/panels.js';
 import {initTodayStage} from './today.js';
@@ -76,7 +77,6 @@ try{
       if(!ok&&k<12)retryFix(k+1);
     },Math.min(4000,60*Math.pow(1.6,k)));
   })(0);
-  setWorldRef(function(){return worldMod});
   onRender(rebuild);                            // 变更链渲染回调（07.3：不直连渲染模块）
   initWorld();                                  // 单岛世界 + 领域数据 + 初始激活（内含 rebuild）
   initTodayStage();                             // 今日小岛：常驻同一片天空（世界视角也可见）
@@ -86,17 +86,18 @@ try{
     else if(state.view==='week')renderWeek();
   });
   resetCam();
+  snapCam();                                    /* 首帧直接落位（2026-12-04）：不缓动，避免先近后远、越等越蒙 */
   initViews();                                  // 视图路由（世界/宏观/周/今日）
   initDemoPanels();                             // 信息面板：选择框/大纲/时段
   initScrollbars();                             // 统一自绘悬浮滚动条
   initArchiveButtons();                         // 树顶手动归档按钮
   initAsciiSea();                               // ASCII 海饰层（货船/码头 + 返回竞速艇）
-  window.addEventListener('deco-back',function(){  // 竞速艇返回按钮：月度→宏观、周度→月度
+  store.on('deco:back',function(){  // 竞速艇返回按钮：月度→宏观、周度→月度
     if(state.view==='month')showView('plan');
     else if(state.view==='week')showView('month');
   });
-  window.addEventListener('deco-week',function(e){  // 月度货船＝周：点船进该周（与点周云团同义）
-    var wk=e.detail&&e.detail.wk;
+  store.on('deco:week',function(d){  // 月度货船＝周：点船进该周（与点周云团同义）
+    var wk=d&&d.wk;
     if(!wk)return;
     setWeek(wk);
     showView('week');
@@ -107,9 +108,10 @@ try{
     .then(function(o){o.initOcean()})
     .catch(function(e){console.warn('[ocean]',e.message)});
   store.on('data',function(){                   // 变更 → 自动存档（归档改为用户手动）
-    persist.writeDoc(exportDoc());
-    if(_pushOnChange)_pushOnChange(exportDoc);  // 云端同步（防抖 2s；离线时跳过）
-  });
+    const wr=persist.writeDoc(exportDoc());     // 存档失败（配额满）时返回 {ok:false,notice}：此前返回值被直接丢掉
+    if(wr&&!wr.ok&&wr.notice)notify.banner(wr.notice);
+    if(_pushOnChange)_pushOnChange(exportDoc);  // 云端同步（防抖；离线时跳过）。传的是导出函数本身，
+  });                                           // 真正的导出发生在防抖结束时（sync.js），这里不再多导出一遍
   /* 全局逾期扫描：启动 + 凌晨 5 点跨天都跑（R16/R21/R32） */
   function scanOverdue(forceRefresh){
     Promise.all([import('./queries.js'),import('./calendar.js'),import('./mutations.js')])

@@ -5,6 +5,9 @@ export const state={
   view:'world',                // 应用视图：'world' | 'plan' | 'week' | 'today'
   renderPaused:false,          // plan/week 全屏时挂起 3D 渲染（省 GPU）
   hovered:null,selected:null,hoverLock:null,focus:null,
+  /* 鼠标位置与“是否在 3D 画布上”（interact.js 写）：悬停卡跟着它走；不在画布上就不拾取 */
+  pointer:{x:-1,y:-1,on:false},
+  lockPt:null,                  // 点选落点：选中的那张卡固定在这里（selection.setHoverLock 写）
   planetRoot:null,planetT:1,planetViewR:520,savedPose:null,
   timeOverride:null,           // 昼夜预览时刻（null=跟随系统时间）
   demoEnv:false,demoPreset:'day'   // demo 环境层接管天光后，实时钟天光挂起
@@ -23,4 +26,7 @@ data.exec=null;
 
 
 export const pickMeshes=[];
+/* 果穗树的果（点云，不是网格）：{p:Vector3 世界坐标,node,r:世界半径,hit}。tree.js 建树时登记、
+   disposeTree 清空；interact.pickBerry 按屏幕空间最近点判定，命中优先于枝条网格 */
+export const berryPick=[];
 export const planetPick=[],planetNodes=[];

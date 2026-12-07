@@ -7,11 +7,13 @@
  * 不提供写操作。
  */
 import {authHeaders} from './sync.js';
+import {store} from './store.js';
 
 let summary = null;
 let summaryPromise = null;
-
-export function getSummary(){ return summary; }
+/* 逐任务详情的缓存（检视栏 / 论文对话框用）：属性栏每次重绘都会来取，此前每次都发一个请求。
+   缓存只在同一个清单版本内有效——清单版本一变（ZCODE 挂了新东西）整体作废。 */
+let detailCache = new Map(), detailVersion = 0;
 
 export function ensureSummary(force){
   if(force){ summary = null; summaryPromise = null; }
@@ -23,7 +25,9 @@ export function ensureSummary(force){
     .then(r => r.ok ? r.json() : null)
     .then(d => {
       summary = d || {tasks:{}};
-      try { window.dispatchEvent(new CustomEvent('lxp-attachments-updated')); } catch(e) {}
+      detailVersion = (summary && summary.version) || 0;
+      detailCache = new Map();
+      store.emit('attachments:updated');
       return summary;
     })
     .catch(() => { summary = {tasks:{}}; return summary; })
@@ -51,17 +55,25 @@ export function attachBadge(id, always){
 
 /** 单个任务的附件：{taskId,papers[],files[],links[],counts,version} */
 export function attachmentsFor(id){
-  return fetch('/api/attachments?taskId=' + encodeURIComponent(id), {
+  const key = String(id), hit = detailCache.get(key);
+  if (hit && hit.version === detailVersion) return Promise.resolve(hit.data);
+  return fetch('/api/attachments?taskId=' + encodeURIComponent(key), {
     headers: authHeaders(), cache: 'no-store',
   }).then(r => {
     if(r.status === 401) throw new Error('需要访问令牌');
     if(!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
+  }).then(function(d){
+    if (d && typeof d === 'object') detailCache.set(key, { version: detailVersion, data: d });
+    return d;
   });
 }
 
-/* 异步载入一次，给卡片角标用；页面收到 lxp-attachments-updated 后重绘。 */
+/* 异步载入一次，给卡片角标用；页面收到 attachments:updated 后重绘。 */
 ensureSummary();
+/* 同步轮询（sync.js）发现附件清单版本变了 → 重新拉取。此前角标只能在属性栏里手动刷新：
+   ZCODE 挂完论文，页面上要一直等到下次手动刷新才看得到。 */
+store.on('attachments:version', function(){ ensureSummary(true); });
 
 export function formatSize(n){
   n = +n || 0;

@@ -49,10 +49,8 @@ export function serializeTree(root){
     /* 已知未知清单（T2/T4 探针种子）：此前漏序列化，保存/加载即丢失 */
     if(n.gov&&n.gov.unknowns&&n.gov.unknowns.length)
       o.gov.unknowns=n.gov.unknowns.slice();
-    if(n.frozen)o.frozen=n.frozen;
     if(n.contract)o.contract={end:n.contract.end,due:n.contract.due||undefined,
       nonGoals:n.contract.nonGoals&&n.contract.nonGoals.slice()};
-    if(n.lock)o.lock={scope:n.lock.scope,mode:n.lock.mode,reason:n.lock.reason||undefined};
     if(n.probe)o.probe=JSON.parse(JSON.stringify(n.probe));
     if(n.dependsOn&&n.dependsOn.length)o.dependsOn=n.dependsOn.slice();
     if(n.extWait)o.extWait=true;
@@ -66,6 +64,7 @@ export function serializeTree(root){
     if(n.goalTree)o.goalTree=JSON.parse(JSON.stringify(n.goalTree)); /* T3 目标版本树 */
     if(n.closed)o.closed={kind:n.closed.kind,at:n.closed.at,note:n.closed.note||undefined};
     if(n.closeNote)o.closeNote=n.closeNote;
+    if(n.orig)o.orig={m:n.orig.m||null,w:n.orig.w||null,d:n.orig.d||null,at:n.orig.at||undefined}; /* 原分配快照（R134）*/
     if(n.children&&n.children.length)o.children=n.children.map(plain);
     return o;
   }
@@ -115,10 +114,8 @@ function revive(p,parent,depth){
     goal:p.gov.goal||[0,0,0],method:p.gov.method||[0,0,0],due:!!p.gov.due,
     retypedFrom:p.gov.retypedFrom||null,
     unknowns:Array.isArray(p.gov.unknowns)?p.gov.unknowns.slice():[]};
-  if(p.frozen)n.frozen=p.frozen;
   if(p.contract)n.contract={end:p.contract.end,due:p.contract.due||null,
     nonGoals:p.contract.nonGoals||null};
-  if(p.lock)n.lock={scope:p.lock.scope,mode:p.lock.mode,reason:p.lock.reason||null};
   if(p.probe)n.probe=JSON.parse(JSON.stringify(p.probe));
   if(p.dependsOn&&p.dependsOn.length)n.dependsOn=p.dependsOn.slice();
   if(p.extWait)n.extWait=true;
@@ -132,6 +129,7 @@ function revive(p,parent,depth){
   if(p.goalTree)n.goalTree=JSON.parse(JSON.stringify(p.goalTree));
   if(p.closed)n.closed={kind:p.closed.kind,at:p.closed.at,note:p.closed.note||''};
   if(p.closeNote)n.closeNote=p.closeNote;
+  if(p.orig)n.orig={m:p.orig.m||null,w:p.orig.w||null,d:p.orig.d||null,at:p.orig.at||null};  /* 原分配快照（R134）*/
   (p.children||[]).forEach(c=>{n.children.push(revive(c,n,depth+1))});
   if(n.children.length)n.leaf=false;
   return n;

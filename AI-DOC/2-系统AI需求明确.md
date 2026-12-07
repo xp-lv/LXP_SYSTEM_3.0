@@ -874,7 +874,7 @@ GoalBackground {
 
 | # | 现状 | 需求口径 | 处理 |
 |---|---|---|---|
-| A1 | `governance.completionBlockers` 把依赖/外等作为**硬锁**（`completeOf` 抛 `BLOCKED`） | R109/R110 已改为**提示不拦截**（2026-11-05） | 实现对齐：完成时提示 + 确认继续，不禁止 |
+| A1 | ~~`governance.completionBlockers` 把依赖/外等作为**硬锁**（`completeOf` 抛 `BLOCKED`）~~ **已对齐（2026-12-01）**：今日页完成时弹确认、列出全部前置，「仍然完成」后 `completeOf(…, {force:true})` 放行；不传 force 的调用照旧被拦（单测盯着） | R109/R110 已改为**提示不拦截**（2026-11-05） | ✅ 实现对齐：完成时提示 + 确认继续，不禁止 |
 | A2 | `probe.rolls` / `addProbe` 的 `hours=cap` 仍残留预算语义；`probeNeedsJudgment` 用 rolls/过期 | R113：探针与任务同构，**无投入上限、无 rolls**；hours 只参考 | 实现对齐：清理 cap/rolls；保留"长期未落定"提示 |
 | A3 | `assignProbePackage` 会把探针下未排期 Wood 一并带排期 | 尝试默认滚动、不预排未来；探针包移动是人的动作 | 保留原语；AI 不自动调用；提案中只排当前尝试 |
 | A4 | R86 名额在代码中已移除硬拦（2026-11-05） | 设计文档仍写"每层最多一个未落定子探针" | 统一为**纪律/呈现规则**，不作硬拦截 |

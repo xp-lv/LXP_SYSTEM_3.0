@@ -2,38 +2,36 @@ import THREE from '../three.js';
 import {getIslands,getActiveTree,activateTreeByRef} from '../world.js';
 import {enterPlanet} from '../planet.js';
 import {todayMounted} from '../period.js';
-import {hubRegister} from '../hub.js';
-hubRegister('refreshTreePanels',function(){refreshTreePanels();});   /* 供 tree 晚绑定调用（函数声明提升，模块体即可注册） */
+import {store} from '../store.js';
+store.on('tree:rebuilt',refreshTreePanels);   /* 供 tree 晚绑定调用（函数声明提升，模块体即可注册） */
 import {data,state} from '../state.js';
-import {clamp,escHtml} from '../utils.js';
+import {escHtml} from '../utils.js';
 import {govBadge} from '../gov-ui.js';   /* 型徽标（T1-T4）：大纲行与规划页一致显示 TC 类型 */
+import {isDayUnscheduled} from '../governance.js';   /* 未排日：大纲行的红点与世界红光、规划页圆环同一个判定 */
+import {hudModel,stageName,fitPrefix,hintText} from '../hud-model.js';   /* 顶栏读数 / 底部提示条的口径与裁剪 */
 
 /* ================= demo 面板（移植自 demo/tree-proj 的树选择框 + 任务树大纲 + HUD） =================
    树选择框 = 全领域目标总览（左上：按领域分组，点选跨领域激活 · W2b）
    任务树大纲 = 激活树的层级细节（状态点/工时/进度，点行飞向该枝）
-   HUD = 顶栏徽章式读数（进度徽章 + 断梢/完成/过期） */
+   HUD = 顶栏徽章式读数（进度徽章 + 未排日/已排/完成，同一口径：见 hud-model.hudModel）
+   提示条 = 底部一行：今天 + 世界里的操作提示 */
 
-/* 徽章分档（demo stageOf） */
+/* 徽章分档：文字走 hud-model.stageName，这里只配色 */
 function stageOf(p){
-  if(p>=1)return['圆满',0xE8A13A];
-  if(p>.5)return['丰收',0xD9C24A];
-  if(p>.25)return['半坡',0x6FA053];
-  if(p>0)return['破土',0xA8B888];
-  return['荒芜',0x8a7a5a]}
+  if(p>=1)return[stageName(p),0xE8A13A];
+  if(p>.5)return[stageName(p),0xD9C24A];
+  if(p>.25)return[stageName(p),0x6FA053];
+  if(p>0)return[stageName(p),0xA8B888];
+  return[stageName(p),0x8a7a5a]}
 function rgba(hex,a){
   const c=new THREE.Color(hex);
   return 'rgba('+Math.round(c.r*255)+','+Math.round(c.g*255)+','+Math.round(c.b*255)+','+a+')'}
 
-/* demo 大纲的断梢判定：与 goal.js cfgFromApp 同语义——
-   叶子任务 未排期且未完成 → 断梢红光 */
-function isBareLeaf(n){
-  return n.leaf&&!n.children.length&&(n.progress||0)<1&&
-    !(n.assignD||n.assignW)}
-
 export function refreshTreePanels(){
   refreshSel();
   refreshOutline();
-  refreshHud()}
+  refreshHud();
+  refreshHint()}
 export function initDemoPanels(){
   const ob=document.getElementById('obToggle');    /* 大纲默认收纳，≡ 展开内层 obPanel（世界布局 v4） */
   if(ob)ob.onclick=function(e){
@@ -53,7 +51,10 @@ export function initDemoPanels(){
     el.style.display='none';
     btn.classList.remove('on');
   },true);
-  refreshTreePanels()}
+  refreshTreePanels();
+  /* 窗口变宽变窄，顶栏能放下的条目数跟着变；日期每分钟对一次表（凌晨 5 点分界） */
+  addEventListener('resize',refreshHud);
+  setInterval(refreshHint,60000)}
 
 /* —— 树选择框（全领域目标总览：按领域分组，点选跨领域激活） —— */
 function refreshSel(){
@@ -105,10 +106,10 @@ function refreshOutline(){
   function walk(n,pad){
     const done=(n.pct||0)>=1;
     const hasKids=n.children&&n.children.length;
-    const bare=isBareLeaf(n);
-    const c3=done?'#D9C24A':(bare?'#FF3B2A':(hasKids?'#6FA053':'#9cb86a'));
+    const dayless=isDayUnscheduled(n);
+    const c3=done?'#D9C24A':(dayless?'#FF3B2A':(hasKids?'#6FA053':'#9cb86a'));
     const lab=done?' · <b style="color:#D9C24A">完成</b>':
-      (bare?' · <b style="color:#FF6B5A">断梢</b>':
+      (dayless?' · <b style="color:#FF6B5A">未排日</b>':
        (hasKids?'':' · 细枝'));
     row(pad,dot(c3)+'<b style="color:#c8cede;font-weight:600">'+escHtml(n.title)+'</b> '+
       govBadge(n)+' · '+
@@ -122,25 +123,57 @@ function refreshOutline(){
     (n.children||[]).forEach(function(c){walk(c,pad+14)})}
   walk(root,0)}
 
-/* —— 顶栏 HUD（demo 徽章式读数，数据=app 派生字段） —— */
+/* —— 顶栏 HUD ——
+   三个数同一口径（hud-model.hudModel）：未排日 + 已排 + 完成 = 全部排期卡。
+   窄窗口放不下就按优先级整项隐藏（从最后的"已排"起），不再截字、换行。 */
 function refreshHud(){
   const el=document.getElementById('stats');
   if(!el||!data.root)return;
-  const root=data.root,pct=Math.round((root.pct||0)*100);
-  const st=stageOf(root.pct||0);
-  const bare=(function cnt(n){let c=0;
-    (function w(m){(m.children||[]).forEach(function(x){if(isBareLeaf(x))c++;w(x)})})(n);return c})(root);
-  const done=(function cnt(n){let c=0;
-    (function w(m){(m.children||[]).forEach(function(x){
-      if(x.leaf&&(x.progress||0)>=1)c++;w(x)})})(n);return c})(root);
-  const red=root.redCount||0;
+  const root=data.root,m=hudModel(root),st=stageOf(root.pct||0);
+  const items=m.items.filter(function(it){return !it.onlyIf||it.value>0});
+  el.title=m.groupTip;
   el.innerHTML=
-    '<span class="dbadge" style="background:'+rgba(st[1],.14)+';border-color:'+rgba(st[1],.42)+
+    '<span class="dbadge" title="'+escHtml(m.stageTip)+'" style="background:'+rgba(st[1],.14)+';border-color:'+rgba(st[1],.42)+
     ';color:#'+new THREE.Color(st[1]).lerp(new THREE.Color(0xffffff),.42).getHexString()+'">'+st[0]+'</span>'+
-    '<span class="dpct">'+pct+'%</span>'+
-    '<span class="dname">'+escHtml(root.title)+'</span>'+
+    '<span class="dpct" title="完成进度">'+m.pct+'%</span>'+
+    '<span class="dname" title="'+escHtml(root.title)+'">'+escHtml(root.title)+'</span>'+
     '<span class="dsep"></span>'+
-    '<span class="dstat"><i>断梢</i><b'+(bare?' style="color:#FF6B5A"':'')+'>'+bare+'</b></span>'+
-    '<span class="dstat"><i>完成</i><b style="color:#D9C24A">'+done+'</b></span>'+
-    (red?'<span class="dstat"><i>过期</i><b style="color:var(--lx-danger,#F87171)">'+red+'</b></span>':'')+
-    '<span class="dstat"><i>任务</i><b>'+clamp(root.leafCount||0,0,9999)+'</b></span>'}
+    items.map(function(it){
+      return '<span class="dstat" data-k="'+it.k+'" title="'+escHtml(it.tip)+'"><i>'+it.label+'</i><b'+
+        (it.k==='dayless'&&it.value?' class="hot"':it.k==='done'?' class="done"':'')+'>'+it.value+'</b></span>'}).join('');
+  /* 量宽前全部显示；放不下就从最后一项起逐个摘，再把结果落回去（fitPrefix 最后一轮不再回调） */
+  const overflows=function(now){
+    el.querySelectorAll('.dstat').forEach(function(s){
+      s.style.display=now.indexOf(s.dataset.k)>=0?'':'none'});
+    return el.scrollWidth>el.clientWidth+1};
+  const keep=fitPrefix(items.map(function(it){return it.k}),overflows);
+  el.querySelectorAll('.dstat').forEach(function(s){
+    s.style.display=keep.indexOf(s.dataset.k)>=0?'':'none'});
+}
+
+/* —— 底部提示条：今天 + 世界里的操作提示；文字没变就不碰 DOM —— */
+function refreshHint(){
+  const el=document.getElementById('hintBar');
+  if(!el)return;
+  const h=hintText(),html='<b>'+h.wd+'</b> <b>'+h.date+'</b>'+
+    h.ops.map(function(o){return '<em>·</em>'+o}).join('');
+  if(el.innerHTML!==html){el.innerHTML=html;hintWake()}
+}
+/* —— 提示条闲置淡出（2026-11-27）：它是优先级最低的一块界面，不该一直横在画的前面。
+   鼠标 / 触摸 / 键盘 / 滚轮一动就出来，停手 9 秒淡下去；换了视图（文字变了）也重新出来。
+   鼠标连着动时不重复起计时（1 秒内只处理一次）。 —— */
+let hintIdleTimer=0,hintWokeAt=0;
+function hintWake(){
+  const el=document.getElementById('hintBar');
+  if(!el)return;
+  const now=Date.now();
+  if(!el.classList.contains('dim')&&now-hintWokeAt<1000)return;
+  hintWokeAt=now;
+  el.classList.remove('dim');
+  clearTimeout(hintIdleTimer);
+  hintIdleTimer=setTimeout(function(){el.classList.add('dim')},9000);
+}
+if(typeof window!=='undefined'){
+  ['pointermove','pointerdown','keydown','wheel'].forEach(function(ev){
+    window.addEventListener(ev,hintWake,{passive:true})});
+}

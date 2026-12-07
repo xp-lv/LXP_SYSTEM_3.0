@@ -60,6 +60,9 @@ const R = h => 0.0125 * Math.sqrt(h); // 达芬奇：r ∝ √工时（P1：主�
 export function prepareSpec(root, opts = {}) {
   const flags = [];
   const d0 = derive(root);
+  /* 顶端均衡分叉（opts.crown='even'，2026-11-24 拍板）：主干的下级全部当侧枝、挂点用 crownT，
+     主干上部收细放慢。默认不开——库自己的测试与原有树形都不受影响 */
+  const even = opts.crown === 'even';
   /* 根预算用**声明的 est**（分解不改变目标的申报规模）→ 追加任务不动根预算；
      无声明才退回派生工时（此时追加会重排，文档化取舍） */
   const budget = Math.min(BUDGET_MAX,
@@ -74,6 +77,7 @@ export function prepareSpec(root, opts = {}) {
       id: node.id, kind: 'org', depth, layer, hash, reach,
       hours: d.hours, doneH: d.doneH,
     };
+    if (depth === 0 && even) spec.crown = 'even';
 
     if (depth > MAX_LAYERS) flags.push({ rule: 'overDepth', id: node.id, depth });
     if (node.days && node.ch && node.ch.length) {
@@ -124,7 +128,8 @@ export function prepareSpec(root, opts = {}) {
 
       let area = TIP_R * TIP_R;
       for (let i = 0; i < count; i++) {
-        const tHat = attachT(i, depth); // 期望挂点（抖动均值）
+        // 期望挂点（抖动均值）。顶端均衡分叉的主干：下级都从上部伸出，按最低的槽位留足长度
+        const tHat = (depth === 0 && even) ? 0.7 : attachT(i, depth);
         const childReach = Math.max(MIN_REACH,
           (reach - tHat * own) * Math.pow(ws[i] / wMax, WEIGHT_POW));
         spec.ch.push(build(node.ch[i], depth + 1, childReach));
@@ -135,6 +140,11 @@ export function prepareSpec(root, opts = {}) {
       /* 末端延续=延长枝（第一子）：出口径由它决定（旧链模型的"末子延续"公式已废） */
       const extR = spec.ch[0].entryR;
       spec.exitR = Math.sqrt(extR * extR + TIP_R * TIP_R);
+      /* 顶端均衡分叉：几根主枝都从主干上部伸出，主干部得到顶部还得撑得住它们——
+         出口径按子枝截面积的一半多留，而不是只按第一根 */
+      if (depth === 0 && even) {
+        spec.exitR = Math.sqrt(0.55 * (area - TIP_R * TIP_R) + TIP_R * TIP_R);
+      }
       return spec;
     }
     /* 断枝：未分解叶子。**短桩**——断枝不兑现剩余预算（树冠随分解生长=滚动波前缘可视），
@@ -163,11 +173,16 @@ export function pathToTip(spec) {
   if (!spec.ch || !spec.ch.length) return spec.len;
   let best = 0;
   for (let i = 0; i < spec.ch.length; i++) {
-    const tHat = attachT(i, spec.depth);
+    const tHat = (spec.depth === 0 && spec.crown === 'even') ? crownT(i) : attachT(i, spec.depth);
     best = Math.max(best, tHat * spec.len + pathToTip(spec.ch[i]));
   }
   return best;
 }
+
+/* 「顶端均衡分叉」的主干挂点（opts.crown='even'）：槽位向顶端收拢——
+   0.72、0.83、0.90、0.93…（极限 0.97）。同样只取决于自己的序号：
+   加一根主枝只是多占下一个槽，已有的主枝不挪位。 */
+export function crownT(i) { return 0.97 - 0.25 * Math.pow(0.55, i); }
 
 /* 期望挂点 t（tasktree 实际挂点的无抖动镜像，预算下拨用）：
    i=0 → 延长枝（端头延续，母枝流向）；i≥1 → 侧枝丛生带，指数收敛槽位——

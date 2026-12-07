@@ -389,10 +389,15 @@
 #viewPlan .month-card.mo-slot{box-sizing:border-box;position:absolute;pointer-events:auto;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
   padding:0 0 8px;height:auto;border:0;border-right:0;border-radius:6px;background:transparent;
   box-shadow:none;cursor:default;transition:background .15s,box-shadow .15s}
-#viewPlan .month-card.mo-slot:nth-child(1){left:90px;bottom:386px;width:120px;height:134px}
-#viewPlan .month-card.mo-slot:nth-child(2){left:90px;bottom:284px;width:120px;height:90px}
-#viewPlan .month-card.mo-slot:nth-child(3){left:90px;bottom:224px;width:120px;height:48px}
-#viewPlan .month-card.mo-slot:nth-child(4){left:90px;bottom:158px;width:120px;height:54px}
+/* 舱位的基准 x 跟着货轮的「家」走：横屏 150、竖屏居中（ascii-sea.js 的 syncBulkDx 写 --bulk-dx） */
+#viewPlan .month-card.mo-slot:nth-child(1){left:calc(90px + var(--bulk-dx,0px));bottom:386px;width:120px;height:134px}
+#viewPlan .month-card.mo-slot:nth-child(2){left:calc(90px + var(--bulk-dx,0px));bottom:284px;width:120px;height:90px}
+#viewPlan .month-card.mo-slot:nth-child(3){left:calc(90px + var(--bulk-dx,0px));bottom:224px;width:120px;height:48px}
+#viewPlan .month-card.mo-slot:nth-child(4){left:calc(90px + var(--bulk-dx,0px));bottom:158px;width:120px;height:54px}
+/* 竖屏目标画布铺满整屏（2026-12-04，用户：画布范围与船头平齐，要的是占满整个屏幕）。
+   2026-12-01 曾让出底下 26vh 给货轮（.pl-body{margin-bottom:26vh}）——画布底边正好停在船头，
+   卡片到不了下半屏。现在删掉：画布 inset:0（见 ocean.css），树按整屏居中；
+   货轮舱位（上面的 z-index:7）照旧可拖可点 */
 #viewPlan .month-card.mo-slot .mo-label{font-size:10px;font-weight:600;letter-spacing:.02em;
   color:var(--bd-text-2,#A7AEC0);line-height:1.1;text-align:center;white-space:nowrap;
   user-select:none;pointer-events:none;text-shadow:0 1px 4px rgba(0,0,0,.85)}

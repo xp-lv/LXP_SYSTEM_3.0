@@ -54,18 +54,19 @@
 #obBody .dot{display:inline-block;width:7px;height:7px;border-radius:50%;
   margin-right:6px;vertical-align:1px}
 
-/* —— 顶栏 HUD（demo 徽章式读数 · 精修：分组间距/圆点分隔/数字层级） —— */
-#stats.dhud{display:flex;align-items:center;gap:11px;flex-wrap:wrap}
-#stats .dbadge{font-size:10px;font-weight:600;padding:2px 9px;border-radius:20px;border:1px solid;
+/* —— 顶栏 HUD（世界外壳第一批修正）：三个数同一口径（未排日 / 已排 / 完成，见 hud-model）；
+   字够大、色够看；窄窗口放不下时由 panels.refreshHud 整项隐藏，不截字 —— */
+#stats .dbadge{font-size:10.5px;font-weight:600;padding:2px 9px;border-radius:20px;border:1px solid;
   letter-spacing:.04em}
 #stats .dpct{font-size:17px;font-weight:700;color:#E8C24A;letter-spacing:0;line-height:1;
-  font-variant-numeric:tabular-nums}
-#stats .dname{font-size:11.5px;color:#C8CEDE;font-weight:600;max-width:200px;
+  font-variant-numeric:tabular-nums;margin-right:3px}
+#stats .dname{font-size:12px;color:#EDEFF7;font-weight:600;max-width:180px;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#stats .dsep{width:3px;height:3px;border-radius:50%;background:#3B4256;flex:none;margin:0 1px}
-#stats .dstat{display:inline-flex;align-items:baseline;gap:5px;font-size:10.5px}
-#stats .dstat + .dstat{margin-left:2px}
-#stats .dstat i{font-style:normal;color:#6C7488;letter-spacing:.03em}
-#stats .dstat b{font-weight:600;color:#C8CEDE;font-variant-numeric:tabular-nums;font-size:11px}
-#stats .dsub{font-size:11px;color:#9BA3B8}
-#stats .dsub b{color:#EDEFF7}
+#stats .dsep{display:inline-block;width:3px;height:3px;border-radius:50%;background:#5E667C;
+  margin:0 9px 0 8px;vertical-align:middle}
+#stats .dstat{display:inline-flex;align-items:baseline;gap:5px;font-size:11px}
+#stats .dstat + .dstat{margin-left:9px}
+#stats .dstat i{font-style:normal;color:#9BA3B8;letter-spacing:.03em}
+#stats .dstat b{font-weight:600;color:#EDEFF7;font-variant-numeric:tabular-nums;font-size:12px}
+#stats .dstat b.hot{color:#FF6B5A}
+#stats .dstat b.done{color:#D9C24A}

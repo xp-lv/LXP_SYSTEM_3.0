@@ -48,9 +48,23 @@ TOKEN=你的密码 docker compose up -d
 ### 运行测试
 ```bash
 cd app
-node tests/run.mjs     # 23 个单元测试
-node tests/check.mjs   # 10 条架构规则
+node tests/run.mjs     # 单元测试：纯逻辑模块 + 附件库 / 服务端 / 同步引擎的异步套件（tests/suite-*.mjs）
+node tests/check.mjs   # 架构规则
 ```
+
+两者有任何失败都以非零码退出。CI 与 `deploy/Dockerfile` 都会运行它们，不绿则构建失败。
+
+### 环境变量
+
+| 变量 | 作用 | 缺省 |
+|---|---|---|
+| `TOKEN` | 访问令牌（远程 / 隧道访问必带） | 未设则启动时生成临时令牌 |
+| `PORT` | 监听端口 | 3000 |
+| `DATA_DIR` | 数据目录（任务树、附件清单、交付物） | `app/data` |
+| `DELIVERABLES_ROOT` | 交付物 link 模式的根目录 | 不设 = link 模式不可用 |
+| `BACKUP_DIR` | 滚动备份目录；建议指到数据之外的卷 | `DATA_DIR/backup` |
+| `READ_TOKEN` | 可选的只读令牌（只能 GET） | 不设 |
+| `CSP` | 设为 `off` 临时关闭内容安全策略 | 开 |
 
 ## 版本管理
 

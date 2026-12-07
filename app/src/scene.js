@@ -19,6 +19,9 @@ export function fixAspect(){     // 强制校正：任何非法视口（0×0/NaN
      renderer.domElement.height!==Math.round(h*Math.min(devicePixelRatio,2)))
     renderer.setSize(w,h);
 }
+/* 2026-12-04：窗口/方向变化时校正视口与相机比例（原先只在启动时 fixAspect——拖窗口/转屏后
+   camFit 读的还是旧 aspect，竖屏适配不跟着变；背景尺寸变化由 backdrop 的 scheduleSize 自己处理） */
+addEventListener('resize',function(){fixAspect()},{passive:true});
 export const scene=new THREE.Scene();scene.background=new THREE.Color(0x0b1224);
 scene.fog=new THREE.FogExp2(0x0b1224,0.00022);
 const ASP0=(innerHeight>0&&isFinite(innerWidth/innerHeight))?innerWidth/innerHeight:16/9;  // 嵌入式浏览器模块求值期视口可能 0×0

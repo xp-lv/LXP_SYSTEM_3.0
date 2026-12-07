@@ -69,6 +69,15 @@ body.ocean-on #viewPlan .month-card.mo-slot.dc-drop-in{background:rgba(139,150,2
 body.ocean-on #viewPlan #plMonths{background:transparent!important;border:0!important;
   backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border-radius:0;box-shadow:none!important;
   width:min(44vw,640px)!important}
+
+/* 竖屏（2026-12-03 修）：舱位的基准 x 跟着货轮居中（ascii-sea.js 的 syncBulkDx 把 --bulk-dx 写成 W/2-150），
+   四个舱位落在屏幕中间（x≈W/2±60）；而这块面板写死 44vw（1152 宽下只有 507），轨道又是 overflow:auto——
+   舱位的 DOM 盒子连同月份文字被整块裁掉，船画在 canvas 上照样看得见、点上去却没反应（用户报的 bug）。
+   竖屏让面板占满宽度、轨道不裁；横屏维持原样（舱位在左边 90–210，44vw 够用） */
+@media (orientation: portrait){
+  body.ocean-on #viewPlan #plMonths{width:100%!important}
+}
+body.ocean-on #viewPlan #plMonthTrack{overflow:visible!important}
 /* 不再需要“月度分配”标签与拖拽提示字段 */
 body.ocean-on #viewPlan #plMonths .pl-zhead{display:none!important}
 /* 月份轨道本体也是画布底，同样透明化（否则仍是一块圆角板） */

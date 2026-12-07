@@ -1,9 +1,16 @@
 import {state} from './state.js';
-import {renderer} from './scene.js';
+import {renderer,camera} from './scene.js';
+import {sph,sphGoal,startCamEase} from './camera.js';
 import {store} from './store.js';
 import {renderIfDirty} from './mutations.js';
 import {updateDeco,startMonthExit,startBackExit,startWeekExit,startMonthEntryPreview,startBulkEnter,bulkEntryMotion,bulkExitMotion,shipAppearDelay,takeMonthPreviewUsed} from './ascii-sea.js';
-import {SEA_T,cubicBezierEase} from './transitions.js';
+import {SEA_T,cubicBezierEase,afterPaint,reduceMotion} from './transitions.js';
+import {veilIn,veilOut,veilHeld} from './veil.js';
+import {setPendingLocate,clearPendingLocate,takeLocated} from './locate.js';
+import {nodeInWorld} from './world-api.js';
+import {flyFruitToCard} from './transition.js';
+import {PALETTE} from './config.js';
+import {escHtml} from './utils.js';
 
 /* ================= 应用视图路由（router.js） =================
    'world'  3D 浮空岛世界
@@ -43,11 +50,14 @@ const CHROME={
   crumb:['world'],minimap:['world'],helpPop:['world'],hintBtn:['world'],
   treeSel:['world'],outlineD:['world'],obToggle:['world'],taskEditor:['world'],
   stats:['world'],                     /* 世界页才显示活动树指标 */
+  bgToggle:['world'],                  /* 背景风格开关（油画 / 水墨）只在世界页显示 */
   archiveBtns:['world'],               /* 树顶归档按钮只在世界视图显示 */
   plannerOcean:['plan','month','week'],/* 鲨鱼鱼塘画布：三页共享 */
   decoSea:['plan','month','week'],     /* ASCII 海饰：货船/码头 */
   backBoat:['month','week'],           /* 竞速艇返回按钮 */
-  hoverCard:['world','today']          /* 8.1 悬停果卡 */
+  hoverCard:['world','today'],         /* 8.1 悬停果卡 */
+  toolToggle:['world'],dock:['world'], /* 右上 ⋯ 工具菜单（原底部隐藏栏的按钮）：只在世界页 */
+  hintBar:['world']                    /* 底部提示条：今天 + 世界里的操作提示 */
 };
 export function applyChrome(view){
   document.body.dataset.view=view;
@@ -56,6 +66,8 @@ export function applyChrome(view){
     if(!el)continue;
     let show=CHROME[id].indexOf(view)>=0;
     if(id==='minimap'&&state.mode==='planet')show=false;   /* 星球模式隐藏小地图 */
+    if(!show&&id==='dock')el.classList.remove('show');     /* 离开世界页时顺带收起工具菜单 */
+    if(!show&&id==='toolToggle')el.classList.remove('on');
     el.style.display=show?'':'none';
   }
 }
@@ -72,7 +84,7 @@ export function safeRender(name,container,fn){
       'border:1px solid rgba(229,105,111,.35);border-radius:12px;'+
       'background:rgba(229,105,111,.06);color:#EC8A8F;font-size:13px;line-height:1.8">'+
       '<b style="font-size:14px;color:#F0A9AC">「'+name+'」视图渲染失败</b><br>'+
-      '<span style="color:#9BA3B8;font-size:11px">'+String(err&&err.message||err)+
+      '<span style="color:#9BA3B8;font-size:11px">'+escHtml(String(err&&err.message||err))+
       '</span><br><span style="color:#5E667C;font-size:10.5px">其他视图不受影响 · 详见控制台</span></div>';
   }
 }
@@ -191,9 +203,64 @@ function moveOceanCamera(targetView,dur){
   }catch(e){}
 }
 
+/* ================= 穿云（世界 ⇄ 海面三页；今日 ⇄ 海面三页）=================
+   岛在云海之上，海面在云海之下。世界与规划三页互切时不再硬切：
+   离开：云从屏幕下方涌上来盖住画面 → 盖满时换页 → 云继续往上飘、散开，底下的海面渐变浮现；
+   回到：海面退场的同时云涌上来 → 盖满时切回 3D 画布 → 云散开露出岛。
+   镜头不转向：离开时只是随着云盖上来轻轻往前、往下漂一点（注视点不动，视线始终朝着岛），
+   回来时再从那个位置缓缓漂回原机位。云本身见 veil.js，这里只编排"什么时候换页"。
+   今日 ⇄ 规划（2026-12-04）走同一套「盖满才换页、画出来再散」，但不带定位上下文、不推镜头；
+   同日稍后扩到今日 ⇄ 月度 / 周度：从周 / 月回今日，沿用各自原有的退场编排，云在退场的同时涌上来。 */
+var veilRun=null;
+/* 离开世界时带着的东西：悬停锁定（或双击聚焦）的节点交给目标页去定位；
+   叶子再记下它在屏幕上的位置与状态色，供"果实飞成卡片"（transition.flyFruitToCard）使用。 */
+function leaveWorld(){
+  var n=state.hoverLock||state.focus;
+  /* 锁定之后文档可能被整体替换过（同步合并、备份导入）：节点对象换新、id 不变——按 id 取当前文档里的那个 */
+  if(n&&n.id!=null)n=nodeInWorld(n.id)||n;
+  if(!n||!n.parent)return null;                   /* 根节点 / 没有锁定 / 已经不在了：不带上下文 */
+  setPendingLocate(n);
+  var ctx={from:null,color:PALETTE[n.agg]||PALETTE.floating};
+  /* 起飞点 = 这颗果（或枝头）在屏幕上的位置：果穗树建树时回写的 n.pos。
+     此前取的是枝条网格的世界坐标——网格都摆在树基上，果子是从树根起飞的。 */
+  if(n.leaf&&n.pos){
+    var v=n.pos.clone().project(camera);
+    if(v.z<1)ctx.from={x:(v.x*.5+.5)*innerWidth,y:(-v.y*.5+.5)*innerHeight};
+  }
+  return ctx;
+}
+
 export function showView(name){
   var prev=state.view;
-  if(prev===name)return;
+  if(prev===name){
+    /* 穿云还没走完又点了当前页：原地把云散掉，不换页 */
+    if(veilRun){veilRun=null;clearPendingLocate();veilOut(SEA_T.veilOut)}
+    return;
+  }
+  var fast=reduceMotion();
+  if(prev==='world'&&OCEAN_ORDER.hasOwnProperty(name)&&!veilRun){
+    veilRun={dir:'leave',to:name,ctx:leaveWorld()};
+    if(!fast&&state.mode!=='planet'){
+      /* 云盖上来的时候镜头轻轻往前、往下漂一点：只改距离和高度，注视点不动，所以不会转向 */
+      sphGoal.r*=.93;sphGoal.p=Math.min(1.45,sphGoal.p+.04);
+      startCamEase(SEA_T.veilIn);
+    }
+    veilIn(fast?0:SEA_T.veilIn,function(){
+      var run=veilRun;
+      if(!run||run.dir!=='leave'||state.view!=='world'){veilOut(SEA_T.veilOut);return}
+      showView(run.to);
+    });
+    return;
+  }
+  if(name==='world'&&prev==='plan'&&!veilRun){
+    veilRun={dir:'arrive'};
+    veilIn(fast?0:SEA_T.veilIn,function(){
+      var run=veilRun;
+      if(!run||run.dir!=='arrive'||state.view!=='plan'){veilOut(SEA_T.veilOut);return}
+      showView('world');
+    });
+    return;
+  }
   /* 周度→月度/宏观：码头和任务树先向下退场，再切页 */
   if(prev==='week'&&name!=='week'&&!seaExitPending){
     seaExitPending=true;
@@ -218,6 +285,8 @@ export function showView(name){
         wv.classList.add('sea-carried');
       }
     }catch(e){}
+    /* 退场的同时云涌上来（回世界、回今日都盖满才换页） */
+    if(name==='world'||name==='today'){veilRun={dir:'arrive'};veilIn(fast?0:SEA_T.weekSwitch-40)}
     setTimeout(function(){showView(name);seaExitPending=false;},SEA_T.weekSwitch);
     return;
   }
@@ -258,11 +327,37 @@ export function showView(name){
       }
     }catch(e){}
     /* 月度→周度：1.25s 切页；月度→宏观等 2.05s，让大货轮返航入场与宏观树同步。 */
+    if(name==='world'||name==='today'){veilRun={dir:'arrive'};veilIn(fast?0:SEA_T.monthToPlan-40)}
     setTimeout(function(){showView(name);seaExitPending=false;},name==='week'?SEA_T.weekSwitch:SEA_T.monthToPlan);
+    return;
+  }
+  /* 今日 ⇄ 海面三页（规划 / 月度 / 周度）都穿云（2026-12-04，用户：今日到三个页面都要加穿云）。
+     与世界⇄规划同一套编排：云盖满才换页（今日页在这时 leave / enter），页面画出来后云再散。
+     今日页没有可带走的定位上下文（ctx:null），也不推镜头——它有自己的取景。
+     月 / 周 → 今日走不到下面第二段：上面各自的退场块已经接手（seaExitPending 期间 veilRun 已置好）。
+     这里原先是一段两页交叉淡入淡出，被穿云取代。 */
+  if(prev==='today'&&OCEAN_ORDER.hasOwnProperty(name)&&!veilRun){
+    veilRun={dir:'leave',to:name,ctx:null};
+    veilIn(fast?0:SEA_T.veilIn,function(){
+      var run=veilRun;
+      if(!run||run.dir!=='leave'||state.view!=='today'){veilOut(SEA_T.veilOut);return}
+      showView(run.to);
+    });
+    return;
+  }
+  if(name==='today'&&OCEAN_ORDER.hasOwnProperty(prev)&&!veilRun){
+    veilRun={dir:'arrive'};
+    veilIn(fast?0:SEA_T.veilIn,function(){
+      var run=veilRun;
+      if(!run||run.dir!=='arrive'||state.view!==prev){veilOut(SEA_T.veilOut);return}
+      showView('today');
+    });
     return;
   }
   if(prev==='today'&&VIEWS.today&&VIEWS.today.leave)VIEWS.today.leave();
   state.view=name;
+  /* 真正换页：不是"世界 → 海面页"这一次的，残留的定位上下文一律作废 */
+  if(!(prev==='world'&&OCEAN_ORDER.hasOwnProperty(name)))clearPendingLocate();
   var cv=renderer.domElement;
   var trioFrom=OCEAN_ORDER.hasOwnProperty(prev),trioTo=OCEAN_ORDER.hasOwnProperty(name);
   var prevEl=prev==='plan'?document.getElementById('viewPlan')
@@ -278,6 +373,15 @@ export function showView(name){
   if(name==='world'||name==='today')renderIfDirty();
   if(name==='world'){
     cv.style.display='block';
+    if(veilRun&&veilRun.dir==='arrive'){
+      veilRun=null;
+      if(!fast&&state.mode!=='planet'){
+        /* 镜头从略近、略低的位置缓缓漂回原机位（离开时漂出去的那个位置）：注视点不动，不转向 */
+        sph.r=sphGoal.r/.93;sph.p=Math.max(.15,sphGoal.p-.04);
+        startCamEase(SEA_T.rise);
+      }
+      afterPaint(function(){veilOut(SEA_T.veilOut)});
+    }
   }else if(name==='plan'||name==='month'||name==='week'){
     cv.style.display='none';
     var nextEl=name==='plan'?document.getElementById('viewPlan')
@@ -382,7 +486,7 @@ export function showView(name){
       if(previewUsed){
         startMonthTree();
       }else{
-        window.addEventListener('deco-month-ships-ready',startMonthTree,{once:true});
+        const offShips=store.on('deco:monthShipsReady',function(){offShips();startMonthTree();});   /* 只听一次 */
         setTimeout(startMonthTree,SEA_T.shipsReady);
       }
     }
@@ -405,6 +509,18 @@ export function showView(name){
     enterChoreo(document.getElementById('viewToday'));
     var rt=document.querySelector('#viewToday .ring-big .rt');
     if(rt)countUp(rt,parseInt(rt.textContent)||0,'%');
+  }
+  /* —— 穿云收尾：页面已就位，等它画出来再散云 —— */
+  if(veilRun&&veilRun.dir==='leave'&&prev==='world'&&OCEAN_ORDER.hasOwnProperty(name)){
+    var leave=veilRun;veilRun=null;
+    afterPaint(function(){
+      veilOut(SEA_T.veilOut);
+      /* 果实飞成卡片要等云散开一半、页面露出来了再起飞（那时才看得见） */
+      if(leave.ctx&&leave.ctx.from&&!fast)setTimeout(function(){flyFruitToCard(leave.ctx.from,takeLocated(),leave.ctx.color)},SEA_T.veilOut*.45);
+    });
+  }else if(name!=='world'&&(veilRun||veilHeld())){
+    veilRun=null;                                /* 途中改去了别的页：云照常散 */
+    afterPaint(function(){veilOut(SEA_T.veilOut)});
   }
   if(!(prev==='week'&&name==='month'))moveOceanCamera(name);
   document.querySelectorAll('[data-nav]').forEach(function(b){

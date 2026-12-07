@@ -14,6 +14,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {pruneBackups as backupsToDelete} from './backup-retention.js';
+/* 编号规则（letterCode / normalizeNumber）与客户端共用同一实现 */
+import {letterCode, normalizeNumber} from './src/numbering-core.js';
 
 const CFG = {
   dataDir: '',
@@ -25,6 +28,7 @@ const CFG = {
   secret: 'lxp-attachments',
 };
 let manifest = null;
+let loadError = null;        /* 清单不可读时的原因；非空期间所有写入被拒绝（fail-closed） */
 let writeChain = Promise.resolve();
 
 /* ================= 初始化 ================= */
@@ -33,7 +37,7 @@ export function configure(opts) {
   CFG.dataFile = path.join(CFG.dataDir, 'data.json');
   CFG.manifestFile = path.join(CFG.dataDir, 'attachments.json');
   CFG.filesDir = path.join(CFG.dataDir, 'files');
-  CFG.backupDir = path.join(CFG.dataDir, 'backup');
+  CFG.backupDir = opts.backupDir ? path.resolve(opts.backupDir) : path.join(CFG.dataDir, 'backup');
   CFG.deliverablesRoot = opts.deliverablesRoot ? path.resolve(opts.deliverablesRoot) : null;
   CFG.secret = opts.secret || 'lxp-attachments';
   fs.mkdirSync(CFG.filesDir, { recursive: true });
@@ -48,20 +52,51 @@ export function publicConfig() {
     deliverablesRoot: CFG.deliverablesRoot,
     version: manifest ? manifest.version : 0,
     manifestFile: CFG.manifestFile,
+    loadError: loadError || null,
   };
 }
+/* 附件清单版本号（/api/meta 携带；app 据此得知 ZCODE 挂了新附件） */
+export function version() { return manifest ? manifest.version : 0; }
 
+function emptyManifest() { return { schema: 1, version: 0, updatedAt: Date.now(), tasks: {} }; }
+
+/* 读清单。文件不存在 = 首次运行，从空清单开始；文件存在但读不了 / 不是合法 JSON / 结构不符
+   = 故障态。故障态绝不以空清单顶替后继续写——那样下一次写入会把原文件冲掉，备份目录里
+   留下的也是空清单。做法是：记下原因、把原始字节另存一份、拒绝一切写入，
+   直到文件被修复或从备份恢复（每次写入前会重读一次，修好即自动恢复服务）。 */
 function readManifest() {
+  loadError = null;
+  let raw;
   try {
-    const m = JSON.parse(fs.readFileSync(CFG.manifestFile, 'utf8'));
-    if (!m || m.schema !== 1 || typeof m.tasks !== 'object' || !m.tasks) throw new Error('bad manifest');
-    if (!Number.isFinite(m.version)) m.version = 0;
-    if (!Number.isFinite(m.updatedAt)) m.updatedAt = Date.now();
-    return m;
+    raw = fs.readFileSync(CFG.manifestFile, 'utf8');
   } catch (e) {
-    if (e.code !== 'ENOENT') console.warn('[attachments] manifest reset:', e.message);
-    return { schema: 1, version: 0, updatedAt: Date.now(), tasks: {} };
+    if (e.code === 'ENOENT') return emptyManifest();
+    return unreadable('无法读取附件清单：' + e.message, null);
   }
+  let m = null;
+  try { m = JSON.parse(raw); }
+  catch (e) { return unreadable('附件清单不是合法 JSON：' + e.message, raw); }
+  if (!m || m.schema !== 1 || typeof m.tasks !== 'object' || !m.tasks)
+    return unreadable('附件清单结构不符（需要 schema=1 且含 tasks）', raw);
+  if (!Number.isFinite(m.version)) m.version = 0;
+  if (!Number.isFinite(m.updatedAt)) m.updatedAt = Date.now();
+  return m;
+}
+function unreadable(reason, raw) {
+  loadError = reason;
+  preserveCorruptManifest(raw);
+  console.error('[attachments] ' + reason + '；写入已全部拒绝，直到文件被修复或从备份恢复：' + CFG.manifestFile);
+  return emptyManifest();
+}
+/* 把读不了的原始字节另存为 backup/attachments-CORRUPT-<内容哈希>.json（同一份内容只存一次，
+   且不参与滚动清理），免得后续任何操作让唯一的原始数据失去恢复机会。 */
+function preserveCorruptManifest(raw) {
+  if (raw == null) return;
+  try {
+    const name = 'attachments-CORRUPT-' + crypto.createHash('sha256').update(raw).digest('hex').slice(0, 12) + '.json';
+    const file = path.join(CFG.backupDir, name);
+    if (!fs.existsSync(file)) fs.writeFileSync(file, raw);
+  } catch (e) { console.error('[attachments] 无法另存损坏的清单：' + e.message); }
 }
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function err(status, message) {
@@ -118,36 +153,27 @@ function isInlineMime(mime) {
 }
 
 /* ================= 任务树读取 ================= */
+/* data.json 存在但读不了时抛 503——否则调用方会把「读不出来」误当成「没有这个任务」。 */
+/* 每个附件接口都会读任务树（找任务、算编号），此前每次都重新读盘解析整份 data.json。
+   现在按文件的 (mtime, size) 缓存解析结果：文件一变（本服务写入、手工替换）就失效重读。
+   返回的是共享的只读对象——调用方只能读，不能改。 */
+let docCache = null;             /* { mtimeMs, size, doc } */
 function readDoc() {
-  try { return JSON.parse(fs.readFileSync(CFG.dataFile, 'utf8')); }
-  catch (e) { return null; }
-}
-/* 顶层目标字母编号：1→A … 26→Z，27→AA（双射 26 进制）。
-   字母段把“哪棵顶层目标”从层级数字里独立出来，表征空间更大。 */
-function letterCode(n) {
-  let s = '';
-  n = Math.max(1, Math.floor(n));
-  while (n > 0) {
-    s = String.fromCharCode(65 + (n - 1) % 26) + s;
-    n = Math.floor((n - 1) / 26);
+  let st;
+  try { st = fs.statSync(CFG.dataFile); }
+  catch (e) {
+    if (e.code === 'ENOENT') return null;
+    throw err(503, '任务树 data.json 无法读取：' + e.message);
   }
-  return s;
-}
-/* 统一编号：C.1.2.1 / c.1.2.1 / 旧全数字 3.1.2.1（首位按树序号换算成字母） */
-export function normalizeNumber(s) {
-  const t = String(s || '').trim();
-  if (!t) return null;
-  const parts = t.split('.');
-  const head = parts[0];
-  const tailOk = parts.slice(1).every(x => /^\d+$/.test(x) && +x > 0);
-  if (/^[A-Za-z]+$/.test(head)) {
-    if (parts.length === 1) return head.toUpperCase();
-    return tailOk ? head.toUpperCase() + '.' + parts.slice(1).join('.') : null;
-  }
-  if (/^\d+$/.test(head) && +head > 0 && tailOk) {
-    return letterCode(+head) + (parts.length > 1 ? '.' + parts.slice(1).join('.') : '');
-  }
-  return null;
+  if (docCache && docCache.mtimeMs === st.mtimeMs && docCache.size === st.size) return docCache.doc;
+  let raw;
+  try { raw = fs.readFileSync(CFG.dataFile, 'utf8'); }
+  catch (e) { throw err(503, '任务树 data.json 无法读取：' + e.message); }
+  let doc;
+  try { doc = JSON.parse(raw); }
+  catch (e) { throw err(503, '任务树 data.json 不是合法 JSON：' + e.message); }
+  docCache = { mtimeMs: st.mtimeMs, size: st.size, doc: doc };
+  return doc;
 }
 function walkTrees(doc, fn) {
   (doc && doc.trees || []).forEach(function (tree, ti) {
@@ -220,12 +246,12 @@ export function listTasks(q, limit) {
 }
 
 /* ================= manifest 读写 ================= */
+/* 滚动清理只管带时间戳的常规备份；attachments-CORRUPT-*.json 是故障现场，不参与清理 */
 function pruneBackups() {
   try {
     const list = fs.readdirSync(CFG.backupDir)
-      .filter(f => /^attachments-.*\.json$/.test(f)).sort();
-    while (list.length > 20) {
-      const old = list.shift();
+      .filter(f => /^attachments-\d{4}-.*\.json$/.test(f)).sort();
+    for (const old of backupsToDelete(list)) {          /* 按时间分级保留，见 backup-retention.js */
       try { fs.unlinkSync(path.join(CFG.backupDir, old)); } catch (_) {}
     }
   } catch (_) {}
@@ -252,6 +278,13 @@ function saveManifest(next) {
 }
 function mutate(fn) {
   const run = () => Promise.resolve().then(() => {
+    if (loadError) {
+      /* 清单可能已被手工修复或从备份恢复：每次写入前重读一次，仍不可读则拒绝（503） */
+      const m = readManifest();
+      if (loadError) throw err(503, '附件清单不可读，写入已拒绝：' + loadError);
+      manifest = m;
+      console.log('[attachments] 附件清单已恢复可读，继续服务');
+    }
     const draft = clone(manifest);
     draft.tasks = draft.tasks || {};
     const result = fn(draft);
@@ -300,6 +333,7 @@ function adornFile(f) {
   return out;
 }
 function taskRecord(taskId) {
+  if (loadError) throw err(503, '附件清单不可读：' + loadError);
   const meta = findTaskMeta(taskId);
   const r = manifest.tasks[taskKey(taskId)] || { papers: [], files: [], links: [] };
   return {
@@ -323,6 +357,7 @@ export function taskAttachments(taskId) {
   return taskRecord(taskId);
 }
 export function summary() {
+  if (loadError) throw err(503, '附件清单不可读：' + loadError);
   const tasks = {};
   Object.keys(manifest.tasks || {}).forEach(function (id) {
     const r = manifest.tasks[id];
@@ -399,8 +434,7 @@ export function uploadFile(taskId, fileName, note, buffer, mime, addedBy) {
   const sha = crypto.createHash('sha256').update(buffer).digest('hex');
   const dir = path.join(CFG.filesDir, sha);
   const abs = path.join(dir, safe);
-  fs.mkdirSync(dir, { recursive: true });
-  if (!fs.existsSync(abs)) fs.writeFileSync(abs, buffer);
+  /* 内容落盘放在清单变更之内：清单不可读（写入被拒）时不留下无人引用的文件 */
   return mutate(function (draft) {
     const r = recOf(draft, taskId);
     let f = r.files.find(x => x.storage === 'copy' && x.fileId === sha && !x.deletedAt);
@@ -409,6 +443,8 @@ export function uploadFile(taskId, fileName, note, buffer, mime, addedBy) {
       f.updatedAt = now();
       return adornFile(f);
     }
+    fs.mkdirSync(dir, { recursive: true });
+    if (!fs.existsSync(abs)) fs.writeFileSync(abs, buffer);
     f = {
       id: newId(), kind: 'file', storage: 'copy', fileId: sha,
       name: original, safeName: safe, size: buffer.length,

@@ -1,22 +1,47 @@
 import THREE from './three.js';
 import {renderer,scene,camera,updateDayLight} from './scene.js';
-import {sph,sphGoal,tgt,tgtGoal,camEase} from './camera.js';
+import {sph,sphGoal,tgt,tgtGoal,camEase,camFit} from './camera.js';
 import {state,planetNodes} from './state.js';
-import {drawMap,treeGroup} from './tree.js';
+import {drawMap} from './tree.js';
 import {planetGroup,planetLinks} from './planet.js';
 import {pickNode} from './interact.js';
-import {getIslands} from './world.js';
 import {updateCard} from './ui.js';
 import {updateArchiveButtons} from './archive-button.js';
-import {CUR_PAN} from './cursors.js';
+import {CUR_PAN,CUR_TASK} from './cursors.js';
 import {stepEnv} from './demo/env.js';
-import {stepValley} from './demo/valley.js';
 import {stepFloatingIslands} from './demo/floatingIsland.js';
-import {stepGoal} from './demo/goal.js';
 import {stepEzTree} from './demo/eztree.js';
+import {stepBerries} from './demo/berries.js';
+
+/* 阴影贴图保持 three.js 的默认行为（每帧更新）。曾试过"隔帧更新"（autoUpdate=false + 逐帧 needsUpdate），
+   理由是 4096² 的阴影通道看起来是每帧最贵的一步；实测（__demo.frameTimes）在本机场景里逐帧耗时
+   并没有交替，把阴影通道整个关掉耗时也没变快——阴影通道不是这里的开销大头。测不出收益、
+   却有视觉风险（移动的投影物隔帧更新）的改动不值得留，已撤回。 */
 
 /* ================= 主循环（树/星球两态 + 环境 + 岛效果） ================= */
 const clock=new THREE.Clock();let frameNo=0;
+/* 画布光标：底下有没有可点的东西变了才换。原先绑在"悬停节点变了"上——
+   鼠标离开点选的节点时 hovered 会回落到那个节点、不算变，光标就留在任务形态不回来了。 */
+let cursorNow='';
+function setCursor(c){if(c!==cursorNow){cursorNow=c;renderer.domElement.style.cursor=c}}
+/* 视口贴合 camFit 已移到 camera.js（2026-12-04）：env.js 的雾补偿也要用同一条规则 */
+const TGT_VIEW=new THREE.Vector3();
+function camTarget(){
+  TGT_VIEW.copy(tgt);
+  if(state.view==='today'&&camera.aspect<1){
+    /* 竖屏今日页：底下 12px + 抽屉高是面板，岛的中心要落在上面那段的正中——按抽屉占屏高的比例把取景往下压。
+       抽屉高度随清单长短变（today.js 的 tpWatch 写进 state.tpSheetH），没量到之前按 44% 算 */
+    const sheetH=state.tpSheetH||innerHeight*.44;
+    TGT_VIEW.y-=((12+sheetH)/(2*innerHeight))*.9326*sph.r*camFit();   /* 0.9326 = 2·tan(fov/2) */
+  }
+  if(state.view==='today'&&camera.aspect>=1&&state.tpSideW>0){
+    /* 横屏今日页：右边的任务面板（从它的左沿到屏幕右沿，today.js 的 tpPushH 写进 state.tpSideW）占掉一竖条，
+       岛的正中要落在左边那一段的正中——按面板占屏宽的比例把取景顺着镜头的右方挪（画面上岛往左）。
+       原先岛居中：周树一大，右边的枝条和果穗就伸到面板背后（2026-12-06） */
+    const k=(state.tpSideW/(2*innerWidth))*.9326*sph.r*camFit()*camera.aspect;
+    TGT_VIEW.x+=Math.cos(sph.t)*k;TGT_VIEW.z-=Math.sin(sph.t)*k;      /* 镜头的右方 = (cosθ, 0, −sinθ) */
+  }
+  return TGT_VIEW}
 export function frame(){
   const dt=Math.min(clock.getDelta(),.05),t=clock.elapsedTime;
   if(camEase.active){
@@ -26,8 +51,9 @@ export function frame(){
     sph.t=camEase.fromT+(camEase.toT-camEase.fromT)*e;
     sph.p=camEase.fromP+(camEase.toP-camEase.fromP)*e;
     tgt.lerpVectors(camEase.fromTgt,camEase.toTgt,e);
-    camera.position.setFromSphericalCoords(sph.r,sph.p,sph.t).add(tgt);
-    camera.lookAt(tgt);
+    const T=camTarget();
+    camera.position.setFromSphericalCoords(sph.r*camFit(),sph.p,sph.t).add(T);
+    camera.lookAt(T);
     if(k>=1){
       camEase.active=false;
       sph.r=sphGoal.r;sph.t=sphGoal.t;sph.p=sphGoal.p;
@@ -36,20 +62,21 @@ export function frame(){
   }else{
     sph.r+=(sphGoal.r-sph.r)*.12;sph.t+=(sphGoal.t-sph.t)*.14;sph.p+=(sphGoal.p-sph.p)*.14;
     tgt.lerp(tgtGoal,.12);
-    camera.position.setFromSphericalCoords(sph.r,sph.p,sph.t).add(tgt);
-    camera.lookAt(tgt);
+    const T=camTarget();
+    camera.position.setFromSphericalCoords(sph.r*camFit(),sph.p,sph.t).add(T);
+    camera.lookAt(T);
   }
   camera.updateMatrixWorld();
   if(frameNo%90===0)updateDayLight();
   stepEnv(dt);                                  /* demo 环境：预设缓动/风/云/光尘 */
-  stepValley(dt);                               /* 旧岛体时钟（demo 预览/回退用） */
   stepFloatingIslands(t);                       /* 浮空岛：草/水/泉/瀑布/鸟动画 */
-  stepGoal(dt,t);
-  stepEzTree(t);                                 /* ez-tree：断梢红光呼吸（同节奏） */                               /* demo 树：补间/红光脉冲 */
-  stepGoal(dt,t);                                 /* ez-tree：断梢红光呼吸（同节奏） */
+  stepEzTree(t);                                /* ez-tree：冠层金叶呼吸 */
+  stepBerries(t);                               /* 果穗：像素比例、红光呼吸、悬停 / 选中光环 */
   if(state.mode==='tree'){
-    const n=state.hoverLock||pickNode();
-    if(n!==state.hovered){state.hovered=n;renderer.domElement.style.cursor=n?'default':CUR_PAN}
+    /* 鼠标底下有节点就跟鼠标（卡片预览）；没有就回落到点选的那个（卡片留在原处） */
+    const h=pickNode(),n=h||state.hoverLock;
+    if(n!==state.hovered)state.hovered=n;
+    setCursor(h?(state.view==='world'?CUR_TASK:'default'):CUR_PAN);
     if(frameNo%3===0)drawMap();
   }else{
     /* 星球模式：展开动画 + 轨道公转 + 标签贴球 + 连线呼吸 + 悬停 */
@@ -90,8 +117,9 @@ export function frame(){
           p.lb.scale.set(b.lw,b.lh,1);p.pop=null}
       }
     }
-    const n=state.hoverLock||pickNode();
-    if(n!==state.hovered){state.hovered=n;renderer.domElement.style.cursor=n?'default':CUR_PAN}
+    const h=pickNode(),n=h||state.hoverLock;
+    if(n!==state.hovered)state.hovered=n;
+    setCursor(h?'default':CUR_PAN);
     /* 弧形连线：贝塞尔弓形 + 悬停组缓动点亮 */
     const LINK_SEG=12;
     for(const g of planetLinks){
@@ -121,18 +149,10 @@ export function frame(){
     }
     planetLabelDeclutter();
   }
-  updateIslandFx(t,dt);
   updateCard();
   updateArchiveButtons();
   frameNo++;
   renderer.render(scene,camera)}
-
-/* 岛效果：无光环/字碑（单岛版），保留 nameSign 空防护 */
-function updateIslandFx(t,dt){
-  for(const isle of getIslands()){
-    if(!isle.group)continue;
-  }
-}
 
 export function animate(){requestAnimationFrame(animate);
   if(state.renderPaused)return;               // 视图隐藏时挂起重渲染

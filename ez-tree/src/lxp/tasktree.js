@@ -11,7 +11,7 @@
 
 import * as THREE from 'three';
 import RNG from '../lib/rng.js';
-import { attachT } from './adapter.js';
+import { attachT, crownT } from './adapter.js';
 
 const GOLDEN = 2.39996; // 黄金角 137.5°（rad）
 
@@ -151,11 +151,13 @@ function growBranch({ spec, level, origin, orientation, isLateral }, branches, d
   if (spec.ch && spec.ch.length) {
     for (let i = 0; i < spec.ch.length; i++) {
       const child = spec.ch[i];
-      const isExt = i === 0;
+      /* 顶端均衡分叉（spec.crown='even'，只在主干）：下级全部当侧枝，挂点用向顶端收拢的 crownT */
+      const even = level === 0 && spec.crown === 'even';
+      const isExt = i === 0 && !even;
 
       /* 挂点：attachT 槽位 + 父枝流水的稳定前缀抖动（每子一笔，追加不移前缀） */
-      let t = attachT(i, layer) + rng.random(-0.03, 0.03);
-      t = isExt ? Math.max(0.88, t) : Math.min(ATTACH_CAP, Math.max(0.3, t));
+      let t = (even ? crownT(i) : attachT(i, layer)) + rng.random(-0.03, 0.03);
+      t = isExt ? Math.max(0.88, t) : Math.min(even ? 0.97 : ATTACH_CAP, Math.max(0.3, t));
 
       const f = t * (sections.length - 1);
       const idx = Math.min(sections.length - 2, Math.floor(f));

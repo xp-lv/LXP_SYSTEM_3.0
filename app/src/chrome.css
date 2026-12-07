@@ -12,7 +12,7 @@ canvas.webgl{display:block}
 
 /* ===== 左上品牌胶囊（世界布局 v4：横带拆浮岛） ===== */
 #brandCap{top:12px;left:16px;display:flex;align-items:center;gap:12px;padding:7px 14px;
-  max-width:min(46vw,540px)}
+  max-width:min(calc(100vw - 458px),540px)}
 .brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13.5px;
   letter-spacing:.01em;white-space:nowrap;color:var(--lx-text-1)}
 .brand .b-dot{width:8px;height:8px;border-radius:50%;flex:none;
@@ -47,52 +47,58 @@ button:focus-visible{outline:none;
 /* 导航激活态 */
 button.on{background:var(--lx-accent-dim);color:var(--lx-accent);border-color:rgba(139,150,248,.35)}
 
-/* ===== 顶部品牌胶囊：悬停向右弹出视图导航（原底部隐藏栏已移除） ===== */
-#brandNav{position:absolute;left:100%;top:-1px;display:flex;align-items:center;
+/* ===== 顶部品牌胶囊 + 常驻视图导航（布局 v6：导航不再等悬停，平时就在胶囊右侧；
+   窗口窄于 760px 才退回悬停弹出，给读数让位） ===== */
+#brandNav{position:absolute;left:calc(100% + 8px);top:-1px;display:flex;align-items:center;
   padding:4px 5px;border-radius:var(--lx-r-lg);
   background:rgba(10,12,18,.80);border:1px solid var(--lx-line-1);
   backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
   box-shadow:var(--lx-hi),0 10px 34px rgba(0,0,0,.42);
-  opacity:0;transform:translateX(-14px);pointer-events:none;
+  opacity:1;transform:none;pointer-events:auto;
   transition:opacity .16s ease,transform .22s var(--lx-m-out,cubic-bezier(.22,1,.36,1));
   white-space:nowrap;z-index:1}
 #brandNav::before{content:'';position:absolute;left:-10px;top:0;bottom:0;width:10px}
-#brandCap:hover #brandNav,#brandNav:hover{opacity:1;transform:none;pointer-events:auto}
-/* 底部隐藏栏：视觉移除（保留 DOM，原有按钮逻辑不受影响） */
-#dockZone,#dock{display:none!important}
+@media (max-width:760px){
+  #brandNav{left:100%;opacity:0;transform:translateX(-14px);pointer-events:none}
+  #brandCap:hover #brandNav,#brandNav:hover{opacity:1;transform:none;pointer-events:auto}
+}
 
-/* ===== 底部导航（隐藏式：白把手 + 悬停浮现 · 布局 v5） ===== */
-#dockZone{position:fixed;bottom:0;left:50%;transform:translateX(-50%);
-  width:min(620px,88vw);height:32px;z-index:70;cursor:default}
-#dockZone::after{content:'';position:absolute;left:50%;top:9px;transform:translateX(-50%);
-  width:76px;height:3px;border-radius:2px;background:rgba(255,255,255,.38);
-  box-shadow:0 0 10px rgba(255,255,255,.28);
-  transition:background .22s,width .22s var(--lx-m-out)}
-#dockZone:hover::after{background:rgba(255,255,255,.62);width:96px}
-/* 周规划：把手挪到像素码头群右侧，避免像一根横穿画面的滚动条 */
-body[data-view="week"] #dockZone::after{left:auto;right:18px;transform:none;
-  width:56px;background:rgba(255,255,255,.22);box-shadow:none}
-body[data-view="week"] #dockZone:hover::after{left:auto;right:12px;transform:none;
-  width:76px;background:rgba(255,255,255,.5)}
-#dock{bottom:8px;left:50%;transform:translateX(-50%) translateY(calc(100% + 16px));
-  opacity:0;pointer-events:none;display:flex;align-items:center;
-  gap:6px;padding:6px 9px;z-index:71;
-  transition:transform .28s var(--lx-m-out),opacity .2s ease}
-#dockZone:hover + #dock,#dock:hover,#dock.show{
-  transform:translateX(-50%);opacity:1;pointer-events:auto}
-#dock .dk-sep{width:1px;height:18px;background:var(--lx-line-1);margin:0 3px;flex:none}
-#dock button{height:26px;padding:0 10px;font-size:11px}
-#dock #btnHome,#dock #hintBtn{min-width:28px;width:28px;padding:0;font-weight:700}
+/* ===== 右上工具菜单（布局 v6）：⋯ 展开下拉；原底部隐藏栏的按钮搬到这里，显隐归 applyChrome ===== */
+#toolToggle{position:fixed;top:14px;right:58px;z-index:31;width:34px;height:34px;padding:0;
+  border-radius:var(--lx-r-md);background:rgba(10,12,18,.78);border:1px solid var(--lx-line-2);
+  color:var(--lx-text-2);font-size:18px;line-height:1;cursor:default;
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  display:flex;align-items:center;justify-content:center;transition:all .16s}
+#toolToggle:hover{color:var(--lx-text-1);border-color:var(--lx-line-3)}
+#toolToggle.on{color:var(--lx-accent);border-color:rgba(139,150,248,.6)}
+/* 背景风格开关（世界页）：油画界 ↔ 水墨留白 */
+#bgToggle{position:fixed;top:14px;right:100px;z-index:31;height:34px;padding:0 13px;
+  border-radius:var(--lx-r-md);background:rgba(10,12,18,.78);border:1px solid var(--lx-line-2);
+  color:var(--lx-text-2);font-size:12px;line-height:1;cursor:pointer;letter-spacing:.02em;
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  display:flex;align-items:center;transition:all .16s}
+#bgToggle:hover{color:var(--lx-text-1);border-color:var(--lx-line-3)}
+/* 水墨时的样子：暖白的字压在墨色的玻璃上——纸底白天是米色、夜里是深色，这一套在两种纸上都看得清。
+   2026-11-27：原先是米色的字压在近透明的米色底上，切到水墨后按钮和纸融成一片（对比度 1.1:1），找不回油画 */
+#bgToggle.ink{color:#e6dcc9;border-color:rgba(230,220,201,.38);background:rgba(22,20,18,.78)}
+#dock{top:58px;right:58px;left:auto;transform:none;display:none;z-index:32;
+  flex-direction:column;align-items:stretch;gap:2px;padding:6px;min-width:196px;
+  animation:lx-slide-in .3s var(--lx-m-out,cubic-bezier(.22,1,.36,1))}
+#dock.show{display:flex}
+#dock button{display:flex;align-items:center;height:30px;padding:0 12px;font-size:12px;
+  color:var(--lx-text-2);text-align:left;box-shadow:none;background:transparent;border-color:transparent}
+#dock button:hover{color:var(--lx-text-1);background:var(--lx-hover)}
+#dock .dk-row{display:flex;gap:2px}
+#dock .dk-row button{flex:1}
 #dock #hintBtn.on{background:var(--lx-accent-dim);color:var(--lx-accent);
   border-color:rgba(139,150,248,.35)}
-#dock #navSeg{margin:0}
 
 /* ===== 分段导航胶囊 ===== */
 #navSeg{display:inline-flex;gap:2px;padding:3px;border-radius:var(--lx-r-lg);
   background:rgba(255,255,255,.035);border:1px solid var(--lx-line-1);vertical-align:middle}
 #navSeg button{border:1px solid transparent;background:transparent;box-shadow:none;
-  height:24px;padding:0 13px;border-radius:calc(var(--lx-r-lg) - 4px);font-size:11px;
-  color:var(--lx-text-3);font-weight:500}
+  height:24px;padding:0 11px;border-radius:calc(var(--lx-r-lg) - 4px);font-size:11.5px;
+  color:var(--lx-text-2);font-weight:500}
 #navSeg button:hover{color:var(--lx-text-1);background:rgba(255,255,255,.05);border-color:transparent;transform:none}
 #navSeg button.on{background:var(--lx-accent-dim);color:var(--lx-accent);
   border-color:rgba(139,150,248,.3);box-shadow:none}
@@ -100,7 +106,7 @@ body[data-view="week"] #dockZone:hover::after{left:auto;right:12px;transform:non
 /* ===== 右上收纳：大纲开关（世界布局 v4） ===== */
 #obToggle{position:fixed;top:14px;right:16px;z-index:31;width:34px;height:34px;padding:0;
   border-radius:var(--lx-r-md);background:rgba(10,12,18,.78);border:1px solid var(--lx-line-2);
-  color:var(--lx-text-3);font-size:16px;line-height:1;cursor:default;
+  color:var(--lx-text-2);font-size:16px;line-height:1;cursor:default;
   backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
   display:flex;align-items:center;justify-content:center;transition:all .16s}
 #obToggle:hover{color:var(--lx-text-1);border-color:var(--lx-line-3)}
@@ -108,40 +114,63 @@ body[data-view="week"] #dockZone:hover::after{left:auto;right:12px;transform:non
   border-color:rgba(139,150,248,.35)}
 
 /* ===== 帮助簇（操作提示 + 图例，默认收纳 · W13c） ===== */
-#helpPop{display:none;bottom:62px;left:50%;transform:translateX(-50%);z-index:12;
-  max-width:min(74vw,660px);padding:12px 16px;font-size:11px;color:var(--lx-text-3)}
+#helpPop{display:none;bottom:54px;left:50%;transform:translateX(-50%);z-index:12;
+  max-width:min(74vw,660px);padding:12px 16px;font-size:11.5px;color:var(--lx-text-2)}
 #helpPop #hintText{line-height:1.8}
+#helpPop #hintText b{color:var(--lx-text-1);font-weight:600}
 #helpPop .hp-legend{margin-top:9px;padding-top:9px;border-top:1px solid var(--lx-line-1);
-  line-height:1.9;font-size:10.5px}
+  line-height:1.9;font-size:11px}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:7px;vertical-align:0}
 
 /* ===== 面包屑（左列 · brandCap 下方） ===== */
-#crumb{top:54px;left:16px;font-size:11.5px;padding:6px 13px;color:var(--lx-text-3)}
+#crumb{top:54px;left:16px;font-size:11.5px;padding:6px 13px;color:var(--lx-text-2)}
 #crumb span{cursor:default;color:var(--lx-accent)}
 #crumb span:hover{text-decoration:underline}
 #crumb em{font-style:normal;color:var(--lx-text-4);margin:0 6px;font-size:9px}
+
+/* ===== 底部提示条（布局 v6 → 2026-11-27 收窄）：今天 + 世界里的操作提示；只读、不接鼠标 =====
+   原先是一条从左边一直拉到小地图前的深色长条，正盖住画最亮的一段下缘和瀑布的落点，而它是优先级最低的一块界面。
+   现在只包住文字、居中贴底，底色减半；停手几秒后淡下去（panels.js 的 hintWake），一动鼠标或键盘就回来。
+   右端仍给小地图留着位置（max-width）。 */
+#hintBar{left:50%;right:auto;bottom:12px;transform:translateX(-50%);z-index:9;padding:5px 16px;font-size:11px;
+  color:var(--lx-text-2);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  pointer-events:none;border-radius:20px;max-width:min(calc(100vw - 440px),880px);
+  background:rgba(10,12,18,.46);border-color:rgba(255,255,255,.05);box-shadow:none;
+  transition:opacity .6s ease}
+#hintBar.dim{opacity:0}
+#hintBar b{color:var(--lx-text-1);font-weight:600;font-variant-numeric:tabular-nums}
+#hintBar em{font-style:normal;color:var(--lx-text-4);margin:0 8px}
 
 /* ===== 小地图（右下角功能性锚点 · 世界布局 v4 微退后） ===== */
 #minimap{position:fixed;right:12px;bottom:12px;z-index:10;border-radius:var(--lx-r-lg);
   background:rgba(10,12,18,.78);border:1px solid var(--lx-line-1);
   backdrop-filter:blur(14px);opacity:.92;transition:opacity .25s ease}
 #minimap:hover{opacity:1}
+/* 竖屏（2026-12-01）：小地图缩到 120，右下角不占那么多 */
+@media (orientation: portrait){#minimap{width:120px;height:120px}}
 
-/* ===== 悬停详情卡 ===== */
-#hoverCard{position:fixed;display:none;z-index:20;min-width:238px;max-width:300px;
-  background:rgba(14,17,25,.82);border:1px solid var(--lx-line-2);border-radius:var(--lx-r-lg);
-  backdrop-filter:blur(14px);padding:13px 15px;font-size:12px;pointer-events:none;
-  box-shadow:var(--lx-hi),0 12px 40px rgba(0,0,0,.5)}
-.hc-title{font-weight:600;font-size:12.5px;color:var(--lx-text-1);margin-bottom:4px;
+/* ===== 悬停详情卡（布局 v6：预览跟着鼠标；点选后固定在点击处，并接鼠标）
+   层级 36：盖在选树面板 / 大纲 / 小地图（30）之上——卡片往左翻时曾钻到选树面板底下，标题被盖住 ===== */
+#hoverCard{position:fixed;display:none;z-index:36;min-width:236px;max-width:300px;
+  background:rgba(14,17,25,.86);border:1px solid var(--lx-line-2);border-radius:var(--lx-r-lg);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding:12px 14px;font-size:12px;
+  pointer-events:none;box-shadow:var(--lx-hi),0 12px 40px rgba(0,0,0,.5)}
+#hoverCard.pin{pointer-events:auto;z-index:36;border-color:rgba(139,150,248,.42);
+  box-shadow:var(--lx-hi),0 0 0 1px rgba(122,134,248,.18),0 16px 44px rgba(0,0,0,.55)}
+.hc-title{font-weight:600;font-size:13px;color:var(--lx-text-1);margin-bottom:4px;
   letter-spacing:-.005em;display:flex;align-items:center;gap:8px}
 .hc-title i{width:7px;height:7px;border-radius:50%;flex:none;box-shadow:0 0 8px currentColor}
-.hc-path{color:var(--lx-text-4);font-size:9.5px;margin-bottom:8px;letter-spacing:.02em}
-.hc-row{display:flex;justify-content:space-between;font-size:10.5px;margin-bottom:5px}
-.hc-row span{color:var(--lx-text-4)}
-.hc-row b{color:var(--lx-text-2);font-weight:500;font-variant-numeric:tabular-nums}
+.hc-path{color:var(--lx-text-2);font-size:11px;margin-bottom:8px;letter-spacing:.01em;line-height:1.5}
+.hc-sum{color:var(--lx-text-2);font-size:11px;line-height:1.7}
 .chip{display:inline-block;background:var(--lx-accent-dim);border:1px solid rgba(139,150,248,.3);
-  border-radius:20px;padding:2px 9px;font-size:10.5px;margin:0 5px 4px 0;color:var(--lx-accent)}
+  border-radius:20px;padding:2px 9px;font-size:11px;margin:3px 5px 0 0;color:var(--lx-accent)}
 .chip.red{background:rgba(229,105,111,.1);border-color:rgba(229,105,111,.3);color:var(--lx-danger)}
+.hc-act{display:none;gap:4px;margin-top:9px;padding-top:9px;border-top:1px solid var(--lx-line-1)}
+#hoverCard.pin .hc-act{display:flex;align-items:center}
+.hc-act span{font-size:11px;color:var(--lx-text-2);margin-right:auto}
+.hc-act button{height:24px;padding:0 9px;font-size:11px}
+.hc-act button.main{background:var(--lx-accent-dim);color:var(--lx-accent);
+  border-color:rgba(139,150,248,.35)}
 
 /* ===== 日历面板 ===== */
 #calPanel{right:12px;top:64px;width:262px;z-index:14;padding:10px 12px}
@@ -220,6 +249,24 @@ body[data-view="week"] #dockZone:hover::after{left:auto;right:12px;transform:non
 /* ===== 转场暗幕 ===== */
 #fader{position:fixed;inset:0;background:var(--lx-bg-0);opacity:0;pointer-events:none;
   transition:opacity .26s ease;z-index:30}
+/* 画布织纹：盖在三维画面上的一层极淡经纬（2026-11-26）。
+   给岛和油画背景同一块布的质感——只压在三维画面之上，HUD 面板（z≥10）和页面（z 9）都在它上面。 */
+#weaveOverlay{position:fixed;inset:0;pointer-events:none;z-index:6;mix-blend-mode:soft-light;opacity:.4;
+  background-image:
+    repeating-linear-gradient(90deg,rgba(255,255,255,.035) 0 1px,rgba(0,0,0,.04) 1px 2px,rgba(0,0,0,0) 2px 3px),
+    repeating-linear-gradient(0deg,rgba(255,255,255,.035) 0 1px,rgba(0,0,0,.04) 1px 2px,rgba(0,0,0,0) 2px 3px)}
+@media (prefers-reduced-motion:reduce){#weaveOverlay{opacity:.34}}
+/* 顺光罩层（2026-11-27）：盖在三维画面之上、和织纹同一层。两团柔光按柔光混合——亮的那团把暗部提起来
+   （岛的暗面吃到和画一样的光），暗的那团把背着日 / 月的角落压下去。
+   两团都铺得比屏幕大、分四档淡出：小一点、陡一点就会在日 / 月周围显出一个圆盘，成了聚光灯。
+   位置（--lx-lx-*，屏幕百分比）和颜色（--lx-warm / --lx-cool，空格隔开的三个分量）由 backdrop.js 写，不在这里写死。 */
+#lightOverlay{position:fixed;inset:0;pointer-events:none;z-index:6;mix-blend-mode:soft-light;opacity:0;
+  background-image:
+    radial-gradient(ellipse 128% 138% at var(--lx-lx,70%) var(--lx-ly,18%),rgb(var(--lx-warm,255 238 205) / .62),rgb(var(--lx-warm,255 238 205) / .34) 42%,rgb(var(--lx-warm,255 238 205) / .12) 72%,rgb(var(--lx-warm,255 238 205) / 0) 100%),
+    radial-gradient(ellipse 150% 165% at var(--lx-sx,30%) var(--lx-sy,86%),rgb(var(--lx-cool,92 126 168) / .6),rgb(var(--lx-cool,92 126 168) / .3) 45%,rgb(var(--lx-cool,92 126 168) / 0) 100%)}
+/* 云幕：世界与海面三页互切时，盖住屏幕再散开的那层云（veil.js 在这块画布上画）。
+   压在页面与海面之上、品牌胶囊之下（z：页 9/60 < 云幕 64 < 胶囊 65）。 */
+#cloudVeil{position:fixed;left:0;top:0;width:100%;height:100%;z-index:64;pointer-events:none}
 
 /* ===== HUD 入场编排（一次性：错峰浮现，世界布局 v4） ===== */
 @keyframes lx-hud-in{from{opacity:0;transform:translateY(10px)}}
@@ -229,7 +276,8 @@ body[data-view="week"] #dockZone:hover::after{left:auto;right:12px;transform:non
 #crumb{animation:lx-hud-in .5s var(--lx-m-out) .06s backwards}
 #treeSel{animation:lx-hud-in .5s var(--lx-m-out) .12s backwards}
 #obToggle{animation:lx-hud-fade .5s ease .18s backwards}
-#dockZone{animation:lx-hud-fade .6s ease .26s backwards}
+#toolToggle{animation:lx-hud-fade .6s ease .22s backwards}
+#hintBar{animation:lx-hud-fade .6s ease .34s backwards}
 #minimap{animation:lx-hud-fade .55s ease .3s backwards}
 #outlineD{animation:lx-slide-in .3s var(--lx-m-out)}
 #helpPop{animation:lx-hud-in .3s var(--lx-m-out)}

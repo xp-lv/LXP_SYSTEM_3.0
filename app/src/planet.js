@@ -1,14 +1,14 @@
 import THREE from './three.js';
 import {scene,camera} from './scene.js';
-import {effTimeline,weekLabel,dayLabel,monthOf} from './calendar.js';
-import {state,data,planetPick,planetNodes} from './state.js';
+import {weekLabel,dayLabel,monthOf} from './calendar.js';
+import {state,planetPick,planetNodes} from './state.js';
 import {COL,RINGCSS,SKIN} from './config.js';
 import {clamp,trunc,fmtH} from './utils.js';
 import {sph,sphGoal,tgt,tgtGoal} from './camera.js';
 import {treeGroup} from './tree.js';
 import {renderCrumb} from './ui.js';
 import {applyChrome} from './router.js';
-import {hubRegister,hubCall} from './hub.js';
+import {store} from './store.js';
 
 /* ================= 星球模式（右键枝干进入，原星球方案视觉） ================= */
 export const planetGroup=new THREE.Group();planetGroup.visible=false;scene.add(planetGroup);
@@ -65,7 +65,12 @@ function planetSphere(node,r,tier){    // 原方案球体：clearcoat 玉质+状
     clearcoat:1,clearcoatRoughness:s.cR,emissive:s.em,emissiveIntensity:s.emI,envMapIntensity:s.env});
   mat.userData.emBase=s.emI;mat.transparent=true;   // 分配状态（灰暗/闪烁/高亮）调节用
   const mesh=new THREE.Mesh(new THREE.SphereGeometry(r,28,20),mat);
-  mesh.userData.node=node;planetPick.push(mesh);
+  mesh.userData.node=node;
+  /* 拾取标记：interact.js 的点击路由按 pick.kind 分发。此前星球网格没带标记，左键点星球
+     没有任何反应（下钻/上浮/锁定三条路由从未触发）。叶子只能锁定，不能下钻。 */
+  mesh.userData.pick={kind:tier==='center'?'planet-center':(node.children&&node.children.length)?'planet-child':'planet-leaf',
+    node:node};
+  planetPick.push(mesh);
   const glow=new THREE.Sprite(new THREE.SpriteMaterial({map:planetGlowTex,color:COL[node.agg],transparent:true,
     opacity:({done:.42,overdue:.45,assigned:.22,floating:.15,abandoned:.05}[node.agg]),
     blending:THREE.AdditiveBlending,depthWrite:false,toneMapped:false}));
@@ -199,14 +204,14 @@ export function enterPlanet(node){       // 右键枝干：推进→压暗→星
   });
 }
 
-hubRegister('exitPlanet',exitPlanet);   /* 供 ui/selection 晚绑定调用 */
+store.on('planet:exitRequested',exitPlanet);   /* 供 ui/selection 晚绑定调用 */
 export function exitPlanet(){            // 返回树模式：收拢→压暗→还原
   if(state.mode!=='planet')return;
   state.mode='tree';
   fader(1,function(){
     planetGroup.visible=false;clearPlanet();
     treeGroup.visible=true;planetStars.visible=false;try{applyChrome(state.view)}catch(e){}
-    hubCall('setHoverLock',null);state.hovered=null;hubCall('setSelected',null);
+    store.emit('hoverLock:set',null);state.hovered=null;store.emit('selection:set',null);
     if(state.savedPose){sph.r=state.savedPose.r;sphGoal.r=state.savedPose.r;
       sph.t=state.savedPose.t;sphGoal.t=state.savedPose.t;
       sph.p=state.savedPose.p;sphGoal.p=state.savedPose.p;
@@ -226,53 +231,4 @@ function periodTitle(level,key){
   if(level==='week')return m+'月·'+weekLabel(monthOf(key),key);
   return m+'月'+(+key.slice(8,10))+'日·'+dayLabel(key);
 }
-function makePeriodRoot(level,key){
-  const leaves=[];
-  (function w(n){if(n.leaf)leaves.push(n);n.children.forEach(w)})(data.root);
-  const match=level==='month'
-    ?l=>effTimeline(l).month
-    :level==='week'
-      ?l=>effTimeline(l).week
-      :l=>effTimeline(l).day;
-  const sel=leaves.filter(l=>match(l)===key);
-  if(!sel.length)return null;
-  const groups=new Map();
-  for(const l of sel){
-    let top=l;while(top.parent&&top.parent.depth>0)top=top.parent;   // 顶级分支
-    if(!groups.has(top.id))groups.set(top.id,{title:top.title,items:[]});
-    groups.get(top.id).items.push(l);
-  }
-  const mkNode=title=>{
-    const B={done:0,overdue:0,assigned:0,floating:0,abandoned:0};
-    return{title,children:[],buckets:B,H:0,leafCount:0,pct:0,agg:'assigned',parent:null}};
-  const root=mkNode(periodTitle(level,key));
-  root.pos=data.root.pos.clone();
-  let TH=0;
-  for(const g of groups.values()){
-    const gn=mkNode(g.title);gn.parent=root;
-    for(const l of g.items){
-      const wrap=mkNode(l.title);                     // _real 包装：真任务的展示壳
-      Object.assign(wrap,{leaf:true,H:l.H,pct:l.pct,agg:l.agg,
-        buckets:l.buckets,leafCount:1,_real:l,depth:2});
-      wrap.parent=gn;gn.children.push(wrap);
-      TH+=l.H;
-    }
-    let done=0;
-    for(const l of g.items){
-      gn.buckets.done+=l.buckets.done;gn.buckets.overdue+=l.buckets.overdue;
-      gn.buckets.assigned+=l.buckets.assigned;gn.buckets.floating+=l.buckets.floating;
-      gn.buckets.abandoned+=l.buckets.abandoned;done+=l.buckets.done;
-    }
-    gn.H=gn.children.reduce((a,c)=>a+c.H,0);
-    gn.leafCount=gn.children.length;
-    gn.pct=gn.H?done/gn.H:0;
-    gn.agg=gn.buckets.overdue>0?'overdue':gn.buckets.floating>0?'floating':gn.pct>=1?'done':'assigned';
-    root.children.push(gn);
-  }
-  for(const k in root.buckets)
-    root.buckets[k]=root.children.reduce((a,c)=>a+c.buckets[k],0);
-  root.H=TH;root.leafCount=sel.length;
-  root.pct=TH?root.buckets.done/TH:0;
-  root.agg=root.buckets.overdue>0?'overdue':root.buckets.floating>0?'floating':root.pct>=1?'done':'assigned';
-  return root;
-}
+

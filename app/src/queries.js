@@ -2,8 +2,8 @@
  * @file 查询层（选择器）——派生集合的唯一口径
  * 全部纯函数，入参显式传 root/roots，node 可单测。
  */
-import {effTimeline,weekDays} from './calendar.js';
-import {isTerminal,isProbe,suspendedBy} from './governance.js';
+import {effTimeline,weekDays,origTimeline,timeOf} from './calendar.js';
+import {isActive,isTerminal,isSchedCard,isProbe} from './governance.js';
 
 /** @typedef {{id:number,title:string,depth:number,parent:Node|null,children:Node[],leaf?:boolean,hours?:number,lvl?:string,assignM?:string,assignW?:string,assignD?:string,planned?:boolean,progress?:number,overdue?:boolean,abandoned?:boolean,makeup?:string,order?:number,checklist?:Array<{t:string,done:boolean}>,ph?:string}} Node */
 
@@ -73,15 +73,18 @@ export function monthTopEntries(root,mk){
  *  - 组内排序：Wood 在前、探针在后（对应 P2 §3.2 三要素枚举）。
  * @returns {Array<{branch:Node, self:boolean, cards:Node[]}>}
  */
-export function monthPlanTree(root,mk){
+export function monthPlanTree(root,mk,opts){
   if(!root)return[];
   /* 月度条目按卡型判定（任务/探针/增量；缺省=任务）——不用 isSched：
      探针带子探针/尝试后不是叶子，但仍是本月的排期单元（R95 的本意是卡型可排期）。 */
   var isCardKind=function(n){
     return n.kind==null||n.kind==='task'||n.kind==='probe'||n.kind==='increment';
   };
+  /* 条目的月份：当前月页按 assignM（当前分配）；历史月页（opts.history，R133）按原分配——
+     存放原任务：已完成的原样在，超时后已改排到别月的也还在。 */
+  var monOf=opts&&opts.history?function(x){return origTimeline(x).month}:function(x){return x.assignM};
   var isEntry=function(n){
-    return isCardKind(n)&&n.assignM===mk&&!n.abandoned&&!n.closed&&!isTerminal(n);
+    return isCardKind(n)&&monOf(n)===mk&&!n.abandoned&&!n.closed&&!isTerminal(n);
   };
   /* 分组锚点=与 P1 顶层画布同口径的分支：一级分支 ＋ T4 spawn 出的执行子分支 */
   var isBranchAnchor=function(c){
@@ -94,7 +97,7 @@ export function monthPlanTree(root,mk){
   var hasExecInMonth=function(p){
     return (p.children||[]).some(function(x){
       return x.kind!=='probe'&&x.wlane==='exec'&&
-        !x.abandoned&&!x.closed&&x.assignM===mk;
+        !x.abandoned&&!x.closed&&monOf(x)===mk;
     });
   };
   (function w(n,branch,inEntry){
@@ -246,8 +249,7 @@ export function pendingOverdue(roots,dayKey){
   var out=[];
   roots.forEach(function(root){
     treeLeaves(root).forEach(function(l){
-      if(isTerminal(l))return;         /* R73：终态子树剔除 */
-      if(suspendedBy(l))return;        /* 挂起分支不催办（2026-11-17） */
+      if(!isActive(l))return;            /* 终态子树 / 挂起分支：不催办 */
       var d=effTimeline(l).day;
       if(d&&d<dayKey&&!l.overdue&&!l.abandoned&&l.progress<1)
         out.push(l);
@@ -281,7 +283,7 @@ export function allLeaves(roots){
 export function weekLeaves(roots,wk){
   var out=[];
   allLeaves(roots).forEach(function(l){
-    if(isTerminal(l))return;           /* R73：终态子树剔除 */
+    if(!isActive(l))return;             /* 终态子树 / 挂起分支都不计入（node-status.isActive） */
     /* 口径＝有效时间线命中本周（effTimeline 沿父链取 assignW/assignD）；
        不按创建层级过滤——P1 建的卡（lvl=top）落周/落日同样是本周的活 */
     if(effTimeline(l).week===wk)out.push(l);
@@ -301,8 +303,7 @@ export function dayItems(roots,dayKey,temps){
   var out=[];
   /* R17 展示层：归属按有效日 makeup||assignD（单日归属，不双列） */
   allLeaves(roots).forEach(function(l){
-    if(isTerminal(l))return;           /* R73：终态子树剔除 */
-    if(suspendedBy(l))return;          /* 挂起分支不进今日（2026-11-17） */
+    if(!isActive(l))return;             /* 终态子树 / 挂起分支都不计入（node-status.isActive） */
     var d=effTimeline(l).day;
     if(d===dayKey)out.push(l);
   });
@@ -326,7 +327,7 @@ export function dayItems(roots,dayKey,temps){
 export function fallenFruits(roots,temps,weekKey,dayKey){
   var out=[];
   allLeaves(roots).forEach(function(l){
-    if(isTerminal(l))return;           /* R73：终态子树剔除 */
+    if(!isActive(l))return;             /* 终态子树 / 挂起分支都不计入（node-status.isActive） */
     var tl=effTimeline(l),d=tl.day;
     if(!d||l.progress>=1)return;
     if(tl.week===weekKey&&d<dayKey)out.push(l);
@@ -344,7 +345,7 @@ export function fallenFruits(roots,temps,weekKey,dayKey){
  * R21 落叶堆（历史欠账）+ R58 跨周未落日欠账。
  * R21：有效日 < weekStart(本周起始日=周日) && 无有效补点 && progress<1。
  * R58：有效日为空、有效周为历史周（周起始日 < 本周起始日）&& 无有效补点 && progress<1。
- * 含临时任务；临时任务没有 assignW 时不进入周度落叶堆。
+ * 含临时任务；没有任何分配的临时任务不属于任何周期，不进落叶堆。
  * @param {Node[]} roots
  * @param {Object[]} temps
  * @param {string} weekStart 本周起始日 'YYYY-MM-DD'（weekDays(weekKey)[0]）
@@ -352,17 +353,16 @@ export function fallenFruits(roots,temps,weekKey,dayKey){
  * @returns {Node[]}
  */
 export function leafPile(roots,temps,weekStart,dayKey){
+  var curM=timeOf(dayKey).m;            /* 当前月＝今天这周（周三）所属的月（R132） */
   var valid=function(n){
     if(n.progress>=1||n.abandoned)return false;
-    if(isTerminal(n))return false;     /* R73：终态子树不计欠账 */
-    if(isProbe(n))return false;        /* 探针豁免债务口径：投入滑移中性（AI-DOC/11 M10），
-                                          超期未落定以"探索投入·待落定"单独呈现（today 消费） */
+    if(!isActive(n))return false;      /* 终态子树 / 挂起分支：不计欠账 */
     var tl=effTimeline(n);
     if(tl.day)return tl.day<weekStart;               /* R21：日级历史欠账（补点已包含） */
     /* R58：没有有效日，但有效周已经是历史周 */
-    if(!tl.week)return false;
-    var ws=weekDays(tl.week)[0];
-    return ws<weekStart;
+    if(tl.week)return weekDays(tl.week)[0]<weekStart;
+    /* 月超时（模块 14 / R128）：只配了月、月已过期。探针不再豁免（与任务块同一套清算）。 */
+    return !!tl.month&&tl.month<curM;
   };
   var out=allLeaves(roots).filter(valid);
   return out.concat(allLeaves(temps||[]).filter(valid));
@@ -384,3 +384,35 @@ export function dayHours(roots,dayKey,temps){
  * @returns {Node}
  */
 export function treeOf(n){for(var x=n;x;x=x.parent)if(!x.parent)return x;return n}
+
+/* ================= 周期清算（模块 14，R131 / R133，2026-12-01） ================= */
+
+/** R131 周期账单（纯派生，不存档）：按**原分配**盘点落在某个周期里的全部任务块。
+ *  level：'m' 月键 | 'w' 周键 | 'd' 日键。返回
+ *  {total, done, here（未完成、仍在该周期）, moved（未完成、已改排到别处）, abandoned, out（终态 / 挂起里未完成的）}。
+ *  历史页横幅用它结账。 */
+export function periodStatement(roots,level,key,dayKey){
+  var pick=function(tl){return level==='m'?tl.month:level==='w'?tl.week:tl.day};
+  var s={total:0,done:0,here:0,moved:0,abandoned:0,out:0};
+  allLeaves(roots).forEach(function(n){
+    if(!isSchedCard(n)||pick(origTimeline(n))!==key)return;
+    s.total++;
+    if((n.progress||0)>=1)s.done++;
+    else if(n.abandoned)s.abandoned++;
+    else if(!isActive(n))s.out++;
+    else if(pick(effTimeline(n))===key)s.here++;
+    else s.moved++;
+  });
+  return s;
+}
+
+/** R133 入口的数据：有任务块记录过的全部月份（按原分配，任何状态都算），新的在前。 */
+export function monthsWithData(roots){
+  var set={};
+  allLeaves(roots).forEach(function(n){
+    if(!isSchedCard(n))return;
+    var m=origTimeline(n).month;
+    if(m)set[m]=1;
+  });
+  return Object.keys(set).sort().reverse();
+}

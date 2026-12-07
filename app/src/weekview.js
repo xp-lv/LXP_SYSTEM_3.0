@@ -1,20 +1,23 @@
 import {data} from './state.js';
-import {addSubtask,updateTask,removeNode,renameNode,assignPeriod,assignProbePackage,unassignPeriod,touch,addTemp,removeTemp,reorderSibling,snapshot} from './mutations.js';
-import {weekDays,dayLabel,today,addDays,parse,weekLabel,effTimeline,dayCapOf} from './calendar.js';
-import {getIslands,treeColorOf} from './world.js';
-import {allTreeRoots} from './world-api.js';
+import {addSubtask,updateTask,updateTemp,removeNode,renameNode,assignPeriod,reassignListToDay,unassignPeriod,addTemp,removeTemp,reorderSibling,reorderTemp,setWOrder} from './mutations.js';
+import {weekDays,dayLabel,today,addDays,parse,effTimeline,dayCapOf} from './calendar.js';
+import {treeColorOf,getActiveTree} from './world.js';
+import {allTreeRoots,getTrees} from './world-api.js';
 import {escHtml} from './utils.js';
+import {toast as cornerToast} from './toast.js';
+import {store} from './store.js';
 import * as q from './queries.js';
 import {projectWeek,projectNode,realOf} from './week-projection.js';
 import {markRendered as viewsMark,showView} from './router.js';
-import {setDay,onWeek} from './period.js';
+import {setDay,setWeek,onWeek} from './period.js';
 import {renderTreePage} from './tree-page.js';
 import {bindInspector,helpOf} from './inspector.js';
 import {attachBadge} from './attachments.js';
-import {govBadge, guardMut, lockGate, govProbeAddMenu} from './gov-ui.js';
-import {depOrderWarn,isProbe} from './governance.js';
+import {govBadge, guardMut, govProbeAddMenu, govToast, odBadge, movedBadge} from './gov-ui.js';
+import {depOrderWarn,isProbe,isSchedCard,isActive,unschedTip,overdueLevels,overdueLabel} from './governance.js';
 import {DAY_ORDER} from './week-docks-pixel.js';
 import {setWeekDockLevels,dockHitAt,setDropHover} from './ascii-sea.js';
+import {takePendingLocate,revealCard,unfoldPath} from './locate.js';
 
 /* ================= 微观规划 · 周视角 v4 =================
    与目标画布/月度详情同构的统一树画布（可复用分解模块）：
@@ -28,6 +31,7 @@ var _ro=false;          /* 当前查看的周是否只读（历史周） */
 var dcInst=null;        /* decomposer 实例 */
 var renderedWk=null;    /* 当前画布实例对应的周（同周重建时保留视角） */
 var _tempCtxClose=null; /* 周画布右键临时任务菜单的关闭器 */
+var _pendingEdit=null;  /* 新建卡后要聚焦改名的真实节点（2026-12-04） */
 
 function dayCap(dk){return dayCapOf(data.caps,dk)}
 
@@ -64,14 +68,54 @@ function syncDockLoads(days){
     setWeekDockLevels(lv);
   }catch(e){}
 }
-/* 逾期未重排：以统一时间线为准。有落日 → 落日早于今天；没有落日但有历史周 → 历史周。
-   无任何排期 = 未排期（断梢），不算逾期。 */
-function isStaleOverdue(n){
-  if(!isLeafN(n)||n.progress>=1||n.abandoned)return false;
-  var t0=today();
-  var tl=n._tl||effTimeline(realOf(n));
-  if(tl.day)return tl.day<t0.d;
-  return !!tl.week&&tl.week<t0.w;
+/* 超时（模块 14 / R128）：以统一时间线为准，日 / 周 / 月三级都算；已完成、已放弃、不算数的由
+   overdueLevels 排除。无任何排期 = 未排期，不算超时。 */
+function odLevels(n){
+  if(!isLeafN(n))return[];
+  return overdueLevels(realOf(n));
+}
+/* 一次拖动要落日的真实排期叶（2026-12-04）：选中的可以是排期叶，也可以是任意一级容器——
+   递归收虚拟子树里的排期叶（已完成 / 放弃 / 终态 / 挂起 / 无工时 / 已经在这一天的跳过，按 id 去重）。
+   探针＝WOOD 分解包：内部的 Wood 按 assignProbePackage 的同一条规则并入（未自带 assignD 的跟随，
+   已排日的保留原排期；子探针本身不跟随，只往下收它里面的 Wood）。 */
+function collectDayLeaves(nodes,dk){
+  var out=[],seen={};
+  function add(r,pkg){
+    if(!r||seen[r.id])return;
+    if(!isSchedCard(r)||(r.progress||0)>=1||r.abandoned||r.closed)return;
+    if(!pkg){
+      if(!isActive(r))return;
+      if(!(r.hours>0))return;                  /* 落日前必须有工时 */
+    }
+    if(effTimeline(r).day===dk)return;
+    seen[r.id]=1;out.push(r);
+  }
+  function walk(v){
+    var real=v&&(v._real||v);
+    if(!real)return;
+    if(real.kind==='probe'){
+      add(real,false);
+      (function wp(p){
+        (p.children||[]).forEach(function(c){
+          if(c.abandoned||c.closed)return;
+          if(c.kind!=='probe'&&!c.assignD)add(c,true);
+          wp(c);
+        });
+      })(real);
+      return;
+    }
+    if(isSchedCard(real))add(real,false);
+    (v.children||[]).forEach(walk);
+  }
+  (nodes||[]).forEach(walk);
+  return out;
+}
+/* 历史周横幅（R133）：过期周的页面按原分配存放原任务，只读；账单纯派生（R131） */
+function histBanner(weekKey){
+  var s=q.periodStatement(allTreeRoots(),'w',weekKey);
+  return '<div class="wk-hist" title="历史周只读（R133）：改排在当前周的页面、月度页或今日页做；原任务按原分配留在这里">'+
+    '历史周 \u00b7 只读 \u00b7 完成 '+s.done+' \u00b7 超时 '+s.here+' \u00b7 已改排 '+s.moved+
+    (s.abandoned?' \u00b7 已放弃 '+s.abandoned:'')+'</div>';
 }
 function wkLabel(k){
   var mon=parse(k);mon=addDays(mon,-3);
@@ -80,11 +124,12 @@ function wkLabel(k){
 }
 /* ---------- 虚拟树：根「本周」→ 目标分组 → 叶子投影路径 ----------
    判定只看叶子（effTimeline.week）；容器只为命中叶子重建祖先路径。
-   未排期临时叶子只在当前周进入「日程池」，不会复制到其它周。 */
-function buildWeekTree(wkKey,isCur){
+   未排期临时叶子只在当前周进入「日程池」，不会复制到其它周。
+   历史周（hist）：按原分配匹配——原本排在这一周的任务块都在，改排走的标 _moved（R133）。 */
+function buildWeekTree(wkKey,isCur,hist){
   var vroot=projectWeek({
     roots:allTreeRoots(),temps:data.temps,wkKey:wkKey,
-    includePool:isCur,
+    includePool:isCur,hist:!!hist,
     tempTitle:'日程',poolTitle:'日程池',
     id:-1
   });
@@ -132,13 +177,20 @@ export function renderWeek(dir){
   if(!wk)wk=today().w;
   var el=document.getElementById('viewWeek');
   var t0=today();
+  /* 跟着果实走：世界里锁定的果实有所在周 → 打开那一周（没有周就保持原样）；路径上收起的卡先展开 */
+  var locate=takePendingLocate();
+  if(locate){
+    var lwk=effTimeline(locate).week;
+    if(lwk&&lwk!==wk)setWeek(lwk);
+    unfoldPath(locate);
+  }
   _ro=wk<t0.w;                                  /* 过去的周只读 */
   var days=weekDays(wk);
   var isCur=wk===t0.w;
   /* 同周重建（落日/移出等刷新）时保留画布视角，避免视跳回居中 */
   var keepScroll=!!(dcInst&&renderedWk===wk);
   renderedWk=wk;
-  var vroot=buildWeekTree(wk,isCur);
+  var vroot=buildWeekTree(wk,isCur,_ro);          /* 历史周按原分配投影（R133） */
   var taskN=0,totH=0;
   vroot.children.forEach(function(g){g.children.forEach(function(t){
     if(t.abandoned)return;taskN++;totH+=sumH(t)})});
@@ -147,7 +199,10 @@ export function renderWeek(dir){
      页面从画布开始（画布直接顶到顶部） */
   dcInst=renderTreePage({
     pageEl:el, hostId:'wkCanvasArea', oldInst:dcInst, keepScroll:keepScroll, render:renderWeek,
+    canMenu:function(){return !_ro},                       /* 历史周右键只提示只读（2026-12-04） */
+    onReadOnly:function(){govToast('历史周只读（R133）')},
     shell:function(){return '<div class="wk-canvas'+(dir>0?' wk-go-r':dir<0?' wk-go-l':'')+'">'+
+      (_ro?histBanner(wk):'')+                     /* 历史周：只读横幅 + 账单（R131 / R133） */
       '<div class="wk-dc" id="wkCanvasArea"></div>'+
       '</div>';},
     options:{
@@ -189,25 +244,19 @@ export function renderWeek(dir){
       if(_ro||n._virtualRoot||n._group)return false;
       var real=realOf(n);
       if(real.abandoned)return false;
-      if(real.kind==='probe')return true;   /* 探针＋＝Wood/子探针菜单（与月度一致） */
-      if(weekDepth(real)>=2)return false;
-      return (isLeafN(real)?(real.hours||0):sumH(n))>0;
+      /* 2026-12-03（用户：周度页面的叶子节点悬浮没有＋）：R101 废除「周域只排不建」以后，往下建卡是
+         四页（P1–P4）通用动词，R3 的「周内结构微切 ≤1 层」只是层级建议、不拦截。原先这里
+         weekDepth>=2 与「工时 > 0」两道门槛把叶子全挡了（用户那棵树在第三层的叶子就没有＋）。撤掉。 */
+      return true;   /* 探针的＋走 onPlus（Wood/子探针菜单），其余走 divide */
     },
     ops:{
       divide:function(parent,fields){
         if(_ro||parent._group||parent._virtualRoot)return null;
         var real=realOf(parent);
         var f=fields||{};
-        /* R62/R63：封锁区周分解预检（建子+落周两步，先过门防半改） */
-        var ov;
-        if(real.lvl!=='temp'){
-          var gate=lockGate(real,'周度分解');
-          if(!gate.ok)return null;
-          if(gate.override)ov={override:true};
-        }
         /* 写回真节点：虚壳只负责展示，新增子级后由投影重新决定它属于哪一周 */
         var c=addSubtask(real,{title:f.title||'',hours:f.hours!=null?f.hours:2,
-          lvl:real.lvl==='temp'?'temp':'week'},ov);
+          lvl:real.lvl==='temp'?'temp':'week'});
         var isTemp=real.lvl==='temp';
         for(var x=parent;x&&!isTemp;x=x.parent)if(x._temp)isTemp=true;
         /* 在当前周画布上新增叶子 → 如果它没有继承到本周排期，就把新叶子排到本周；
@@ -215,8 +264,8 @@ export function renderWeek(dir){
         var tl=effTimeline(c);
         var staysInPool=isTemp&&vroot._includePool&&!tl.day&&!tl.week;
         if(tl.week!==vroot._weekKey&&!staysInPool){
-          if(isTemp){c.assignW=vroot._weekKey;touch()}
-          else assignPeriod(c,'w',vroot._weekKey,{noUndo:true,override:!!ov});
+          if(isTemp)updateTemp(c.id,{assignW:vroot._weekKey});
+          else assignPeriod(c,'w',vroot._weekKey,{noUndo:true});   /* 2026-12-03 修：原先传 override:!!ov，而 ov 只存在于「＋临时任务」对话框里——这里 ReferenceError（ov is not defined），点＋建子任务必抛错 */
         }
         var vc=projectNode(c,parent,(parent.depth||1)+1,
           {wkKey:vroot._weekKey,includePool:vroot._includePool,temp:isTemp});
@@ -229,6 +278,8 @@ export function renderWeek(dir){
         }else{
           setTimeout(renderWeek,0);
         }
+        _pendingEdit=c;
+        renderWeek();
         return vc||c;
       },
       remove:function(node){
@@ -240,7 +291,7 @@ export function renderWeek(dir){
         if(real.lvl==='temp'){
           removeTemp(real.id);               /* 可撤销（R34） */
         }else if(real.lvl==='month'||real.lvl==='top'){
-          guardMut(function(opts){unassignPeriod(real,'w',opts)});  /* 顶层/月度任务移出本周（保留任务本身） */
+          guardMut(function(){unassignPeriod(real,'w')});  /* 顶层/月度任务移出本周（保留任务本身） */
         }else if(real.lvl==='week'){
           removeNode(real);                  /* 周任务=删除子树 */
         }else return false;
@@ -251,14 +302,14 @@ export function renderWeek(dir){
       rename:function(node,title){
         if(_ro||!title)return;
         var real=realOf(node);
-        if(real.lvl==='temp'){real.title=title;touch()}
+        if(real.lvl==='temp')updateTemp(real.id,{title:title});
         else renameNode(real,title);
         node.title=title;
       },
       setHours:function(node,h){
         if(_ro)return;
         var hv=Math.max(0,h),real=realOf(node);
-        if(real.lvl==='temp'){real.hours=hv;touch()}
+        if(real.lvl==='temp')updateTemp(real.id,{hours:hv});
         else if(isLeafN(real))updateTask(real,{hours:hv});
         else return;
         node.hours=hv;
@@ -302,25 +353,46 @@ export function renderWeek(dir){
           :dayLabel(tl.day).split(' ')[0]+' '+tl.day.slice(8);
       }
       var body=day?(h+' \u00b7 '+day):h;
-      var tip=leaf&&!n.abandoned&&n.progress<1&&!tl.day&&real0.kind!=='probe';
-      if(tip)body='<span style="color:#FF6A5A">断梢</span> \u00b7 '+body;
-      return (n.abandoned?('已放弃 \u00b7 '+gb+body):gb+body)+attachBadge(real0.id,true);
+      /* 超时标签（模块 14 / R128）：当前周给"日/周/月超时"；历史周给"超时 / 已改排至 X"（R133） */
+      var od=leaf?(_ro?movedBadge(real0):odBadge(real0)):'';
+      return (n.abandoned?('已放弃 \u00b7 '+gb+body):gb+body)+od+attachBadge(real0.id,true);
     },
-    brokenTip:function(n){
-      if(!isLeafN(n)||n.abandoned||n.progress>=1)return false;
-      var tl=n._tl||effTimeline(realOf(n));
-      return !tl.day;
-    }, /* 未落日：断梢形态 */
-    alert:function(n){return isStaleOverdue(n)},   /* 逾期未重排：红色感叹号 */
+    /* 未排日圆环：任务块/探针卡沿父链排不到具体某一天（与世界的红光同一个判定；超时的块只给感叹号） */
+    mark:function(n){
+      if(n._virtualRoot||n._group)return null;
+      return unschedTip(realOf(n));
+    },
+    /* 超时未改排：红色感叹号，悬停说明带层级（模块 14 / R128）；历史周只给标签，不给感叹号 */
+    alert:function(n){
+      if(_ro)return null;
+      var lv=odLevels(n);
+      return lv.length?('排到的周期已经过了（'+overdueLabel(lv)+'）· 拖到未过期的日即重新分配'):null;
+    },
     canAbandon:function(n){
       var real=realOf(n);
       return !_ro&&isLeafN(real)&&real.lvl!=='temp'&&!n._virtualRoot&&!n._group;
     },
+    /* Ctrl/⌘ 多选（2026-12-04）：周页画的是全部活树，任何一棵活树的卡都能入选（跨树落日：撤销快照
+       按被改的树拍）。但一步撤销只有一份快照，一批只能落在一棵树里——选区限同一棵树：点到了别的树的卡，
+       选区从那张重新开始（decomposer 的 select.groupOf）。临时任务不属树，和哪棵树都能同选。 */
+    select:{canSelect:function(n){
+      var real=realOf(n);
+      if(!real)return false;
+      if(real.lvl==='temp')return true;
+      var tr=q.treeOf(real);
+      return !!real.parent&&(tr===getActiveTree()||tr===data.root||(getTrees()||[]).indexOf(tr)>=0);
+    },groupOf:function(n){
+      var real=realOf(n);
+      return real&&real.lvl!=='temp'&&real.parent?q.treeOf(real).id:null;
+    }},
     drag:{
       canDrag:function(n){
-        if(_ro||n._virtualRoot||n._group||n.abandoned)return false;
-        /* 本周画布上的所有真实叶子都可拖到日期列；不再限 month/week */
-        return isLeafN(n);
+        if(_ro||n._virtualRoot||n._group||n.abandoned||(n.progress||0)>=1)return false;   /* 已完成不可重新分配（R127） */
+        var real=realOf(n);
+        if(!real||real.abandoned||real.closed)return false;
+        if(!real.parent&&real.lvl!=='temp')return false;   /* 树根不整包拖（一次落掉整棵树不是意图） */
+        /* 2026-12-04：容器（分支/探针）也可拖——落点展开成子树里的真实排期叶（collectDayLeaves） */
+        return true;
       },
       hitTest:function(px,py){
         var h=dockHitAt(px,py);
@@ -333,34 +405,55 @@ export function renderWeek(dir){
       ghostText:function(n,el){
         if(!(n.hours>0))return n.title+' 未填工时 · 落日前须补';
         if(!el)return n.title+' → 拖到日期列';
-        var isMk=isStaleOverdue(n);
+        var isMk=odLevels(n).length>0;
         var load=dayLoad(el.dataset.dk),cap=dayCap(el.dataset.dk);
         var full=load+(n.hours||0)>cap;
         return n.title+' → '+(isMk?'补 ':'')+dayLabel(el.dataset.dk).split(' ')[0]+' '+
           el.dataset.dk.slice(8)+(full?' ⚠超容':'');
       },
+      ghostListText:function(list,el){
+        return el?(list.length+' 项 → 落日 '+el.dataset.dk.slice(5)):
+          (list.length+' 项 → 拖到日期列');
+      },
       onDrop:function(n,el){
         if(_ro){toast('warn','过去的周只读');return}
-        if(!(n.hours>0)){
-          toast('warn','「'+n.title+'」未填工时 · 点击工时补填后落日');
+        var dk=el.dataset.dk;if(!dk)return;
+        if(dk<today().d){
+          toast('warn','这一天已经过了——只能改排到未过期的日（R129）');   /* 日分配以周未超时为前提 */
           return;
         }
-        var real=realOf(n);
-        var done=false;
-        guardMut(function(opts){
-          if(isStaleOverdue(n))updateTask(real,{makeup:el.dataset.dk},opts);
-          else assignPeriod(real,'d',el.dataset.dk,opts);
-          done=true;
-        });
+        var leaves=collectDayLeaves([n],dk);
+        if(!leaves.length){
+          if(isLeafN(n)&&!(n.hours>0))toast('warn','「'+n.title+'」未填工时 · 点击工时补填后落日');
+          else toast('warn','没有可落日的排期叶（已在这一天 / 已完成 / 无工时）');
+          return;
+        }
+        var res={moved:0,makeup:0},done=false;
+        guardMut(function(){res=reassignListToDay(leaves,dk);done=true});
         if(!done)return;
-        /* 探针＝WOOD 分解包：内部所有未排期 Wood 跟随探针落日（已排期的保留） */
-        var moved=0;
-        if(isProbe(real))moved=assignProbePackage(real,'d',el.dataset.dk,{noUndo:true});
-        warnDepOrder(real);
+        warnDepOrder(realOf(n));
         renderWeek();
-        var load=dayLoad(el.dataset.dk),cap=dayCap(el.dataset.dk);
-        toast(load>cap?'warn':'ok','已落日 '+el.dataset.dk.slice(5)+' · '+Math.round(load)+'/'+cap+'h'+
-          (moved?'（随探针带入 '+moved+' 项内部 Wood）':''));
+        var load=dayLoad(dk),cap=dayCap(dk);
+        toast(load>cap?'warn':'ok','已落日 '+dk.slice(5)+' · '+Math.round(load)+'/'+cap+'h'+
+          (leaves.length>1?'（带动 '+leaves.length+' 项'+(res.makeup?' · 补点 '+res.makeup:'')+'）':''));
+      },
+      onDropList:function(list,el){
+        if(_ro){toast('warn','过去的周只读');return}
+        var dk=el.dataset.dk;if(!dk)return;
+        if(dk<today().d){
+          toast('warn','这一天已经过了——只能改排到未过期的日（R129）');
+          return;
+        }
+        var leaves=collectDayLeaves(list,dk);
+        if(!leaves.length){toast('warn','选中的卡没有可落日的排期叶（已在这一天 / 已完成 / 无工时）');return}
+        var res={moved:0,makeup:0},done=false;
+        guardMut(function(){res=reassignListToDay(leaves,dk);done=true});
+        if(!done)return;
+        leaves.forEach(function(r){warnDepOrder(r)});
+        renderWeek();
+        var load=dayLoad(dk),cap=dayCap(dk);
+        toast(load>cap?'warn':'ok','已落日 '+dk.slice(5)+' · '+Math.round(load)+'/'+cap+
+          'h（'+list.length+' 张卡带动 '+leaves.length+' 项'+(res.makeup?' · 补点 '+res.makeup:'')+'）');
       }
     },
     reorder:{
@@ -379,21 +472,9 @@ export function renderWeek(dir){
       onReorder:function(n,before,after){
         var real=realOf(n),bReal=before?realOf(before):null;
         if(real.lvl==='temp'){
-          var arr=real.parent?real.parent.children:(data.temps||[]);
-          if(bReal&&bReal.parent!==real.parent)return false;
-          var from=arr.indexOf(real);if(from<0)return false;
-          var to=bReal?arr.indexOf(bReal):arr.length;
-          if(to<0)return false;
-          if(after)to++;
-          if(to>arr.length)to=arr.length;
-          if(to===from||to===from+1)return false;
-          snapshot();
-          arr.splice(from,1);
-          if(to>from)to--;
-          arr.splice(to,0,real);
-          touch();
-          renderWeek();
-          return true;
+          var moved=reorderTemp(real,bReal,after);
+          if(moved)renderWeek();
+          return moved;
         }
         var group=weekGroupOf(n);
         if(group){
@@ -405,12 +486,10 @@ export function renderWeek(dir){
           if(after)gt++;
           if(gt>ga.length)gt=ga.length;
           if(gt===gf||gt===gf+1)return false;
-          snapshot();
           ga.splice(gf,1);
           if(gt>gf)gt--;
           ga.splice(gt,0,n);
-          ga.forEach(function(x,i){var r=x._real||x;r.wOrder=i});
-          touch();
+          setWOrder(ga.map(function(x,i){return [x._real||x,i]}));   /* 同一顶层目标下的卡片顺序：只写 wOrder，不改真实父子关系 */
           renderWeek();
           return true;
         }
@@ -438,13 +517,18 @@ export function renderWeek(dir){
       tempMenu(e.clientX,e.clientY);
     });
   }
+  if(locate)revealCard(dcInst,document.getElementById('wkCanvasArea'),locate);
   syncDockLoads(days);
+  if(_pendingEdit){
+    var _pe=_pendingEdit;_pendingEdit=null;
+    if(dcInst&&dcInst.editNode)dcInst.editNode(_pe);   /* DOM 已建好，直接聚焦（不靠 rAF：后台标签页会节流） */
+  }
 }
 
 /* 点码头：进入对应星期的当日视图（与旧日分配列点击同义） */
-window.addEventListener('deco-day',function(e){
+store.on('deco:day',function(d){
   try{
-    var wd=e.detail&&e.detail.wd;
+    var wd=d&&d.wd;
     if(wd==null||wd<0)return;
     var days=weekDays(wk||today().w);
     var dk=days[(wd+1)%7];
@@ -478,21 +562,9 @@ function findTree(id){
 }
 
 /* ---------- 临时任务弹窗 / toast ---------- */
+/* 消息按纯文本显示（实现见 toast.js）；此前这里把消息拼进 innerHTML */
 function toast(kind,msg){
-  var ICONS={ok:'var(--lx-ok,#4CC38A)',warn:'var(--lx-warn,#D9A13E)'};
-  var wrap=document.querySelector('.toast-wrap');
-  if(!wrap){wrap=document.createElement('div');wrap.className='toast-wrap';
-    wrap.style.cssText='position:fixed;bottom:22px;right:22px;z-index:100;display:flex;flex-direction:column;gap:8px;pointer-events:none';
-    document.body.appendChild(wrap)}
-  var t=document.createElement('div');
-  t.style.cssText='display:flex;align-items:center;gap:10px;min-width:220px;padding:10px 14px;'+
-    'border-radius:8px;background:var(--lx-bg-2);border:1px solid var(--lx-line-2);'+
-    'box-shadow:0 12px 40px rgba(0,0,0,.55);font-size:11.5px;color:var(--lx-text-1);pointer-events:auto';
-  t.innerHTML='<i style="width:7px;height:7px;border-radius:50%;flex:none;background:'+ICONS[kind]+
-    ';box-shadow:0 0 8px '+ICONS[kind]+'"></i><span>'+msg+'</span>';
-  wrap.appendChild(t);
-  setTimeout(function(){t.style.opacity='0';t.style.transition='opacity .24s';
-    setTimeout(function(){t.remove()},260)},2400);
+  cornerToast(msg,kind);
 }
 
 /* ---------- 临时任务：右键空白处 → ＋临时任务（2026-11-18 恢复） ----------

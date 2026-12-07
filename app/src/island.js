@@ -1,7 +1,7 @@
 import THREE from './three.js';
 import {scene} from './scene.js';
 import {buildFloatingIslandBody} from './demo/floatingIsland.js';
-import {setClouds} from './demo/env.js';
+import {setClouds,skyUniforms} from './demo/env.js';
 
 /* ================= 岛体建造（island.js）——单岛无标志 =================
    唯一一座世界岛：demo「三峰一谷」地形管线（地形 / 溪流 / 岛缘跌水）。
@@ -13,14 +13,20 @@ export function buildIslandMesh(island){
   disposeIslandMesh(island);
 
   const scale=WORLD_ISLAND_R/21.5;
+  /* occupied：这个坑里现在有没有树（只用来决定要不要在坑下垫土面；坑位坐标照旧，不写进文档） */
   const flattenLocal=island.treeSlots.map(function(s){
-    return {x:s.x/scale,z:s.z/scale,r:90/scale};
+    return {x:s.x/scale,z:s.z/scale,r:90/scale,occupied:s.treeId!=null};
   });
   const body=buildFloatingIslandBody({
     R0:WORLD_ISLAND_R,
     flattenLocal:flattenLocal,
+    skyUniforms:skyUniforms(),                /* 水面映天光用 */
     includeMini:true,
-    includeClouds:true,
+    /* 三维的贴片云不建了（2026-11-27，用户：和油画背景融不到一起）：世界页的云换成二维的云团
+       （demo/clouds.js，画在岛的前后两层、带视差）。建造器里那几组云的代码原样留着，这里改回 true 就能对比。
+       demo 页不走这里，照旧是三维的云 */
+    includeClouds:false,
+    includeFarClouds:false,                   /* 远处那四组云不建：画面让给油画背景（2026-11-25） */
     includeBirds:true
   });
   setClouds(body.clouds);

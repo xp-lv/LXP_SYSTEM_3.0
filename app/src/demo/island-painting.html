@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>从画里浮出的岛 · 概念示意</title>
+<style>
+  :root{
+    --ink:#050a16;
+    --paper:#efe3c6;
+    --gold:#e6c273;
+    --mist:rgba(214,230,240,.9);
+    --edge:clamp(20px,4.2vw,56px);
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,"Songti SC","Noto Serif CJK SC",Georgia,serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  html,body{height:100%}
+  body{
+    margin:0;overflow:hidden;background:var(--ink);color:var(--paper);
+    font-family:var(--serif);-webkit-font-smoothing:antialiased;
+  }
+  #paint{
+    position:fixed;inset:0;width:100%;height:100%;display:block;
+    pointer-events:none;z-index:0;
+    transform-origin:50% 50%;
+    will-change:transform;
+  }
+  #scene{
+    position:fixed;inset:0;width:100%;height:100%;display:block;
+    touch-action:none;cursor:grab;outline:none;z-index:2;
+  }
+  #scene:active{cursor:grabbing}
+  #scene:focus-visible{outline:2px solid var(--gold);outline-offset:-6px}
+
+  #waves{
+    position:fixed;inset:0;pointer-events:none;z-index:3;overflow:hidden;
+    -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 8%,#000 92%,transparent 100%);
+    mask-image:linear-gradient(90deg,transparent 0,#000 8%,#000 92%,transparent 100%);
+  }
+  #waves::after{
+    content:'';position:absolute;left:0;right:0;bottom:0;height:12%;z-index:99;
+    background:linear-gradient(to top,rgba(3,9,16,.45),rgba(3,9,16,.16) 55%,rgba(3,9,16,0));
+  }
+  #waves .wave{
+    position:absolute;background-repeat:no-repeat;background-size:100% 100%;
+    transform-origin:50% 100%;will-change:transform;
+    backface-visibility:hidden;
+  }
+
+  /* 画布纹理与暗角只盖在油画上，让三维的岛保持锐利。 */
+  #weave{
+    position:fixed;inset:0;pointer-events:none;z-index:1;
+    mix-blend-mode:overlay;opacity:.26;
+    background-image:
+      repeating-linear-gradient(0deg,rgba(255,255,255,.5) 0 1px,transparent 1px 3px),
+      repeating-linear-gradient(90deg,rgba(255,255,255,.35) 0 1px,transparent 1px 3px);
+  }
+  #vignette{
+    position:fixed;inset:0;pointer-events:none;z-index:1;
+    background:radial-gradient(ellipse at 50% 44%,transparent 40%,rgba(3,8,18,.58) 100%);
+  }
+  .scrim{
+    position:fixed;left:0;bottom:0;width:min(760px,66vw);height:38vh;pointer-events:none;z-index:6;
+    background:radial-gradient(130% 100% at 0% 100%,rgba(4,9,18,.72),rgba(4,9,18,0) 72%);
+  }
+
+  .cap{
+    position:fixed;left:var(--edge);bottom:var(--edge);z-index:7;
+    max-width:min(44ch,52vw);
+  }
+  .cap-k{
+    font-family:var(--mono);font-size:11px;letter-spacing:.32em;
+    color:rgba(230,194,115,.85);text-transform:uppercase;
+  }
+  .cap h1{
+    margin:.45em 0 .3em;font-weight:500;font-size:clamp(22px,3.1vw,40px);
+    letter-spacing:.05em;line-height:1.18;text-shadow:0 2px 18px rgba(3,8,18,.85);
+  }
+  .cap p{
+    margin:0;font-size:clamp(12px,1.05vw,14px);letter-spacing:.14em;
+    color:rgba(222,232,244,.74);text-shadow:0 1px 14px rgba(3,8,18,.9);
+  }
+  .hint{
+    position:fixed;right:var(--edge);bottom:var(--edge);z-index:7;
+    font-family:var(--mono);font-size:11px;letter-spacing:.1em;
+    color:rgba(214,230,240,.62);text-shadow:0 1px 12px rgba(3,8,18,.9);
+    text-align:right;line-height:1.7;
+  }
+
+  #loader{
+    position:fixed;inset:0;z-index:9;display:grid;place-items:center;
+    background:var(--ink);color:rgba(222,232,244,.7);
+    font-family:var(--mono);font-size:12px;letter-spacing:.34em;
+    transition:opacity .9s ease;
+  }
+  #loader.done{opacity:0;pointer-events:none}
+
+  #fallback{
+    position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:10;
+    max-width:min(34rem,80vw);padding:28px 30px;
+    border:1px solid rgba(230,194,115,.35);background:rgba(8,14,26,.92);
+    font-size:14px;line-height:1.7;letter-spacing:.05em;text-align:center;
+  }
+  #fallback[hidden]{display:none}
+
+  @media (max-width:620px){
+    .hint{display:none}
+    .cap{max-width:74vw}
+  }
+</style>
+</head>
+<body>
+<canvas id="paint" aria-hidden="true"></canvas>
+<canvas id="scene" tabindex="0" role="img"
+        aria-label="概念示意：一座三维浮空岛和环绕它的立体云团悬在梵高风格的油画之上，屏幕下缘贴着一层层二维的海浪，浪与浪之间随拖拽改变距离，海浪始终留在画面底部。左键拖拽旋转，右键或按住 Shift 拖拽平移，滚轮缩放；也可用方向键旋转、WASD 平移、加减键缩放，P 键开关画意效果。"></canvas>
+<div id="waves" aria-hidden="true"></div>
+<div id="weave" aria-hidden="true"></div>
+<div id="vignette" aria-hidden="true"></div>
+<div class="scrim" aria-hidden="true"></div>
+
+<div class="cap">
+  <div class="cap-k">概念示意 · 多层浮浪</div>
+  <h1>从画里浮出的岛</h1>
+  <p>油画背景 · 实体岛屿 · 逐层散开的海浪</p>
+</div>
+<div class="hint">左键旋转 · 右键 / Shift 拖拽平移<br>滚轮缩放 · WASD 平移 · 方向键旋转 · R 复位 · P 画意</div>
+
+<div id="loader">正在铺画布</div>
+<div id="fallback" hidden></div>
+
+<noscript><div style="position:fixed;inset:0;display:grid;place-items:center;background:#050a16">这个示意需要启用 JavaScript。</div></noscript>
+
+<script src="../../vendor/three.min.js"></script>
+<script type="module" src="./island-painting.js"></script>
+</body>
+</html>

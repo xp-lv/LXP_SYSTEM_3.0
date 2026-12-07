@@ -31,9 +31,15 @@ git add -A && git commit -m "改动说明"
 # 2. 语法检查
 node --check server.js
 
-# 3. 重启
-taskkill /F /IM node.exe
+# 3. 重启——只结束监听该端口的那个 node 进程。
+#    不要用 taskkill /F /IM node.exe：那会杀掉本机「所有」Node 进程
+#    （ZCODE 的 MCP 服务、Zotero 的本地接口、别的项目……）。
+#    Windows PowerShell：
+$serverPid = (Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue).OwningProcess
+if ($serverPid) { Stop-Process -Id $serverPid -Force }
 start.bat
+#    Linux / macOS：
+#    lsof -ti tcp:8080 | xargs -r kill
 
 # 4. 验证
 curl http://localhost:8080/api/health

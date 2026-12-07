@@ -148,8 +148,18 @@ function openConfirm(tree) {
   if (cancel) cancel.focus();
 }
 
+/* 主循环每帧都会调用 update()：位置和显隐没变的时候不碰 DOM（此前每帧给每棵树的按钮写三遍 style）。 */
+function place(st, x, y) {
+  const key = Math.round(x) + ',' + Math.round(y);
+  if (st._shown && st._key === key) return;
+  st._shown = true; st._key = key;
+  st.el.style.display = 'flex';
+  st.el.style.left = x + 'px';
+  st.el.style.top = y + 'px';
+}
+function hide(st) { if (st._shown) { st._shown = false; st._key = null; st.el.style.display = 'none'; } }
 function hideAll() {
-  _buttons.forEach(function (st) { st.el.style.display = 'none'; });
+  _buttons.forEach(hide);
 }
 
 function update() {
@@ -161,19 +171,17 @@ function update() {
   const w = innerWidth, h = innerHeight;
   _buttons.forEach(function (st) {
     const slot = slotOf(isl, st.tree);
-    if (!slot) { st.el.style.display = 'none'; return; }
+    if (!slot) { hide(st); return; }
     const wp = getTreeWorldPos(isl, slot);
     V.set(wp.x, wp.y + H * 1.02, wp.z).project(camera);
-    if (V.z < -1 || V.z > 1) { st.el.style.display = 'none'; return; }
+    if (V.z < -1 || V.z > 1) { hide(st); return; }
     const x = (V.x * .5 + .5) * w;
     const y = (-V.y * .5 + .5) * h;
     if (x < -60 || x > w + 60 || y < -40 || y > h + 40) {
-      st.el.style.display = 'none';
+      hide(st);
       return;
     }
-    st.el.style.display = 'flex';
-    st.el.style.left = x + 'px';
-    st.el.style.top = y + 'px';
+    place(st, x, y);
   });
 }
 

@@ -1,3 +1,44 @@
+import {PALETTE} from './config.js';
+import {flashCard} from './locate.js';
+
+/* ================= 果实 → 卡片（世界 → 规划页的任务跟随）=================
+   云雾散开的同时，一颗果实从它在世界里的屏幕位置起飞，放大成卡片大小落到目标卡上，
+   落定的一刻目标卡高亮。目标卡所在的页面此刻还在入场（整体位移 / 渐显），
+   所以飞行途中逐帧重新量目标卡的位置，而不是起飞时量一次。 */
+var FLY=720;                                   /* 单次飞行时长 ms */
+export function flyFruitToCard(from,toEl,color){
+  if(!from||!toEl||!toEl.getBoundingClientRect)return;
+  var c=color||PALETTE.floating;
+  var g=document.createElement('div');
+  g.setAttribute('aria-hidden','true');g.className='fly-fruit';
+  g.style.cssText='position:fixed;left:0;top:0;z-index:120;pointer-events:none;opacity:1;'+
+    'background:radial-gradient(circle at 50% 46%,'+c+' 0%,'+c+' 50%,rgba(255,90,78,0) 72%)';
+  document.body.appendChild(g);
+  var t0=null,flashed=false,raf=0,timer=0,dead=false;
+  function tick(now){
+    if(dead)return;
+    if(t0===null)t0=now;
+    var k=Math.min(1,(now-t0)/FLY),e=1-Math.pow(1-k,3);
+    var r=toEl.getBoundingClientRect();
+    var w=18+(r.width-18)*e,h=18+(r.height-18)*e;
+    var x=from.x-w/2+(r.left+r.width/2-from.x)*e,y=from.y-h/2+(r.top+r.height/2-from.y)*e;
+    g.style.transform='translate('+x.toFixed(1)+'px,'+y.toFixed(1)+'px)';
+    g.style.width=w.toFixed(1)+'px';g.style.height=h.toFixed(1)+'px';
+    g.style.borderRadius=(50-42*e).toFixed(1)+'%';
+    g.style.opacity=k<.55?'1':String(1-(k-.55)/.45);
+    if(!flashed&&k>=.6){flashed=true;flashCard(toEl)}
+    if(k>=1){dead=true;g.remove();return}
+    step();
+  }
+  /* 逐帧推进：rAF 被挂起的环境里用定时兜底，先到先得 */
+  function step(){
+    cancelAnimationFrame(raf);clearTimeout(timer);
+    raf=requestAnimationFrame(function(){clearTimeout(timer);tick(performance.now())});
+    timer=setTimeout(function(){cancelAnimationFrame(raf);tick(performance.now())},40);
+  }
+  step();
+}
+
 /* ================= 周度框飞移 v4（共享元素变形，§7.0） =================
    月→周：月详情的周度球按原样克隆起飞（同尺寸/椭圆/底色/内容），
    飞行中几何形态（尺寸/圆角/底色/边色）连续演变为周度条胶囊，

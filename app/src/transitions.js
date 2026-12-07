@@ -14,7 +14,9 @@ export var SEA_T={
   planEnterY:846,    /* 宏观树入场位移（大货轮行程） */
   planEnterD:1930,   /* 宏观树入场时长 */
   monthEnterY:220, monthEnterD:800,
-  weekEnterY:260, weekEnterD:700
+  weekEnterY:260, weekEnterD:700,
+  veilIn:1100, veilOut:1000,  /* 云幕：盖住 / 散开 */
+  rise:1300                 /* 回到世界：镜头缓缓漂回原机位 */
 };
 /* 两屏池塘镜头的缓动（cubic-bezier .42,0,.58,1 的求值器） */
 export function cubicBezierEase(x1,y1,x2,y2){
@@ -32,4 +34,21 @@ export function cubicBezierEase(x1,y1,x2,y2){
     }
     return calc(t,y1,y2);
   };
+}
+
+/* 下一绘制帧之后执行（双 rAF 对齐帧边界）。rAF 被挂起的环境里（后台标签页）用定时兜底：
+   先到先得，只执行一次。 */
+export function afterPaint(fn){
+  var done=false;
+  var go=function(){if(done)return;done=true;fn()};
+  try{
+    requestAnimationFrame(function(){requestAnimationFrame(go)});
+  }catch(e){}
+  setTimeout(go,140);
+}
+
+/* 系统开了"减少动态效果"：转场按瞬时处理（不起雾、不推镜头、不飞卡片） */
+export function reduceMotion(){
+  try{return !!(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)}
+  catch(e){return false}
 }

@@ -5,12 +5,20 @@
    - 同一容器如果只有部分叶子命中，只挂命中的那部分，其它叶子留在它们自己的周；
    - 临时任务中“没有日也没有周”的叶子只在当前周进入日程池，绝不在每个当前/未来周重复出现。
    投影返回的节点是只读展示壳；所有写操作必须先 realOf(n) 回到真节点。 */
-import {effTimeline} from './calendar.js';
-import {suspendedBy} from './governance.js';
+import {effTimeline,origTimeline} from './calendar.js';
+import {isActive} from './governance.js';
 
 export function realOf(n){return n&&n._real?n._real:n}
 
 function isLeafN(n){return !(n.children&&n.children.length)}
+
+/* 时间线：当前周用当前分配；历史周（ctx.hist，R133）用原分配——原本排在这一周的任务块都在，
+   改排走的标 _moved。原任务是否改排过：原分配与当前分配在任一级不同。 */
+function tlOf(real,ctx){return ctx.hist?origTimeline(real):effTimeline(real)}
+function movedFrom(real){
+  const o=origTimeline(real),c=effTimeline(real);
+  return !!((o.day&&o.day!==c.day)||(o.week&&o.week!==c.week)||(o.month&&o.month!==c.month));
+}
 
 function matches(tl,ctx){
   if(tl.week&&tl.week===ctx.wkKey)return true;
@@ -35,6 +43,7 @@ function wrapLeaf(real,tl,parent,depth,ctx){
     assignW:tl.week||null,
     _real:real,_tl:tl
   };
+  if(ctx.hist)v._moved=movedFrom(real);
   if(tl.day){
     if(tl.daySource==='makeup')v.makeup=tl.day;
     else v.assignD=tl.day;
@@ -66,14 +75,17 @@ function wrapContainer(real,kids,parent,depth,ctx){
    不再只发一张叶子卡等悬浮窗；折叠态记 _p1fold（三视图共享开关）。
    探针自身未命中时，其命中的子级仍按各自周照常投影。 */
 function projectBranch(real,parent,depth,ctx){
-  if(!real||real.abandoned)return null;
-  if(suspendedBy(real))return null;      /* 挂起分支不进周画布（2026-11-17） */
+  if(!real)return null;
+  /* 与周负载统计（queries.weekLeaves）、今日清单同一个口径：终态（含已关闭的祖先分支）
+     和挂起分支都不投影。此前这里只看 abandoned + 挂起，漏了 closed——已关闭分支的叶子
+     仍被画到周画布上，而同一周的负载统计里没有它。 */
+  if(!isActive(real))return null;
   if(real.kind==='probe'){
-    const tl=effTimeline(real);
+    const tl=tlOf(real,ctx);
     if(matches(tl,ctx))return wrapProbeCard(real,tl,parent,depth,ctx);
   }
   if(isLeafN(real)){
-    const tl=effTimeline(real);
+    const tl=tlOf(real,ctx);
     if(!matches(tl,ctx))return null;
     return wrapLeaf(real,tl,parent,depth,ctx);
   }
@@ -87,18 +99,18 @@ function projectBranch(real,parent,depth,ctx){
 }
 
 /* —— 探针内联子树（周画布用；不过滤周——它们是探针的内部结构，跟着探针走） —— */
-function probeKidCard(real,parent,depth){
-  const v=wrapLeaf(real,effTimeline(real),parent,depth,{temp:false});
+function probeKidCard(real,parent,depth,ctx){
+  const v=wrapLeaf(real,tlOf(real,ctx||{}),parent,depth,{temp:false,hist:ctx&&ctx.hist});
   v._p1tree=true;
   return v;
 }
-function probeWoodCard(real,parent,depth){
-  const v=probeKidCard(real,parent,depth);
+function probeWoodCard(real,parent,depth,ctx){
+  const v=probeKidCard(real,parent,depth,ctx);
   v.leaf=false;v._collapsed=!!real._p1fold;
   (real.children||[]).forEach(function(c){
     if(c.abandoned||c.closed)return;
-    v.children.push(c.kind==='probe'?wrapProbeCard(c,effTimeline(c),v,depth+2,{temp:false})
-                                    :probeWoodCard(c,v,depth+1));
+    v.children.push(c.kind==='probe'?wrapProbeCard(c,tlOf(c,ctx||{}),v,depth+2,ctx||{temp:false})
+                                    :probeWoodCard(c,v,depth+1,ctx));
   });
   return v;
 }
@@ -107,8 +119,8 @@ function wrapProbeCard(real,tl,parent,depth,ctx){
   v.leaf=false;v._p1tree=true;v._collapsed=!!real._p1fold;
   (real.children||[]).forEach(function(c){
     if(c.abandoned||c.closed)return;
-    v.children.push(c.kind==='probe'?wrapProbeCard(c,effTimeline(c),v,depth+2,{temp:false})
-                                    :probeWoodCard(c,v,depth+1));
+    v.children.push(c.kind==='probe'?wrapProbeCard(c,tlOf(c,ctx),v,depth+2,ctx)
+                                    :probeWoodCard(c,v,depth+1,ctx));
   });
   return v;
 }
@@ -182,11 +194,11 @@ function projectTemps(temps,ctx,id,o){
  */
 export function projectWeek(o){
   o=o||{};
-  const ctx={wkKey:o.wkKey,includePool:!!o.includePool,temp:false};
+  const ctx={wkKey:o.wkKey,includePool:!!o.includePool,temp:false,hist:!!o.hist};
   const vroot={
     id:o.id!=null?o.id:-1,title:o.title||'本周',depth:0,parent:null,children:[],
     leaf:false,lvl:'virtual',_virtual:true,_virtualRoot:true,_weekKey:o.wkKey,
-    _includePool:!!o.includePool
+    _includePool:!!o.includePool,_hist:!!o.hist
   };
   (o.roots||[]).forEach(function(root){
     /* 组 id 由真实树 id 派生：前一组变空时，后一组 3D 枝形不会因序号漂移而变形 */

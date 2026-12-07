@@ -8,9 +8,10 @@
 .dc-scroll.panning{cursor:var(--cur-pan,default)}
 .dc-canvas{position:relative}
 .dc-svg{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
-.dc-svg path{fill:none;stroke-width:1;stroke-linecap:round;stroke-linejoin:round;
-  transition:stroke .15s,stroke-opacity .15s,stroke-width .15s}
-.dc-svg path.hl{stroke:var(--bd-accent,#8B96F8)!important;stroke-opacity:.95!important;stroke-width:2!important}
+/* 连线件 .dc-rib（2026-12-04 锥形枝条）：干线 / 箭头 / 起点圆点都是实心形状，
+   颜色和不透明度由 JS 写在 fill / fill-opacity 上；悬停高亮＝换成强调色的填充 */
+.dc-svg .dc-rib{stroke:none;transition:fill .15s,fill-opacity .15s}
+.dc-svg .dc-rib.hl{fill:var(--bd-accent,#8B96F8)!important;fill-opacity:.95!important}
 .dc-node{position:absolute;transform:translateY(-50%);
   /* 极简定稿（同 ascii-blocks-proposal）：每卡一张 5px 像素底纹 canvas + 文字，
      无边框/无实底/无阴影，尺寸随内容 */
@@ -103,13 +104,27 @@
   background:transparent;cursor:default}
 .dc-node.dc-woodplus .n-name{color:var(--bd-accent,#8B96F8);font-size:11px;cursor:default}
 .dc-node.dc-woodplus:hover{background:rgba(139,150,248,.10)}
-.dc-node .n-dot{position:absolute;right:5px;top:5px;width:6px;height:6px;border-radius:50%;
-  background:#FF5A4E;pointer-events:none}   /* 宿主 badge：未落日红点 */
-/* 宿主警示徽标：逾期未重新排期（红色感叹号，压在卡片右上角外沿） */
+/* 未排日圆环（宿主 mark 钩子）：卡片左上角的空心红环，常显。
+   命中区 15px（环本身 6px）便于悬停看说明；空心，与「逾期」那枚实心感叹号区分。
+   点击/拖拽在 bind() 里绕过它，不触发卡片主操作。 */
+.dc-node .n-mark{position:absolute;left:1px;top:1px;width:15px;height:15px;padding:0;border:0;
+  background:none;-webkit-appearance:none;appearance:none;z-index:4;cursor:help}
+.dc-node .n-mark::after{content:'';position:absolute;left:3.5px;top:3.5px;width:7px;height:7px;border-radius:50%;
+  box-shadow:inset 0 0 0 1.5px #FF5A4E,0 0 5px rgba(255,90,78,.4)}
+/* 宿主警示徽标：超时未重新分配（红色感叹号，压在卡片右上角外沿；宿主 alert 钩子可返回悬停文案） */
 .dc-node .n-alert{position:absolute;right:-8px;top:-8px;width:17px;height:17px;border-radius:50%;
   background:#F5222D;color:#fff;font:800 11px/17px -apple-system,'Segoe UI',sans-serif;
   text-align:center;z-index:4;pointer-events:none;
   box-shadow:0 0 0 2px var(--bd-surface,#151922),0 2px 8px rgba(245,34,45,.5)}
+/* 超时标签（模块 14 / R128）：三个规划页的卡片 meta 与今日页落叶堆共用。按最外层过期周期着色——
+   日超时 琥珀、周超时 红、月超时 深红；.moved = 历史页里"已改排到别处"的原任务。 */
+.od-tag{display:inline-block;margin-left:4px;padding:0 5px;border-radius:7px;font-size:9px;font-weight:600;
+  line-height:14px;vertical-align:1px;letter-spacing:.2px;white-space:nowrap;
+  background:rgba(245,34,45,.16);color:#FF6B5A;border:1px solid rgba(245,34,45,.35)}
+.od-tag.od-d{background:rgba(217,161,62,.16);color:#E8B04A;border-color:rgba(217,161,62,.45)}
+.od-tag.od-m{background:rgba(229,105,111,.28);color:#FF8A8A;border-color:rgba(229,105,111,.6)}
+.od-tag.moved{background:rgba(139,150,248,.14);color:#A7AEF8;border-color:rgba(139,150,248,.4)}
+.dc-node .n-meta .od-tag{margin-left:2px}
 /* 已完成：左上角大拇指徽标（周/月/宏观画布通用） */
 .dc-node .n-done{position:absolute;left:-9px;top:-9px;width:20px;height:20px;border-radius:50%;
   display:flex;align-items:center;justify-content:center;font-size:12px;line-height:1;
@@ -120,12 +135,10 @@
 .dc-node.abandoned{opacity:.5}
 .dc-node.abandoned:hover{opacity:.82}
 .dc-node.abandoned .n-name{text-decoration:line-through;color:var(--bd-text-3,#6E7689)}
-/* 断梢：未落日叶子的残桩形态（虚线右缘 + 红色断口） */
-.dc-node.broken-tip{border-right:2px dashed rgba(255,90,74,.55)}
-.dc-node.broken-tip::after{content:'';position:absolute;right:-9px;top:50%;transform:translateY(-50%);
-  width:9px;height:2px;border-radius:1px;
-  background:repeating-linear-gradient(90deg,#FF5A4E 0 2px,transparent 2px 4px);
-  box-shadow:0 0 6px rgba(255,90,74,.3);pointer-events:none}
+/* 定位高亮（跟着果实走）：带着锁定的果实从世界跳过来时，目标卡亮一下 */
+.dc-node.dc-flash{animation:dcFlash 1.8s ease-out}
+@keyframes dcFlash{0%{box-shadow:0 0 0 2px rgba(139,150,248,.95),0 0 28px rgba(139,150,248,.7)}
+  100%{box-shadow:0 0 0 0 rgba(139,150,248,0),0 0 0 rgba(139,150,248,0)}}
 .dc-newrow{position:absolute;transform:translateY(-50%);z-index:2}
 .dc-newrow input{background:var(--bd-surface-3,#11151C);border:1px solid var(--bd-line,rgba(255,255,255,.10));
   border-radius:var(--bd-r-node,10px);color:var(--bd-text,#E9ECF4);padding:7px 11px;font-size:12px;

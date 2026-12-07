@@ -1,6 +1,6 @@
 import THREE from './three.js';
-import {scene} from './scene.js';
-import {state,data} from './state.js';
+
+import {data} from './state.js';
 import {clamp} from './utils.js';
 import {makeTopTree,allocId,seedIds,derive} from './data.js';
 import {rebuild,treeHeightOf} from './tree.js';
@@ -8,7 +8,7 @@ import {setCamHome,sphGoal,tgtGoal} from './camera.js';
 import {renderCrumb} from './ui.js';
 import {allocateTreeSlot,slotOf,releaseTreeSlot,TREE_CAP,crownScaleOf,islandRadiusOf} from './slots.js';
 import {buildIslandMesh,getTreeWorldPos} from './island.js';
-import {setTreeResolver,touch} from './mutations.js';
+import {touch,beforeDocReplace,rebaseUndoStack} from './mutations.js';
 import {treeLeaves,isTreeComplete} from './queries.js';
 import * as persist from './persistence.js';
 import {setEnvFocus} from './demo/env.js';
@@ -108,7 +108,7 @@ function makeRichDemoTree(){
 }
 
 function _seedDefault(){
-  /* 首启种子：一个领域 + 一棵示例目标（顶层三枝，全断梢） */
+  /* 首启种子：一个领域 + 一棵示例目标（顶层三枝，全部未排日） */
   const d={id:allocId(),name:'默认领域',color:0x4C9EFF};
   domains=[d];
   const root=makeRichDemoTree().root;
@@ -121,6 +121,8 @@ function _seedDefault(){
 }
 /* 应用一份完整存档（导入备份 / 启动载入共用） */
 export function importDoc(doc){
+  /* 整份文档将被一批新对象替换：先记下撤销栈需要的基准，装配完再重定位（见 mutations.rebaseUndoStack） */
+  const undoBase=beforeDocReplace();
   domains=doc.domains.slice();
   trees=doc.trees.slice();
   island.treeSlots=doc.island.treeSlots.slice();
@@ -137,9 +139,9 @@ export function importDoc(doc){
   domains.forEach(function(d){seedIds(d.id)});
   (data.temps||[]).forEach(seedNode);
   _finishInit();
+  rebaseUndoStack(undoBase);
 }
 function _finishInit(){
-  setTreeResolver(function(tree){return trees.indexOf(tree)>=0});
   setCamHome(_frameIsland);                        /* 回正=岛全景（W11） */
   trees.forEach(function(t){                       /* 补分配：无坑树先落位 */
     if(!slotOf(island,t)){
@@ -173,16 +175,28 @@ export function deleteDomainAt(idx){
   return true;
 }
 
+/* 环境影框对准两座岛（2026-12-03）：原先只罩主岛（R·1.25），卫星岛在主岛背后约 1300 个单位、
+   整座都在投影相机的近裁剪面之外——小岛上石圈、石头、落叶堆一个影子都没有（岛看着是平的）。
+   现在中心沿主岛→小岛挪一段，让两边的最大距离相等，半径就是那个相等的距离 (d + R + rMini) / 2
+   （setEnvFocus 会夹到 1400 以内）。今日页有自己的焦点，离开今日时也回到这里 */
+export function focusWorldEnv(){
+  const bb=island.boundingBox||{cx:0,cz:0};
+  const R=island._R||islandRadiusOf(island);
+  const mini=island._body&&island._body.mini;
+  if(!mini){setEnvFocus(bb.cx,120,bb.cz,R*1.25);return}
+  const dx=mini.center.x-bb.cx, dz=mini.center.z-bb.cz, d=Math.hypot(dx,dz);
+  const rM=mini.radius||0;
+  if(!(d>1e-3)||d+rM<=R){setEnvFocus(bb.cx,120,bb.cz,R*1.25);return}
+  const shift=(d+rM-R)/2;
+  setEnvFocus(bb.cx+dx/d*shift,120,bb.cz+dz/d*shift,(d+R+rM)/2);
+}
 /* 激活核心：两级激活 → data.root → layout → rebuild → 环境聚焦 */
 function _activate(skipFly){
   const t=getActiveTree();
   data.root=t||null;
   data.taskLevels=4;
   rebuild();
-  try{
-    const bb=island.boundingBox||{cx:0,cz:0};
-    setEnvFocus(bb.cx,120,bb.cz,(island._R||islandRadiusOf(island))*1.25);
-  }catch(e){}
+  try{ focusWorldEnv(); }catch(e){}
   renderCrumb();
 }
 export function activateIsland(idx,skipFly){
@@ -231,9 +245,9 @@ export function flyToActive(){                    /* W4：聚焦激活树（非�
     const slot=slotOf(island,t);
     if(slot){
       const wp=getTreeWorldPos(island,slot);
-      const H=treeHeightOf();
+      const H=treeHeightOf();                  /* 活动树的实际高度：树高随果数长大（tree.js 写 _treeH） */
       tgtGoal.set(wp.x,wp.y+H*.5,wp.z);
-      sphGoal.r=clamp(H*2.1,240,900);sphGoal.p=.95;
+      sphGoal.r=clamp(H*2.1,240,1900);sphGoal.p=.95;   /* 上限随树高放开：原来写死 900，大树装不下 */
       return;
     }
   }
@@ -248,7 +262,12 @@ function _frameIsland(){                           /* 岛全景取景（回正/�
   /* 世界正面 = 正对主岛瀑布的方向；同时把右下方卫星岛收进画面 */
   const fx=front?front.x:0, fz=front?front.z:0;
   const mx=mini?mini.center.x:0, mz=mini?mini.center.z:0;
-  tgtGoal.set((fx+mx)*0.5,80,(fz+mz)*0.5);
+  /* 竖屏（2026-12-01）：横屏的取景是「主岛正面 + 卫星岛」两点的中点——画面够宽，主岛居左、卫星岛居右正好。
+     竖屏横向只有一点点，这个中点把主岛推到左边缘、左边的山被裁掉。改成两座岛外接框的中心（主岛左沿到卫星岛右沿） */
+  if(innerHeight>innerWidth){
+    const mright=mini?mini.center.x+mini.radius:fx;
+    tgtGoal.set((bb.cx-R+mright)*0.5,80,(fz+mz)*0.5);
+  }else tgtGoal.set((fx+mx)*0.5,80,(fz+mz)*0.5);
   sphGoal.r=clamp(R*2.7,900,3400);
   sphGoal.p=.85;
   sphGoal.t=0;
@@ -321,29 +340,30 @@ export function addDomain(name,color){
 }
 export function renameDomain(d,name){if(d)d.name=name||d.name;commit('领域已改名')}
 
-/* ================= 树色变体（周/今日分组可区分） ================= */
+/* ================= 树色变体（周/今日分组可区分） =================
+   颜色由"领域色 + 该树在领域内的序号"决定，所以缓存以这两者为键。
+   （此前以树对象为键且只写不失效：种植/删除树让序号变化后，老树还顶着旧序号的颜色。） */
 var colorCache=new Map();
 /* 数据访问注入 world-api（P2 拆环：tree/week-vtree 经 world-api 取数，不 import 本模块） */
-setWorldApi({getIslands:getIslands,getTrees:getTrees,getWorldIsland:getWorldIsland,treeColorOf:treeColorOf});
+setWorldApi({getIslands:getIslands,getTrees:getTrees,getWorldIsland:getWorldIsland,treeColorOf:treeColorOf,
+  /* 撤销回放跨树时按 id 激活 */
+  activateTreeById:function(id){
+    const t=trees.find(function(x){return x.id===id});
+    if(!t)return false;
+    activateTreeByRef(t);
+    return true;
+  }});
 export function treeColorOf(tree){
-  if(colorCache.has(tree))return colorCache.get(tree);
-  var out='#64748b';
   const d=domains.find(x=>x.id===tree.domainId);
-  if(d){
-    const idx=trees.filter(t=>t.domainId===d.id).indexOf(tree);
-    const base=new THREE.Color(d.color);
-    if(idx>0)base.offsetHSL((idx%3)*0.045,0.02,((idx+1)>>1)*0.09);
-    out='#'+base.getHexString();
-  }
-  colorCache.set(tree,out);
+  if(!d||!d.color)return'#64748b';
+  const idx=trees.filter(t=>t.domainId===d.id).indexOf(tree);
+  const key=d.id+':'+idx+':'+d.color;
+  if(colorCache.has(key))return colorCache.get(key);
+  const base=new THREE.Color(d.color);
+  if(idx>0)base.offsetHSL((idx%3)*0.045,0.02,((idx+1)>>1)*0.09);
+  const out='#'+base.getHexString();
+  colorCache.set(key,out);
   return out;
-}
-export function treeIndexOf(tree){
-  for(const d of domains){
-    const idx=trees.filter(t=>t.domainId===d.id).indexOf(tree);
-    if(idx>=0)return{isle:pseudo(d),idx};
-  }
-  return null;
 }
 export {TREE_CAP,islandRadiusOf,getTreeWorldPos,slotOf,crownScaleOf};
 

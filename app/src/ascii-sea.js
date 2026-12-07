@@ -10,6 +10,7 @@
 import {monthWeeks, today} from './calendar.js';
 import {CUR_SHIP} from './cursors.js';
 import {SEA_T} from './transitions.js';
+import {store} from './store.js';
 import {drawWeekPixelDocks,weekDocksViewport,weekDockHitAreas} from './week-docks-pixel.js';
 
 var decoCv=null,backCv=null,dctx=null,bctx=null;
@@ -1265,7 +1266,8 @@ function drawBulkCarrierAt(ctx,cvEl,cx,bottom,L,B,now,phase,rot,PIX,skipIdx,boxe
 /* —— 大货轮：入场/出场位移 + 缓存重画 + 贴图（P1 与月度过渡共用） —— */
 function drawBulkScene(now){
   var bL=420,bB=Math.round(bL*0.355);
-  var targetCx=150,targetCy=H-350;
+  var targetCx=bulkHomeX(),targetCy=H-350;
+  syncBulkDx();
   var brot=bulkHeading;
   var fwdX=Math.sin(brot),fwdY=-Math.cos(brot);
   var bp=bulkEnterT?Math.min(1,Math.max(0,(now-bulkEnterT)/bulkEnterDur)):1;
@@ -1312,6 +1314,24 @@ function drawBulkScene(now){
   }
 }
 
+/* —— 竖屏（2026-12-01）下船的「家」 ——
+   横屏画面宽：月度的小货船一排从 x=80 起贴着左边（右边留给标签和进出场的船道），宏观的大货轮停在左下角、
+   船尾埋进屏幕左边（x=150）。竖屏横向只有一半，这样摆一排船挤在左下、货轮一半在屏幕外——
+   小货船整排居中；大货轮居中，四个舱位都够得着。货舱上的月份舱位（planner.css 的 .mo-slot）靠 --bulk-dx 跟着挪 */
+var _bulkDx=null;
+function isPortraitSea(){return H>W}
+function fleetX0(gap,B){
+  if(!isPortraitSea())return 80;
+  return Math.max(80,Math.round((W-((shipCount-1)*gap+B))/2));
+}
+function bulkHomeX(){return isPortraitSea()?Math.round(W/2):150}
+function syncBulkDx(){
+  var bx=bulkHomeX();
+  if(bx===_bulkDx)return;
+  _bulkDx=bx;
+  try{document.documentElement.style.setProperty('--bulk-dx',(bx-150)+'px')}catch(e){}
+}
+
 /* —— 当前镜头 Y 偏移（两屏池塘：#plannerOcean 的 translateY） ——
    性能（无损）：同一 30ms 窗口（≈一个 tick）内的多次调用必然读到同一个 computed
    transform——期间没有其他代码运行——合并为一次解析，值与逐次直读完全一致。 */
@@ -1342,14 +1362,15 @@ function updateMonthLabels(){
   var p=bulkPose;
   var total=p?(p.rot||0):0;
   var cosT=Math.cos(total),sinT=Math.sin(total);
-  var shipCx=p?p.cx:150, shipCy=p?(p.cy+54):(VH-350);
+  var bx=bulkHomeX();
+  var shipCx=p?p.cx:bx, shipCy=p?(p.cy+54):(VH-350);
   for(var i=0;i<els.length&&i<4;i++){
     var b=SLOT_BASE[i];
     var baseCy=VH-b[0]-b[1]/2;
     var rel=baseCy-(VH-350);
     var tx=shipCx-rel*sinT;
     var ty=shipCy+rel*cosT;
-    els[i].style.transform='translate('+(tx-150).toFixed(1)+'px,'+(ty-baseCy).toFixed(1)+'px) rotate('+(total*180/Math.PI).toFixed(2)+'deg)';
+    els[i].style.transform='translate('+(tx-bx).toFixed(1)+'px,'+(ty-baseCy).toFixed(1)+'px) rotate('+(total*180/Math.PI).toFixed(2)+'deg)';
   }
 }
 
@@ -1468,10 +1489,10 @@ function computeBulkEntryDelay(){
   var L=Math.min(170,Math.max(130,strip*1.3));
   var B=Math.round(L*0.465);
   var gap=Math.max(112,B+42);
-  var startX=80;
+  var startX=fleetX0(gap,B);
   var bigL=420,bigB=Math.round(bigL*0.355);
   var fwdX=Math.sin(bulkHeading),fwdY=-Math.cos(bulkHeading);
-  var tgtX=150,tgtY=H-350;
+  var tgtX=bulkHomeX(),tgtY=H-350;
   var bigDur=2000;
   /* 小货船出画轨迹：ab = tb - dist*p^3，p=t/dur（和实际绘制同一公式） */
   var ships=[];
@@ -1683,7 +1704,7 @@ function drawScene(now){
       var seL=Math.min(170,Math.max(130,seStrip*1.3));
       var seB=Math.round(seL*0.465);
       var seGap=Math.max(112,seB+42);
-      var seX=80;
+      var seX=fleetX0(seGap,seB);
       var seAny=false;
       for(var si=0;si<shipCount;si++){
         var sx0=seX+si*seGap;
@@ -1719,8 +1740,8 @@ function drawScene(now){
     var L=Math.min(170,Math.max(130,strip*1.3));
     var B=Math.round(L*0.465);
     var gap=Math.max(112,B+42);
-    var startX=80;
-    var mkey=enterT+'|'+shipCount+'|'+shipFullIdx+'|'+shipDepths.join(',')+'|'+L+'|'+H;
+    var startX=fleetX0(gap,B);
+    var mkey=enterT+'|'+shipCount+'|'+shipFullIdx+'|'+shipDepths.join(',')+'|'+L+'|'+H+'|'+startX;
     if(shipMotionsKey!==mkey){shipMotionsKey=mkey;shipMotions=buildShipMotions(L,H);}
     var animating=false;
     if(enterT){
@@ -1733,18 +1754,18 @@ function drawScene(now){
         }
       }
     }
-    shipHits=[];
     var exiting=!!shipExitT;
     var camY=oceanCamY();
     var camMoving=Math.abs(camY)>1;   /* 镜头还在移动：船跟着池塘平移 */
     if(animating||exiting||camMoving){
+      shipHits=[];                    /* 只在逐帧重画时重建（2026-12-03 修） */
       /* —— 入场/离场：与停靠状态同一套模型（drawContainerShipAt 直接绘制） —— */
       var readyKey=enterT+'|'+shipCount;
       if(shipImgsEnter!==readyKey){
         shipImgsEnter=readyKey;
         shipMotionsKey='';
         drawScene._lastShip=0;
-        try{window.dispatchEvent(new CustomEvent('deco-month-ships-ready'));}catch(e){}   /* 通知任务树：小船已可开始入场 */
+        try{store.emit('deco:monthShipsReady');}catch(e){}   /* 通知任务树：小船已可开始入场 */
       }
       var et=exiting?((now-shipExitT)/1000):0;
       for(var i=0;i<shipCount;i++){
@@ -1803,6 +1824,11 @@ function drawScene(now){
     }else{
       if(!drawScene._lastShip||now-drawScene._lastShip>90){
         drawScene._lastShip=now;
+        /* 停靠状态：船体缓存每 90ms 才重画一次，命中框也只在重画时重建。
+           原先 shipHits=[] 写在这个 if 外面、每个海面 tick 清一次——两次重画之间船全是「打不中」的，
+           拖着卡片停在船上时高亮和 ghost 文字按 90ms 的节奏闪（用户 2026-12-03：「拖到小船上会闪烁」），
+           pointerup 恰好落在空档里还会放不下去。现在只在重建时清空。 */
+        shipHits=[];
         var sc2=shipCacheCtx;
         sc2.setTransform(dpr,0,0,dpr,0,0);
         sc2.clearRect(0,0,W,H);
@@ -1849,7 +1875,7 @@ function drawScene(now){
       }
     }
     /* 左下像素码头群：7 座码头（下排 4 + 左列 3）+ 礁石拍浪 + 今天的小船
-       ——移植自 assets/dock-pixel.html，近端埋进屏幕左/下边缘 */
+       ——移植自原型页 dock-pixel.html（原型页已归档删除，见 git 历史），近端埋进屏幕左/下边缘 */
     /* 码头锚定水面：屏幕位置 = 周度位 + 镜头相对周度位的偏移。
        周度位镜头偏移 = H-220（与 router.moveOceanCamera 的
        -(innerHeight-54-220) 同一量；H=innerHeight-54）。
@@ -1865,7 +1891,7 @@ function drawScene(now){
       var sL=Math.min(170,Math.max(130,sStrip*1.3));
       var sB=Math.round(sL*0.465);
       var sGap=Math.max(112,sB+42);
-      var sX=80;
+      var sX=fleetX0(sGap,sB);
       var seT2=(now-shipExitT)/1000;
       var anyLeft=false;
       for(var si2=0;si2<shipCount;si2++){
@@ -1892,7 +1918,7 @@ function drawScene(now){
     var pL=Math.min(170,Math.max(130,pStrip*1.3));
     var pB=Math.round(pL*0.465);
     var pGap=Math.max(112,pB+42);
-    var pX=80;
+    var pX=fleetX0(pGap,pB);
     var pT=shipEnterT||0;
     var pRight=shipEntryRight;
     for(var pi3=0;pi3<shipCount;pi3++){
@@ -1950,9 +1976,9 @@ export function initAsciiSea(){
       if(mode==='month'){
         /* 月度→宏观：返回船横着划回去；切页延迟由 showView 统一处理（期间小货船也开出去） */
         backExitT=performance.now();
-        try{window.dispatchEvent(new CustomEvent('deco-back'))}catch(e){}
+        try{store.emit('deco:back')}catch(e){}
       }else{
-        try{window.dispatchEvent(new CustomEvent('deco-back'))}catch(e){}
+        try{store.emit('deco:back')}catch(e){}
       }
     });
   }
@@ -1987,7 +2013,7 @@ export function initAsciiSea(){
         for(var i=0;i<shipHits.length;i++){
           var h2=shipHits[i];
           if(h2.wk&&x>=h2.x&&x<=h2.x+h2.w&&y>=h2.y&&y<=h2.y+h2.h){
-            window.dispatchEvent(new CustomEvent('deco-week',{detail:{wk:h2.wk}}));
+            store.emit('deco:week',{wk:h2.wk});
             e.preventDefault();e.stopPropagation();
             return;
           }
@@ -1996,7 +2022,7 @@ export function initAsciiSea(){
         for(var di=0;di<dockHits.length;di++){
           var dh=dockHits[di];
           if(x>=dh.x&&x<=dh.x+dh.w&&y>=dh.y&&y<=dh.y+dh.h){
-            window.dispatchEvent(new CustomEvent('deco-day',{detail:{wd:dh.wd}}));
+            store.emit('deco:day',{wd:dh.wd});
             e.preventDefault();e.stopPropagation();
             return;
           }

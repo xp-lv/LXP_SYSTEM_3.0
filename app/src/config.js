@@ -1,8 +1,6 @@
 /* ================= 全局配置与色表（纯数据，零依赖——node 可测） ================= */
 export const CFG={rMin:6,rMax:42,labelMax:8};
 
-export const AGGNAME={overdue:'含过期',floating:'含断梢 · 未排',done:'全部完成',assigned:'进行中'};
-
 /* 机制 G：PALETTE 是唯一色源——COL/RINGCSS/SKIN 全部派生（06.1 三态对齐只改这一处） */
 export const PALETTE={done:'#D9C46A',overdue:'#F5222D',assigned:'#74A95C',
   floating:'#E8604A'};

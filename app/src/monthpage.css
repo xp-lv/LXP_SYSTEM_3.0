@@ -1,6 +1,11 @@
 /* monthpage 样式（P5 收口：从运行时注入迁入静态样式表） */
 #viewMonth{position:fixed;left:0;right:0;top:0;bottom:0;z-index:60;display:none;
 background:transparent;overflow:hidden;font-family:inherit}
+/* 历史月横幅（R133）：过期月的页面按原分配存放原任务，只读；账单（R131）写在横幅里 */
+#viewMonth .mp-hist{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:12;
+  font-size:10.5px;font-weight:600;letter-spacing:.03em;color:var(--lx-warn,#D9A13E);
+  padding:4px 12px;border-radius:999px;border:1px solid rgba(217,161,62,.35);
+  background:rgba(14,17,25,.86);backdrop-filter:blur(10px);white-space:nowrap}
 .mp-head{display:flex;align-items:center;gap:14px;padding:14px 20px 12px;
 border-bottom:1px solid var(--bd-line,rgba(255,255,255,.08))}
 .mp-nav{display:inline-flex;gap:0;padding:2px;border-radius:8px;

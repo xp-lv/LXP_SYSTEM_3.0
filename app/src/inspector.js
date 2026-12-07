@@ -6,15 +6,16 @@
  *       高度随内容、底部渐隐、点栏外/×/Esc 收起。
  * 内容：分支=判型证据+已知未知+编排+排期；任务/探针=执行属性。
  * 写入：已知未知/探针决策记录仍经 gov-ui 的对话框 → mutations；
- *       非当前树（周视图可能显示多棵树）只读，不显示编辑入口。
+ *       不在活树里的节点（临时任务等）只读，不显示编辑入口；历史月由月页传 canEdit 关掉编辑入口。
+ *       （2026-12-06 前：非当前树只读——现在周 / 月页上任何一棵活树的卡权限相同。）
  */
 import {data} from './state.js';
 import {escHtml} from './utils.js';
 import * as q from './queries.js';
-import {effTimeline,weekLabel,today} from './calendar.js';
-import {isProbe,lockDesc,probeUnsettled,branchMonths,effTypeOf,effZone} from './governance.js';
+import {effTimeline,weekLabel,today,origTimeline} from './calendar.js';
+import {isProbe,probeUnsettled,branchMonths,effTypeOf,effZone,overdueLevels,overdueLabel} from './governance.js';
 import {govUnknownsDialog,govProbeDecisionDialog} from './gov-ui.js';
-import {nodeInWorld,treeColorOf} from './world-api.js';
+import {nodeInWorld,treeColorOf,getTrees} from './world-api.js';
 import {attachmentsFor,formatSize,paperStatus,ensureSummary} from './attachments.js';
 import {numberOf} from './numbering.js';
 
@@ -35,7 +36,14 @@ function defaultColor(real){
   try{var c=treeColorOf(treeRootOf(real));if(c)return c}catch(e){}
   return 'var(--lx-accent,#8B96F8)';
 }
-function canEditDefault(real){return q.treeOf(real)===data.root}
+/* 可编辑＝节点在一棵活树里（当前树，或别的活树）。2026-12-06：周 / 月页画的是全部活树，不同树上的任务
+   权限相同——原先只有当前树能编辑，别的树只读。临时任务 / 已归档的树只读。 */
+function canEditDefault(real){
+  if(!real)return false;
+  var tr=q.treeOf(real);
+  if(tr===data.root)return true;
+  try{return (getTrees()||[]).indexOf(tr)>=0}catch(e){return false}
+}
 
 /* 哪些卡出「?」：真实节点；版本框/版本组/历史只读卡/虚拟分隔卡/无 real 的组不出。 */
 export function helpOf(n){
@@ -174,7 +182,6 @@ document.addEventListener('keydown',function(e){
 },true);
 
 /* ================= 内容 ================= */
-function piEsc(v){return escHtml(v==null?'':String(v))}
 function piDate(ts){
   if(!ts)return'';
   var d=new Date(ts);
@@ -219,16 +226,16 @@ function countProbes(n){
 function piStructure(real,t){
   if(isProbe(real)){
     var p=real.probe||{},o='';
-    o+=piKV('问题',piEsc(p.question||real.title));
+    o+=piKV('问题',escHtml(p.question||real.title));
     o+=piKV('买',p.buy==='goal'?'目标':'方法');
-    if(p.goCond)o+=piKV('继续条件',piEsc(p.goCond));
-    if(p.stopCond)o+=piKV('放弃条件',piEsc(p.stopCond));
+    if(p.goCond)o+=piKV('继续条件',escHtml(p.goCond));
+    if(p.stopCond)o+=piKV('放弃条件',escHtml(p.stopCond));
     if(p.rolls)o+=piKV('滚动',p.rolls+' 次');
     o+=piKV('落定',p.settled?(p.settled.outcome==='continue'?'已落定（继续）':'已落定（放弃）')+
       (p.settled&&p.settled.at?' · '+piDate(p.settled.at):''):'探索中');
     if(p.settled){
-      if(p.settled.conclusion)o+=piKV('结论',piEsc(p.settled.conclusion));
-      o+=piKV('决策记录',p.settled.note?piEsc(p.settled.note):
+      if(p.settled.conclusion)o+=piKV('结论',escHtml(p.settled.conclusion));
+      o+=piKV('决策记录',p.settled.note?escHtml(p.settled.note):
         '<span class="pi-na">未填写 · 点下方按钮补充</span>');
     }
     return o;
@@ -238,16 +245,14 @@ function piStructure(real,t){
     (real.children||[]).forEach(function(c){if(c.kind==='probe')pn++;else tn++});
     return piKV('区域',real.zone==='explore'?'探索区':real.zone==='execute'?'执行区':
       real.zone==='goal'?'目标探针域':'方法探针域')+
-      piKV('内容',pn+' 探针 · '+tn+' 卡')+
-      (real.lock?piKV('封锁',piEsc(lockDesc(real.lock))):'');
+      piKV('内容',pn+' 探针 · '+tn+' 卡');
   }
   if(real.gov&&t==='T2'){
     var ex=null,ec=null;
     (real.children||[]).forEach(function(c){if(c.zone==='explore')ex=c;if(c.zone==='execute')ec=c});
     if(!ex&&!ec)return piKV('两区','未建');
     return piKV('两区',(ex?'探索区 '+countProbes(ex)+' 探针':'探索区 —')+
-      ' · '+(ec?'执行区 '+(ec.children||[]).length+' 卡':'执行区 —'))+
-      (ex&&ex.lock?piKV('探索区锁定',piEsc(ex.lock.reason||lockDesc(ex.lock))):'');
+      ' · '+(ec?'执行区 '+(ec.children||[]).length+' 卡':'执行区 —'));
   }
   if(real.gov&&t==='T3'){
     var gt=real.goalTree||{goals:{}};
@@ -259,7 +264,7 @@ function piStructure(real,t){
     }):[];
     var all=(real.children||[]).filter(function(c){return !c.closed&&!c.abandoned});
     return piKV('当前版本','v'+cv)+
-      (cur&&gt.goals[cur]&&gt.goals[cur].goal?piKV('当前目标',piEsc(gt.goals[cur].goal)):'')+
+      (cur&&gt.goals[cur]&&gt.goals[cur].goal?piKV('当前目标',escHtml(gt.goals[cur].goal)):'')+
       piKV('版本',refs.length+' 版 · 本版 '+cards.length+' 卡 · 全部 '+all.length+' 卡');
   }
   if(real.gov&&t==='T4'){
@@ -299,11 +304,12 @@ function piSchedule(real){
       var wk=ls.filter(function(l){return !!effTimeline(l).week}).length;
       out+=piKV('叶排期',wm+' 排月 · '+wk+' 排周 / 共 '+ls.length+' 叶');
     }
+    if(real.redCount)out+=piKV('超时','<span class="warn">'+real.redCount+' 个任务块</span>（日 / 周 / 月超时，R128）');
     return out;
   }
   var tl=effTimeline(real);
   var txt='未排期';
-  if(tl.month||tl.week){
+  if(tl.month||tl.week||tl.day){
     txt=tl.month?mLabel(tl.month):'';
     if(tl.week){
       var wm=tl.month||tl.week.slice(0,7);
@@ -311,12 +317,18 @@ function piSchedule(real){
     }
     if(tl.day)txt+=' · '+String(tl.day).slice(5);
   }
-  return piKV('安排',txt);
+  var out=piKV('安排',txt);
+  /* 超时（模块 14 / R128）与原分配（R134）：改排过的块在这里能看到它原本排在哪 */
+  var lv=overdueLevels(real);
+  if(lv.length)out+=piKV('超时','<span class="warn">'+overdueLabel(lv)+'</span> · 拖到未过期的周期即重新分配');
+  var o=origTimeline(real);
+  if(real.orig&&(o.month!==tl.month||o.week!==tl.week||o.day!==tl.day))
+    out+=piKV('原分配',(o.month?mLabel(o.month):'')+(o.week?' · '+weekLabel(o.month||o.week.slice(0,7),o.week):'')+
+      (o.day?' · '+o.day.slice(5):''));
+  return out;
 }
 function piStatus(real){
   var out='';
-  if(real.lock&&!real.zone)out+=piKV('封锁',piEsc(lockDesc(real.lock)));
-  if(real.frozen)out+=piKV('冻结','方法区已冻结');
   if(real.extWait){
     var w='外部等待';
     if(real.extWaitState==='resolved')w+=' · 已到货';
@@ -324,22 +336,22 @@ function piStatus(real){
       if(real.extWaitAt)w+=' · 已等 '+Math.max(0,Math.floor((Date.now()-real.extWaitAt)/86400000))+' 天';
       if(real.extWaitDue)w+=(String(real.extWaitDue)<today().d?' · 已超预计 ':' · 预计 ')+real.extWaitDue;
     }
-    out+=piKV('外部等待',piEsc(w));
+    out+=piKV('外部等待',escHtml(w));
   }
   if(real.suspendedAt)out+=piKV('挂起','已挂起（不催办、不进周/今日）');
   if(real.closed)out+=piKV('终点',(real.closed.kind==='satisfied'?'满意即止':'放弃关闭')+
-    (real.closed.note?' · '+piEsc(real.closed.note):''));
+    (real.closed.note?' · '+escHtml(real.closed.note):''));
   if(real.abandoned)out+=piKV('状态','已放弃');
   if(real.dependsOn&&real.dependsOn.length){
     var names=real.dependsOn.map(function(id){var n=findNode(id);return n?n.title:'#'+id});
-    out+=piKV('依赖',piEsc(names.join('、')));
+    out+=piKV('依赖',escHtml(names.join('、')));
   }
   if(real.goalRef){
     var gb=null,x=real;
     while(x){if(x.goalTree&&x.goalTree.goals&&x.goalTree.goals[real.goalRef]){gb=x.goalTree.goals[real.goalRef];break}x=x.parent}
-    if(gb)out+=piKV('版本归属','v'+gb.v+(gb.goal?' · '+piEsc(gb.goal):''));
+    if(gb)out+=piKV('版本归属','v'+gb.v+(gb.goal?' · '+escHtml(gb.goal):''));
   }
-  if(real.inc&&real.inc.verify)out+=piKV('验证点',piEsc(real.inc.verify));
+  if(real.inc&&real.inc.verify)out+=piKV('验证点',escHtml(real.inc.verify));
   return out;
 }
 function inspectorHTML(real,opts){
@@ -354,13 +366,13 @@ function inspectorHTML(real,opts){
   var h='<div class="pi-head">'+
     '<span class="pi-kicker">属性档案 · DOSSIER</span>'+
     '<div class="pi-hrow">'+piTypeTag(real)+
-    '<span class="pi-name" title="'+piEsc(real.title)+'">'+piEsc(real.title)+'</span>'+
+    '<span class="pi-name" title="'+escHtml(real.title)+'">'+escHtml(real.title)+'</span>'+
     '<button class="pi-close" type="button" aria-label="关闭">×</button></div>'+
     (sub.length?'<div class="pi-sub">'+sub.join(' · ')+'</div>':'')+
     (num?'<div class="pi-numrow"><span class="pi-numlabel">编号</span>'+
-      '<span class="pi-num" title="任务树编号 · 点击复制">'+piEsc(num)+'</span>'+
-      '<button class="pi-copy" type="button" data-pi-copy="'+piEsc(num)+'">复制</button></div>':'')+
-    (path?'<div class="pi-path" title="'+piEsc(path)+'">'+piEsc(path)+'</div>':'')+
+      '<span class="pi-num" title="任务树编号 · 点击复制">'+escHtml(num)+'</span>'+
+      '<button class="pi-copy" type="button" data-pi-copy="'+escHtml(num)+'">复制</button></div>':'')+
+    (path?'<div class="pi-path" title="'+escHtml(path)+'">'+escHtml(path)+'</div>':'')+
     '</div>';
   h+='<div class="pi-scroll">';
   if(real.gov){
@@ -374,7 +386,7 @@ function inspectorHTML(real,opts){
     h+='<div class="pi-sec pi-sec-row">已知未知'+(unk.length?'<span class="pi-count">'+unk.length+'</span>':'')+
       (canEditUnk?'<button class="pi-edit" type="button" data-pi-edit="unknowns">'+
         (unk.length?'编辑':'补齐')+'</button>':'<span class="pi-na">只读</span>')+'</div>';
-    if(unk.length)h+='<ol class="pi-list">'+unk.map(function(s){return '<li>'+piEsc(s)+'</li>'}).join('')+'</ol>';
+    if(unk.length)h+='<ol class="pi-list">'+unk.map(function(s){return '<li>'+escHtml(s)+'</li>'}).join('')+'</ol>';
     else h+='<div class="pi-empty">未填写 · 这是探针的种子；列不出来本身就是信号。</div>';
   }else if(real.gov){
     h+='<div class="pi-sec">已知未知</div><div class="pi-na">不适用 · '+
@@ -388,7 +400,7 @@ function inspectorHTML(real,opts){
   }
   h+='<div class="pi-sec pi-attach-head">附件<span class="pi-attach-count"></span>'+
     '<button class="pi-attach-refresh" type="button" data-pi-attach="refresh" title="刷新附件">↻</button></div>'+
-    '<div class="pi-attach" data-attach-for="'+piEsc(real.id)+'"><div class="pi-na">加载中…</div></div>';
+    '<div class="pi-attach" data-attach-for="'+escHtml(real.id)+'"><div class="pi-na">加载中…</div></div>';
   h+='<div class="pi-sec">排期</div>'+piSchedule(real);
   var st=piStatus(real);
   if(st)h+='<div class="pi-sec">依赖与状态</div>'+st;
@@ -416,16 +428,16 @@ function attachmentsHTML(real,d){
       h+='<div class="pi-attach-sub">论文 '+papers.length+'</div>';
       h+=papers.map(function(p){
         var st=paperStatus(p);
-        var meta=[p.authors,p.year,p.venue].filter(Boolean).map(piEsc).join(' · ');
+        var meta=[p.authors,p.year,p.venue].filter(Boolean).map(escHtml).join(' · ');
         return '<div class="pi-paper">'+
           '<span class="pi-pst '+st.cls+'" title="'+st.label+'"></span>'+
           '<div class="pi-pbody">'+
-            '<a class="pi-ptitle" href="'+piEsc(p.zoteroOpen)+'" title="在 Zotero 中打开">'+
-              piEsc(p.title||'(未命名论文)')+'</a>'+
+            '<a class="pi-ptitle" href="'+escHtml(p.zoteroOpen)+'" title="在 Zotero 中打开">'+
+              escHtml(p.title||'(未命名论文)')+'</a>'+
             '<div class="pi-pmeta">'+meta+
-              (p.doi?' · <a href="https://doi.org/'+piEsc(p.doi)+'" target="_blank" rel="noopener">DOI</a>':'')+
+              (p.doi?' · <a href="https://doi.org/'+escHtml(p.doi)+'" target="_blank" rel="noopener">DOI</a>':'')+
             '</div>'+
-            (p.note?'<div class="pi-pnote">'+piEsc(p.note)+'</div>':'')+
+            (p.note?'<div class="pi-pnote">'+escHtml(p.note)+'</div>':'')+
           '</div></div>';
       }).join('');
     }
@@ -439,17 +451,17 @@ function attachmentsHTML(real,d){
           '<span class="pi-fico">'+(f.isDir?'▣':'▤')+'</span>'+
           '<div class="pi-fbody">'+
             (f.downloadUrl
-              ?'<a href="'+piEsc(f.downloadUrl)+'" target="_blank" rel="noopener">'+piEsc(f.name)+'</a>'
-              :'<span>'+piEsc(f.name)+'</span>')+
-            '<div class="pi-fmeta">'+meta.map(piEsc).join(' · ')+
-              (f.note?' · '+piEsc(f.note):'')+'</div>'+
-            (f.storage==='link'&&f.path?'<div class="pi-pmeta">'+piEsc(f.path)+'</div>':'')+
+              ?'<a href="'+escHtml(f.downloadUrl)+'" target="_blank" rel="noopener">'+escHtml(f.name)+'</a>'
+              :'<span>'+escHtml(f.name)+'</span>')+
+            '<div class="pi-fmeta">'+meta.map(escHtml).join(' · ')+
+              (f.note?' · '+escHtml(f.note):'')+'</div>'+
+            (f.storage==='link'&&f.path?'<div class="pi-pmeta">'+escHtml(f.path)+'</div>':'')+
           '</div></div>';
       }).join('');
       h+=links.map(function(l){
-        return '<div class="pi-link"><a href="'+piEsc(l.url)+'" target="_blank" rel="noopener">'+
-          piEsc(l.title||l.url)+'</a>'+
-          (l.note?'<div class="pi-pnote">'+piEsc(l.note)+'</div>':'')+'</div>';
+        return '<div class="pi-link"><a href="'+escHtml(l.url)+'" target="_blank" rel="noopener">'+
+          escHtml(l.title||l.url)+'</a>'+
+          (l.note?'<div class="pi-pnote">'+escHtml(l.note)+'</div>':'')+'</div>';
       }).join('');
     }
   }
@@ -475,6 +487,6 @@ function hydrateAttachments(real,root,opts){
     }
   }).catch(function(e){
     if(box.__seq!==seq)return;
-    box.innerHTML='<div class="pi-na">附件读取失败：'+piEsc(e.message)+'</div>';
+    box.innerHTML='<div class="pi-na">附件读取失败：'+escHtml(e.message)+'</div>';
   });
 }

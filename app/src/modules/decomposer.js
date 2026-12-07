@@ -17,6 +17,7 @@
      filter(node)->bool,             // 返回 false 的节点（含子树）不渲染
      canPlus(node)->bool,            // 该节点是否显示「＋」（默认全部）
      meta(node)->html,               // 自定义节点第二行（含 data-role="h" 可点改工时）
+     mark(node)->string,          // 卡片左上角的标记：返回悬停说明，假值＝不标
      helpOf(node)->bool,             // 卡片右上角出「?」（宿主自绑悬停→属性检视栏）
      isSelected(node)->bool,         // 选中态描边
      onClick(node),                  // 单击（非拖拽）节点
@@ -31,8 +32,41 @@
      —— 拖拽钩子（把节点拖到宿主指定的落点元素上）——
      drag: { canDrag(node), dropSelector, ghostText(node,dropEl), onDrop(node,dropEl) },
    })
-   返回 {render, getData, destroy, divide, rename, setHours, remove}
+   返回 {render, getData, destroy, divide, rename, setHours, remove, nodeOfEl, elOfNode, reveal}
    ============================================================ */
+
+/* ---------- 连线几何（纯函数，单测用） ----------
+   锥形枝条：干线是一条三次贝塞尔（两端切线水平，控制距离 d），两侧各偏移半个线宽围成一个
+   实心多边形；线宽从父端 RIB_W0 线性收到子端 RIB_W1。 */
+const RIB_W0=2.6,RIB_W1=.7;                 /* 枝条线宽：父端 / 子端（CSS px） */
+const RIB_HL=5.5,RIB_HH=2.8;                /* 箭头三角：长 / 半高 */
+const RIB_DOT=1.5;                          /* 父卡出口圆点的半径 */
+const RIB_OP=.78,RIB_HOP=.95,RIB_DOP=.9;    /* 枝条 / 箭头 / 圆点的不透明度 */
+const r3=v=>Math.round(v*1000)/1000;        /* 路径数值留 3 位小数：对齐后的端点带画布原点的小数 */
+export function ribbonD(x0,y0,x1,y1,d){
+  const N=Math.max(10,Math.min(60,Math.ceil(Math.hypot(x1-x0,y1-y0)*1.12/4)));   /* 约每 4px 一段：短线不浪费，长线下落不出折角 */
+  const p1x=x0+d,p2x=x1-d;
+  const bez=t=>{const u=1-t,a=u*u*u,b=3*u*u*t,c=3*u*t*t,e=t*t*t;
+    return[a*x0+b*p1x+c*p2x+e*x1,a*y0+b*y0+c*y1+e*y1]};
+  const L=[],R=[];
+  for(let i=0;i<=N;i++){
+    /* 两端的切线是解析已知的水平方向（控制点 P1−P0 / P3−P2），直接用：差分估的会偏一点，
+       线尾的截面跟着歪（长线下落时约偏 10%）。中间用前向差分，末端附近改成后向差分再翻回前进方向 */
+    const t=i/N,[x,y]=bez(t);
+    let tx=1,ty=0;
+    if(!(d>0&&(i===0||i===N))){
+      const s=t+.01<=1?1:-1,[bx,by]=bez(t+s*.01);
+      tx=(bx-x)*s;ty=(by-y)*s;
+    }
+    const len=Math.hypot(tx,ty)||1,nx=-ty/len,ny=tx/len,w=(RIB_W0+(RIB_W1-RIB_W0)*t)/2;
+    L.push(r3(x+nx*w)+' '+r3(y+ny*w));R.push(r3(x-nx*w)+' '+r3(y-ny*w));
+  }
+  return 'M'+L.join(' L')+' L'+R.reverse().join(' L')+' Z';
+}
+/* 箭头：实心等腰三角，尖在 (tip,ty)，底边竖直、半高 HH */
+export function headD(tip,ty,HL,HH){
+  return 'M'+r3(tip-HL)+' '+r3(ty-HH)+' L'+r3(tip)+' '+r3(ty)+' L'+r3(tip-HL)+' '+r3(ty+HH)+' Z';
+}
 
 export function createDecomposer(container, opts){
   const o=Object.assign({hoursEditable:true,height:'480px',lanes:false,padBottom:0,
@@ -90,22 +124,37 @@ export function createDecomposer(container, opts){
     /* P5 样式收口：CSS 已迁 src/decomposer.css，无需运行时注入 */
   }
 
+  /* ---------- 宿主回调的统一包装 ----------
+     宿主的 ops / 拖拽回调会因业务规则抛错（如 R106 终态分支只读）。以前异常直接从事件
+     处理器里飞出去：控制台报错，内联输入框或拖拽残影停在半截。现在统一接住并提示
+     （宿主可用 opts.onError 接管），调用之后的重绘照常进行，画面回到干净状态。 */
+  function host(fn){
+    try{return fn()}
+    catch(e){
+      if(o.onError)o.onError(e);
+      else if(typeof window!=='undefined'&&window.__notify&&window.__notify.toast)
+        window.__notify.toast((e&&e.message)||String(e));
+      else if(typeof console!=='undefined')console.warn('[decomposer]',e&&e.message);
+      return undefined;
+    }
+  }
+
   /* ---------- 收口包装：op → onChange → 由调用方决定重渲染 ---------- */
   function opDivide(parent,fields){
-    const c=OPS.divide(parent,fields);
-    if(c&&!c.parent)c.parent=parent;          /* 宿主实现可能不带 parent 回填 */
-    emit('divide',c);
+    const c=host(()=>OPS.divide(parent,fields));
+    if(c){if(!c.parent)c.parent=parent;          /* 宿主实现可能不带 parent 回填 */
+      emit('divide',c)}                           /* 被规则拒绝时 c 为 undefined：不通知，只重绘 */
     render();
     return c;
   }
   function opRemove(node){
-    const ok=OPS.remove(node);
+    const ok=host(()=>OPS.remove(node))===true;
     if(ok){if(addCtx===node||isAncestor(node,addCtx))addCtx=null;
       emit('remove',node);render()}
     return ok;
   }
-  function opRename(node,title){OPS.rename(node,title);emit('rename',node);render()}
-  function opSetHours(node,h){OPS.setHours(node,h);emit('hours',node);render()}
+  function opRename(node,title){host(()=>OPS.rename(node,title));emit('rename',node);render()}
+  function opSetHours(node,h){host(()=>OPS.setHours(node,h));emit('hours',node);render()}
   function emit(type,node){
     if(o.onChange&&!destroyed)o.onChange(root,{type:type,node:node,path:pathOf(node)});
   }
@@ -145,9 +194,25 @@ export function createDecomposer(container, opts){
     return Math.min(cardMax+helpPad,
       Math.max(76,pad+Math.min(tw,nameMax))+helpPad);
   }
+  /* 卡片高度估算（2026-12-04，用户：布局按卡片尺寸动态调整间距）：
+     标题超过名字宽就按两行算；行距＝本行最高的卡＋GAP。原先所有行固定 70/76，短卡显得空、长卡贴得紧。 */
+  function estCardH(n){
+    if(n._vzone)return 70;
+    const t=String(n.title||'');
+    let tw=0;
+    for(let i=0;i<t.length;i++)tw+=t.charCodeAt(i)>0xff?12.2:6.8;
+    const nameMax=o.nameMaxW||(COMPACT?158:166);
+    const lines=tw>nameMax?2:1;
+    let h=(COMPACT?54:50)+(lines-1)*16;
+    if(n.kind==='probe')h+=4;
+    if(n===root)h+=4;
+    return h;
+  }
   function layout(){
     let slot=0,md=0,maxRight=0,detailRows=0;   /* detailRows＝浮动详情实际占到的行（画布高度要算上） */
+    const allNodes=[];
     (function walk(n,d,px){
+      allNodes.push(n);
       const ex=(o.colOf&&o.colOf(n))||0;          /* 宿主层级列距（如探针子探针 +1 列） */
       if(o.flowColumns){
         /* 流式列：子卡 x＝父卡右缘＋间隙（父卡长→子卡退得远，不再贴着父卡） */
@@ -159,6 +224,7 @@ export function createDecomposer(container, opts){
       const right=n._colX+estCardW(n);
       if(right>maxRight)maxRight=right;
       const kids=kidsShown(n,d);
+      n._layoutKids=kids;
       if(!kids.length){n._y=slot++;return}
       /* 浮动详情（2026-11-06）：展开的分支只占 1 槽——兄弟分支不让位；
          详情子树用独立槽计数排布，随后整体以该分支为轴上下居中 */
@@ -186,7 +252,34 @@ export function createDecomposer(container, opts){
       n._y=(kids[0]._y+kids[kids.length-1]._y)/2;
       if(o.lanes&&d===1)slot+=.7;   /* 泳道（二级节点）之间留垂直间隙 */
     })(root,0,0);
-    const totalH=Math.max(slot,detailRows)*ROW_STEP;
+    /* 每行高度：该行最高的卡 + 10；行距由卡片尺寸决定（短卡收紧、两行卡放高） */
+    const maxSlot=Math.max(1,Math.ceil(Math.max(slot,detailRows)));
+    const rowH=[];
+    for(let i=0;i<maxSlot;i++)rowH.push(COMPACT?56:52);
+    allNodes.forEach(function(n){
+      if(n._y==null)return;
+      const i=Math.round(n._y);
+      if(i<0||i>=maxSlot)return;
+      const h=estCardH(n)+10;
+      if(h>rowH[i])rowH[i]=h;
+    });
+    const rowTop=[0];
+    for(let i=0;i<maxSlot;i++)rowTop.push(rowTop[i]+rowH[i]);
+    const totalH=rowTop[maxSlot];
+    /* 行高不等时，父卡的“槽位中点”不等于像素中点：按子卡的像素中点再定一次父卡位置，
+       保证「关于父节点中心对称」在动态行距下仍然成立（2026-12-04）。浮动详情的父卡钉在槽位，不参与。 */
+    function rowCenterPx(y){
+      let i=Math.floor(y);if(i<0)i=0;if(i>=maxSlot)i=maxSlot-1;
+      const f=y-i,c0=rowTop[i]+rowH[i]/2;
+      const c1=i+1<maxSlot?(rowTop[i+1]+rowH[i+1]/2):c0;
+      return c0+f*(c1-c0);
+    }
+    (function calcPy(n){
+      const kids=n._layoutKids||[];
+      if(!kids.length||(o.floatDetail&&o.floatDetail(n))){n._py=rowCenterPx(n._y);return}
+      kids.forEach(calcPy);
+      n._py=(kids[0]._py+kids[kids.length-1]._py)/2;
+    })(root);
     const contentW=o.flowColumns
       ?PAD_X*2+maxRight+40
       :PAD_X*2+(md+1)*COL_STEP+40;
@@ -195,8 +288,18 @@ export function createDecomposer(container, opts){
        视口取值以窗口宽为上限（宿主容器一旦缺 min-width:0 约束会被内容撑爆，
        clientWidth 出现百万像素级正反馈——clamp 住，宁可少留余量不可爆炸）。 */
     const winW=(typeof window!=='undefined'&&window.innerWidth)||1600;
-    const vw=Math.min((container.clientWidth||0)+FREE_PAD*2,winW*1.5);
-    const vh=(container.clientHeight||parseInt(o.height)||480)+FREE_PAD*2;
+    const cw0=container.clientWidth||0;
+    /* 页面在 display:none 里建画布时 clientWidth=0——原先只按 FREE_PAD 撑出 ~520px，
+       卡片会落在画布外面被切（用户：竖屏卡片切割位置不是屏幕边缘、画布不够大）。
+       有宽度就以容器为准（弹层可窄），没宽度退回窗口宽。 */
+    const vw=Math.min((cw0>0?cw0:winW)+FREE_PAD*2,winW*1.5);
+    const ch0=container.clientHeight||0;
+    /* height:'100%' 这类非像素值不能当高度用（parseInt('100%')=100）：隐藏态退回窗口高，
+       否则画布只有内容那么高，露出来后铺不满（竖屏目标画布，2026-12-04） */
+    const ohNum=parseFloat(o.height);
+    const baseH=ch0>0?ch0:(isFinite(ohNum)&&ohNum>0&&String(o.height).indexOf('%')<0
+      ?ohNum:((typeof window!=='undefined'&&window.innerHeight)||480));
+    const vh=baseH+FREE_PAD*2;
     const canvasW0=Math.max(contentW,vw);
     const canvasH0=Math.max(totalH+PAD_Y*2+reserve,vh);
     const availH=canvasH0-reserve;   /* padBottom=底部预留区（如浮动泡泡），内容不占 */
@@ -204,7 +307,7 @@ export function createDecomposer(container, opts){
     /* 垂直原点同口径（2026-11-06）：首次居中后固定，展开详情只向下/两侧生长，
        已有卡片屏幕位置不变（滚动锚定由宿主做最后补偿） */
     const visBox=container.clientWidth>0&&container.clientHeight>0;
-    const baseY=Math.max((availH-totalH)/2,PAD_Y)+ROW_STEP/2;
+    const baseY=Math.max((availH-totalH)/2,PAD_Y);
     if(o.pinOrigin&&baseOffsetY==null&&visBox)baseOffsetY=baseY;
     const offsetY=(o.pinOrigin&&baseOffsetY!=null)?baseOffsetY:baseY;
     /* 水平原点一次定稳（2026-11-06）：内容变宽/展开详情不再把已有卡片整体左移——
@@ -217,12 +320,29 @@ export function createDecomposer(container, opts){
     const canvasH=o.pinOrigin?Math.max(canvasH0,offsetY+totalH+PAD_Y*2+reserve):canvasH0;
     const contentLeft=offsetX;
     const contentRight=offsetX+(o.flowColumns?maxRight+24:md*COL_STEP+(COMPACT?190:214));
-    const contentTop=offsetY-ROW_STEP/2;
-    const contentBottom=offsetY+Math.max(0,slot-1)*ROW_STEP+ROW_STEP/2;
-    return{offsetY:offsetY,offsetX:offsetX,canvasW:canvasW,canvasH:canvasH,contentW:contentW,contentH:totalH+PAD_Y*2,contentLeft:contentLeft,contentRight:contentRight,contentTop:contentTop,contentBottom:contentBottom};
+    const contentTop=offsetY;
+    const contentBottom=offsetY+totalH;
+    return{offsetY:offsetY,offsetX:offsetX,canvasW:canvasW,canvasH:canvasH,contentW:contentW,contentH:totalH+PAD_Y*2,contentLeft:contentLeft,contentRight:contentRight,contentTop:contentTop,contentBottom:contentBottom,rowH:rowH,rowTop:rowTop};
   }
   function depthOf(n){let d=0;for(let x=n;x&&x!==root;x=x.parent)d++;return d}
-  function py(n,L){return n._y*ROW_STEP+L.offsetY}
+  function py(n,L){
+    if(n&&n._py!=null)return n._py+(L?L.offsetY:0);
+    if(!L||!L.rowH||!L.rowTop)return n._y*ROW_STEP+(L?L.offsetY:0);
+    const y=n._y,last=L.rowH.length-1;
+    if(last<0)return L.offsetY;
+    let i=Math.floor(y);
+    if(i<0)i=0;if(i>last)i=last;
+    const f=y-i;
+    const c0=L.rowTop[i]+L.rowH[i]/2;
+    const c1=i<last?(L.rowTop[i+1]+L.rowH[i+1]/2):c0;
+    return c0+f*(c1-c0)+L.offsetY;
+  }
+  function rowHalf(y,L){
+    if(!L||!L.rowH||!L.rowH.length)return ROW_STEP/2;
+    let i=Math.round(y);
+    if(i<0)i=0;if(i>L.rowH.length-1)i=L.rowH.length-1;
+    return L.rowH[i]/2;
+  }
 
   /* ---------- 渲染 ---------- */
   function render(){
@@ -244,8 +364,8 @@ export function createDecomposer(container, opts){
         (function w2(n){const ks=(n.children||[]).filter(showChild);
           if(!ks.length){if(n._y<mn)mn=n._y;if(n._y>mx)mx=n._y;return}
           ks.forEach(w2)})(c);
-        c._laneTop=mn*ROW_STEP+L.offsetY-ROW_STEP/2-4;
-        c._laneH=(mx-mn+1)*ROW_STEP+8;
+        c._laneTop=py({_y:mn},L)-rowHalf(mn,L)-4;
+        c._laneH=py({_y:mx},L)+rowHalf(mx,L)-c._laneTop+4;
         c._laneColor=o.laneColor?o.laneColor(c):null;
         h+='<div class="dc-lane-bg" style="top:'+c._laneTop+'px;height:'+c._laneH+
           'px;width:'+(L.canvasW-32)+'px'+(c._laneColor?';--cc:'+c._laneColor:'')+'"></div>';
@@ -257,7 +377,8 @@ export function createDecomposer(container, opts){
     if(addCtx){
       const d=depthOf(addCtx)+(o.lanes?0:1);
       const kids=(addCtx.children||[]).filter(showChild);
-      const iy=kids.length?py(kids[kids.length-1],L)+ROW_STEP:py(addCtx,L);
+      const last=kids.length?kids[kids.length-1]:null;
+      const iy=last?py(last,L)+rowHalf(last._y,L)+8:py(addCtx,L);
       h+='<div class="dc-newrow" style="left:'+(L.offsetX+d*COL_STEP-10)+'px;top:'+
         Math.min(iy,L.canvasH-24)+'px">'+
         '<input placeholder="子任务名，回车连续创建" autocomplete="off">'+
@@ -287,8 +408,38 @@ export function createDecomposer(container, opts){
     if(o.afterRender)o.afterRender();   /* 宿主挂件（版本窗/探针窗）随内部重绘复位——
                                            内部 render 会清空容器，不重挂就会消失 */
     requestAnimationFrame(function(){paintMosaic();drawLinks();});
+    /* 画布一滚，原点变了就重画连线（滚动量常是分数，不重画线就离开像素中心）。按帧合并 */
+    scrollEl.addEventListener('scroll',function(){
+      if(linkRAF)return;
+      linkRAF=requestAnimationFrame(function(){linkRAF=0;if(!destroyed)drawLinks()});
+    },{passive:true});
+    /* 入场位移动画 / 宿主随后的滚动锚定改了原点：落定前每 200ms 比一次，变了就按最终原点重画；
+       连线只有几十条 path，重画很便宜。
+       停的条件：2.5s 后且祖先上没有还在跑的动画。只按时间停不够——标签页切走时动画会暂停，
+       回来时早已超时，线就停在动画中途对齐的位置（差零点几像素）；60s 兜底必停。
+       先比原点再判停：动画刚结束的那一拍要把最终原点画上，不能先停 */
+    if(linkTO)clearInterval(linkTO);
+    const born=Date.now();
+    const stopWatch=function(){clearInterval(linkTO);linkTO=null};
+    const ancestorsAnimating=function(){
+      if(typeof document==='undefined'||!document.getAnimations)return false;
+      try{
+        return document.getAnimations().some(function(a){
+          const t=a.effect&&a.effect.target;
+          return a.playState==='running'&&t&&t!==container&&t.contains&&t.contains(container);
+        });
+      }catch(e){return false}
+    };
+    linkTO=setInterval(function(){
+      if(destroyed){stopWatch();return}
+      const cvc=container.querySelector('.dc-canvas'),r=cvc&&cvc.getBoundingClientRect();
+      if(!r){stopWatch();return}
+      if(linkOrigin&&(Math.abs(r.left-linkOrigin.l)>.01||Math.abs(r.top-linkOrigin.t)>.01))drawLinks();
+      const age=Date.now()-born;
+      if(age>60000||(age>2500&&!ancestorsAnimating()))stopWatch();
+    },200);
   }
-  /* 卡片底纹：与 assets/ascii-blocks-proposal 同一套像素海面（5px 方格、波场明暗） */
+  /* 卡片底纹：像素海面（5px 方格、波场明暗）；原型页 ascii-blocks-proposal 已归档删除，见 git 历史 */
   function rgbOf(c){
     c=String(c||'').trim();
     var mv=/^var\([^,]+,\s*(#[0-9a-fA-F]{3,8})\s*\)$/.exec(c);
@@ -372,7 +523,9 @@ export function createDecomposer(container, opts){
     const meta=o.meta?o.meta(n):defaultMeta(n);
     const sel=o.isSelected&&o.isSelected(n)?' sel':'';
     const branch=o.colorOf?o.colorOf(n):null;
-    const broken=!!(o.brokenTip&&o.brokenTip(n));
+    const mark=o.mark?o.mark(n):null;   /* 宿主标记（未排日圆环）：返回悬停说明，假值＝不标 */
+    /* 宿主警示徽标（超时未重新分配）：真值渲染红色感叹号；返回字符串时作为悬停说明（模块 14：按超时层级） */
+    const al=o.alert?o.alert(n):null;
     const mosC=n.kind==='probe'?'#C9A0E8':(branch||'#8B96F8');
     const mosA=n===root?'0.24':(n.kind==='probe'?'0.20':'0.18');
     /* 宿主自定义节点内容（如 T3 目标版本框）：返回 HTML 时替换默认 名称/元信息/按钮 区 */
@@ -385,15 +538,15 @@ export function createDecomposer(container, opts){
       (n.kind==='probe'?' dc-probe':'')+
       (hasHelp?' has-help':'')+
       (o.nodeClass?(' '+o.nodeClass(n)):'')+
-      (n.abandoned?' abandoned':'')+(broken?' broken-tip':'')+sel+
+      (n.abandoned?' abandoned':'')+sel+
       '" data-i="'+i+'" data-depth="'+d+'" style="left:'+x+'px;top:'+y+'px;'+(isLane?'transform:none':'')+
       (isLane&&n._laneColor?';--cc:'+n._laneColor:'')+(branch?';--dc-c:'+branch:'')+'">'+
       (n.__v?'':'<canvas class="dc-mos" data-c="'+esc(mosC)+'" data-a="'+mosA+'"></canvas>')+
       (bodyHTML!=null?bodyHTML:('<div class="n-name" title="'+esc(n.title)+'">'+(n.kind==='probe'?'◇ ':'')+esc(n.title)+'</div>'+
       ((n.leaf&&n.progress>=1&&!n.abandoned)?'<span class="n-done" title="已完成">👍</span>':'')+
       (n.__v?'':'<div class="n-meta">'+meta+'</div>')+
-      ((o.badge&&o.badge(n))?'<span class="n-dot" title="未落日"></span>':'')+
-      ((o.alert&&o.alert(n))?'<span class="n-alert" title="已逾期 · 补到今天或以后即消除">!</span>':'')+
+      (mark?'<span class="n-mark" title="'+esc(mark)+'"></span>':'')+
+      (al?'<span class="n-alert" title="'+esc(typeof al==='string'?al:'已超时 · 改排到未过期的周期即消除')+'">!</span>':'')+
       ((!n.abandoned&&!n.__v&&(!o.canPlus||o.canPlus(n)))?'<span class="n-plus" data-role="plus" title="加子级">+</span>':'')+
       /* 卡片尾箭头（宿主 tailOf/onTail）：如 T4 → 选 T1-T3 执行分支 */
       ((!n.abandoned&&!n.__v&&o.tailOf&&o.tailOf(n))?'<span class="n-tail" data-role="tail" title="'+
@@ -403,22 +556,58 @@ export function createDecomposer(container, opts){
       (hasHelp?'<button type="button" class="n-help" data-role="help" aria-label="查看属性">?</button>':'')+
       '</div>';
   }
+  /* 连线＝锥形枝条 + 实心箭头（2026-12-04 定稿；用户在六格对比页里选的方案 D）：
+     · 干线：一条三次贝塞尔，两侧各偏移半个线宽围成实心多边形，线宽从父端 2.6px 收到子端 0.7px，
+       呼应任务树「枝干分叉」。同一天的早些时候是 1px 描边的 S 形曲线 + 空心折角：1px 的斜线
+       抗锯齿后发虚，线和「>」不像一体。
+     · 箭头：5.5×5.6 的实心三角（95% 不透明）。干线尾端伸进三角里 0.8px——两个形状重叠而不是贴边，
+       贴边会因抗锯齿露出一条浅缝。父子贴得很近时三角按间距收短，短到放不下干线就只画三角。
+     · 起点圆点：父卡出口一个 r=1.5 的圆点（父卡的分支色），盖住几条枝条汇出处半透明叠出的深结；
+       宿主用 linkFromEl 指定了别的出口（版本框的版本行）就按出口分别点。
+     · 控制距离 min(间距/2, max(10, 落差×.55))：落差小时中段保持水平，不硬扭成一根竖线。
+     · 100% 缩放时箭尖 / 端点的 y 仍对齐设备像素。实心形状不像 1px 线那样怕跨像素，对齐只为稳。
+       对齐按画布此刻在屏幕上的真实原点算，画布一滚（滚动量常是分数）就重画；入场位移动画改了
+       原点，render 末尾的看门狗在它落定后重画。
+     · 悬停：干线 / 箭头 / 圆点都是实心件（.dc-rib），高亮＝换成强调色的填充（decomposer.css）。 */
+  let linkTO=null,linkOrigin=null,linkRAF=0;
   function drawLinks(){
     const svg=container.querySelector('.dc-svg');
     if(!svg)return;
     svg.innerHTML='';
     const cv=container.querySelector('.dc-canvas');
     const cb=cv.getBoundingClientRect();
-    const elCache=new Map();
-    const elOf=n=>{
-      if(elCache.has(n))return elCache.get(n);
-      let r=null;
-      const els=container.querySelectorAll('.dc-node');
-      for(let i=0;i<els.length;i++)if(rowMap[+els[i].dataset.i]===n){r=els[i];break}
-      elCache.set(n,r);return r};
+    /* 节点 → 卡片元素：一次建表（滚动中每帧重画，不能每个节点都全量扫一遍） */
+    const elMap=new WeakMap();
+    container.querySelectorAll('.dc-node').forEach(function(el){
+      const n=rowMap[+el.dataset.i];
+      if(n&&!elMap.has(n))elMap.set(n,el);
+    });
+    const elOf=n=>elMap.get(n)||null;
     const zz=zoom||1;
     const rel=el=>{const r=el.getBoundingClientRect();
       return{l:(r.left-cb.left)/zz,r:(r.right-cb.left)/zz,y:(r.top-cb.top+r.height/2)/zz}};
+    const snap=Math.abs(zz-1)<.001;                  /* 非 100% 缩放不对齐（缩放后本来就没有整像素） */
+    const ox=cb.left,oy=cb.top;
+    linkOrigin={l:ox,t:oy};
+    /* 对齐到设备像素：1 CSS px ＝ dpr 个设备像素。奇数/带小数个设备像素宽 → 落在设备像素中心；
+       偶数个（2× 屏）→ 落在像素边界 */
+    const dpr=(typeof window!=='undefined'&&+window.devicePixelRatio)||1;
+    const half=(dpr%2===0)?0:.5;
+    const snX=x=>snap?((Math.round((ox+x)*dpr-half)+half)/dpr-ox):x;
+    const snY=y=>snap?((Math.round((oy+y)*dpr-half)+half)/dpr-oy):y;
+    const NS='http://www.w3.org/2000/svg';
+    const put=function(tag,fill,op,ai,bi){
+      const e=document.createElementNS(NS,tag);
+      e.setAttribute('class','dc-rib');
+      e.style.fill=fill;
+      e.setAttribute('fill-opacity',op);
+      /* 卡片索引标记——悬停高亮直接连线用（虚拟节点无 id，不用 id 匹配） */
+      if(ai!=null)e.dataset.fi=ai;
+      if(bi!=null)e.dataset.ti=bi;
+      svg.appendChild(e);
+      return e;
+    };
+    const dots=new Map();                            /* 出口圆点：按「父卡 + 出口 y」去重，最后画在最上层 */
     (function walk(n){
       rawKids(n).forEach(c=>{
         if(o.depthLimit&&depthOf(n)+1>=o.depthLimit&&!n._expanded&&!n._forceKids)return;   /* 折叠层不画线 */
@@ -427,47 +616,91 @@ export function createDecomposer(container, opts){
           const p1=rel(a),p2=rel(b);
           const dep=depthOf(c);
           const branch=n._laneColor||(o.colorOf?o.colorOf(c):null);
-          const stroke=branch||(dep<=1?'rgba(167,174,192,.62)':'rgba(140,148,168,.52)');
-          const op=n._laneColor?.30:(dep<=1?.40:.28);
-          const p=document.createElementNS('http://www.w3.org/2000/svg','path');
-          const mx=(p1.r+p2.l)/2;
+          const fill=branch||(dep<=1?'#A7AEC0':'#8C94A8');
+          let y0=snY(p1.y);
           /* 宿主可指定连线起点元素（如版本框里的版本行）：线从该元素的竖直中点引出 */
-          let sy=p1.y;
           if(o.linkFromEl){
             const le=o.linkFromEl(n,c);
-            if(le){const rr=le.getBoundingClientRect();sy=(rr.top-cb.top+rr.height/2)/zz}
+            if(le){const rr=le.getBoundingClientRect();y0=snY((rr.top-cb.top+rr.height/2)/zz)}
           }
-          p.setAttribute('d','M'+p1.r+' '+sy+' C'+mx+' '+sy+' '+mx+' '+p2.y+' '+p2.l+' '+p2.y);
-          p.setAttribute('class','dc-edge');
-          p.style.stroke=stroke;
-          p.setAttribute('stroke-opacity',op);
-          p.dataset.fi=a.dataset.i;p.dataset.ti=b.dataset.i;  /* 卡片索引标记——悬停高亮直接连线用（虚拟节点无 id，不用 id 匹配） */
-          svg.appendChild(p);
-          /* 开放 V 形箭头：飞书画板的“细线折角”，不是实心三角 */
-          const ar=document.createElementNS('http://www.w3.org/2000/svg','path');
-          ar.setAttribute('d','M'+(p2.l-8)+' '+(p2.y-4.5)+' L'+p2.l+' '+p2.y+' L'+(p2.l-8)+' '+(p2.y+4.5));
-          ar.setAttribute('class','dc-arrow');
-          ar.style.stroke=stroke;
-          ar.setAttribute('stroke-opacity',op);
-          ar.dataset.fi=a.dataset.i;ar.dataset.ti=b.dataset.i;
-          svg.appendChild(ar);
+          const x0=p1.r,tip=snX(p2.l-1),ty=snY(p2.y),g=tip-x0;   /* 箭尖离卡左缘 1px */
+          if(g>=2){                                   /* 贴死 / 重叠（间距不足 2px）不画 */
+            const HL=Math.min(RIB_HL,Math.max(2.5,g*.4)),HH=HL*RIB_HH/RIB_HL,base=tip-HL,gb=base-x0;
+            if(gb>=1)put('path',fill,RIB_OP,a.dataset.i,b.dataset.i)
+              .setAttribute('d',ribbonD(x0,y0,base+Math.min(.8,gb*.3),ty,Math.min(gb*.5,Math.max(10,Math.abs(ty-y0)*.55))));
+            put('path',fill,RIB_HOP,a.dataset.i,b.dataset.i).setAttribute('d',headD(tip,ty,HL,HH));
+            const dk=a.dataset.i+'|'+y0;
+            if(!dots.has(dk))dots.set(dk,{x:x0,y:y0,ai:a.dataset.i,
+              fill:n._laneColor||(o.colorOf?o.colorOf(n):null)||'#A7AEC0'});
+          }
         }
         walk(c);
       });
     })(root);
+    dots.forEach(function(d){
+      const e=put('circle',d.fill,RIB_DOP,d.ai,null);
+      e.setAttribute('cx',r3(d.x));e.setAttribute('cy',r3(d.y));e.setAttribute('r',RIB_DOT);
+    });
   }
 
   /* ---------- 绑定 ---------- */
   let outsideBound=false,dragSt=null,dragEndAt=0,ghostEl=null;
+  /* 多选（2026-12-04，Ctrl/⌘ 点选）：只存真实 id——虚拟壳每次 render 重建，不能存对象。
+     宿主用 options.select 开启；没给 canSelect 时沿用拖拽资格（能拖的才能选）；
+     给了 groupOf(n) 时选区限同一组（见 selToggle）。 */
+  let selKeys=new Set(),selBound=false;
+  function selKey(n){return (n&&n._real&&n._real.id!=null)?n._real.id:(n?n.id:null)}
+  function selAllowed(n){
+    if(!o.select||!n)return false;
+    if(o.select.canSelect){try{return !!o.select.canSelect(n)}catch(e){return false}}
+    return !o.drag||!o.drag.canDrag||!!o.drag.canDrag(n);
+  }
+  function selApply(){
+    container.querySelectorAll('.dc-node').forEach(function(nd){
+      const n=rowMap[+nd.dataset.i];
+      nd.classList.toggle('sel',!!n&&selKeys.has(selKey(n)));
+    });
+  }
+  function selChanged(){
+    if(o.select&&o.select.onChange){try{o.select.onChange(selKeys.size)}catch(e){}}
+  }
+  function selClear(){
+    if(!selKeys.size)return;
+    selKeys.clear();selApply();selChanged();
+  }
+  function selToggle(n){
+    const k=selKey(n);
+    /* 宿主给了分组（周页＝卡所在的树）：选区只能落在同一组里——一批操作只有一份撤销快照。
+       点到了别的组的卡，选区从这张重新开始（先清再加），不是拒选 */
+    if(selKeys.size&&!selKeys.has(k)&&o.select.groupOf){
+      let g=null,g0=null;
+      try{
+        g=o.select.groupOf(n);
+        rowMap.forEach(function(r){if(r&&g0==null&&selKeys.has(selKey(r)))g0=o.select.groupOf(r)});
+      }catch(e){}
+      if(g!=null&&g0!=null&&g!==g0)selKeys.clear();
+    }
+    if(selKeys.has(k))selKeys.delete(k);else selKeys.add(k);
+    selApply();selChanged();
+  }
+  function selNodes(){
+    const out=[];
+    rowMap.forEach(function(r){if(r&&selKeys.has(selKey(r)))out.push(r)});
+    return out;
+  }
+  function onSelKey(e){
+    if(e.key==='Escape'&&selKeys.size){selClear();e.stopPropagation()}
+  }
   function nodeOf(el){
     const nd=el.closest('.dc-node');
     return nd?rowMap[+nd.dataset.i]:null;
   }
-  /* 悬停 → 高亮该卡片的直接连线（父→它、它→子；按卡片索引匹配） */
+  /* 悬停 → 高亮该卡片的直接连线（父→它、它→子；按卡片索引匹配）。
+     连线件都带 .dc-rib（枝条 / 箭头是 path，起点圆点是 circle） */
   function hlLinks(idx,on){
     const svg=container.querySelector('.dc-svg');
     if(!svg)return;
-    svg.querySelectorAll('path').forEach(function(p){
+    svg.querySelectorAll('.dc-rib').forEach(function(p){
       if(p.dataset.fi==idx||p.dataset.ti==idx){
         if(on)p.classList.add('hl');
         else p.classList.remove('hl');
@@ -491,27 +724,8 @@ export function createDecomposer(container, opts){
           }
           /* v2 交互：点＋ → 先创建节点 → 光标直接在新节点名里；
              空名失焦/Esc = 误触 → 撤销创建（不留"新任务"垃圾节点） */
-          var child=opDivide(n,{title:''});
-          if(child){
-            /* render 后找到新节点，进入改名编辑（不滚动画布——新节点就在父节点旁边，本来就在视野内） */
-            requestAnimationFrame(function(){
-              var els=container.querySelectorAll('.dc-node');
-              for(var i=0;i<els.length;i++){
-                if(rowMap[+els[i].dataset.i]===child){
-                  var nameEl=els[i].querySelector('.n-name');
-                  if(nameEl){
-                    nameEl.textContent='';
-                    inline(nameEl,'',function(v){
-                      var t=v.trim();
-                      if(!t){opRemove(child);return}
-                      child.title=t;opRename(child,t);
-                    });
-                  }
-                  break;
-                }
-              }
-            });
-          }
+          /* 新卡由宿主在重渲染后调用 editNode() 聚焦改名（周/月页会重建实例，这里拿不到新 DOM） */
+          opDivide(n,{title:''});
         };
       }
       const ex=nd.querySelector('[data-role="exp"]');
@@ -534,7 +748,7 @@ export function createDecomposer(container, opts){
         tl2.addEventListener('pointerdown',e=>e.stopPropagation());
         tl2.onclick=function(e){
           e.stopPropagation();
-          if(o.onTail)o.onTail(n);
+          if(o.onTail)host(()=>o.onTail(n));
         };
       }
       const hh=nd.querySelector('[data-role="h"]');
@@ -544,21 +758,40 @@ export function createDecomposer(container, opts){
       });
       /* 单击（非拖拽） */
       nd.addEventListener('click',function(e){
-        if(e.target.closest('.n-plus,.n-tail,.n-exp,.hz,.dc-input,.n-help'))return;
+        if(e.target.closest('.n-plus,.n-tail,.n-exp,.hz,.dc-input,.n-help,.n-mark'))return;
         if(Date.now()-dragEndAt<350)return;
-        if(o.onClick)o.onClick(n);
+        /* Ctrl/⌘ 点＝多选开关（2026-12-04）；普通点击先清选区，再走页面主操作 */
+        if(o.select&&(e.ctrlKey||e.metaKey)){
+          if(!selAllowed(n))return;
+          e.preventDefault();
+          selToggle(n);
+          return;
+        }
+        selClear();
+        if(o.onClick)host(()=>o.onClick(n));
       });
       /* 拖拽（宿主提供 drag 钩子时启用） */
       if(o.drag){
         nd.addEventListener('pointerdown',function(e){
           if(e.button!==0)return;
-          if(e.target.closest('.n-plus,.n-tail,.n-exp,.hz,.n-help')||e.target.tagName==='INPUT')return;
+          if(e.target.closest('.n-plus,.n-tail,.n-exp,.hz,.n-help,.n-mark')||e.target.tagName==='INPUT')return;
           const canAssign=!o.drag.canDrag||o.drag.canDrag(n);
           const canFree=!!o.drag.free&&(!o.drag.canFreeDrag||o.drag.canFreeDrag(n));
           const canReorder=!!o.reorder&&(!o.reorder.canReorder||o.reorder.canReorder(n));
           if(!canAssign&&!canFree&&!canReorder)return;
+          /* 选区：按下的卡不在选区里 → 先清（普通拖一张）；在选区里且多选 → 整包拖。
+             Ctrl/⌘ 按住时不清——真实鼠标是 pointerdown → click，先清会把上一次选中的卡丢掉，
+             结果永远只能选中一张（2026-12-04 用户报）。 */
+          if(selKeys.size&&!selKeys.has(selKey(n))&&!(e.ctrlKey||e.metaKey))selClear();
+          let list=[n];
+          if(selKeys.size>1&&selKeys.has(selKey(n))){
+            const sn=selNodes().filter(function(x){return !o.drag.canDrag||o.drag.canDrag(x)});
+            if(sn.indexOf(n)<0)sn.unshift(n);
+            if(sn.length>1)list=sn;
+          }
+          const multi=list.length>1;
           dragSt={n:n,el:nd,px0:e.clientX,py0:e.clientY,moved:false,canAssign:canAssign,
-            canFree:canFree,canReorder:canReorder,mode:null,
+            canFree:canFree,canReorder:canReorder&&!multi,mode:null,list:list,multi:multi,
             freeDX:n._freeDX||0,freeDY:n._freeDY||0};
           window.addEventListener('pointermove',onDragMove);
           window.addEventListener('pointerup',onDragUp);
@@ -584,6 +817,17 @@ export function createDecomposer(container, opts){
       outsideBound=true;
       document.addEventListener('pointerdown',onOutside,true);
     }
+    if(o.select&&!selBound){
+      selBound=true;
+      document.addEventListener('keydown',onSelKey,true);
+    }
+    selApply();     /* 重渲染后按 id 恢复选中样式（选区只活在实例里，页面重渲染即清空） */
+    /* 新建/改名输入框被延迟重渲染拆掉时：真实节点上的 _editPending/_editDraft 还在——
+       重开输入框并带回草稿（用户：改名的成功率不高；新建卡输入框会闪没，2026-12-04） */
+    rowMap.forEach(function(n){
+      const real=n&&(n._real||n);
+      if(real&&real._editPending)beginEdit(n,true);
+    });
   }
   function dropAt(px,py2){
     if(!o.drag)return null;
@@ -604,6 +848,32 @@ export function createDecomposer(container, opts){
     const els=container.querySelectorAll('.dc-node');
     for(let i=0;i<els.length;i++)if(rowMap[+els[i].dataset.i]===n)return els[i];
     return null;
+  }
+  /* 新卡聚焦改名（2026-12-04）：宿主在重渲染后按真实节点调用；空名提交 = 撤销这张新卡 */
+  function beginEdit(v,resume){
+    const nd=nodeEl(v);if(!nd)return false;
+    if(nd.querySelector('input.dc-input'))return true;      /* 已经在编辑：不重复开框 */
+    const nameEl=nd.querySelector('.n-name');if(!nameEl)return false;
+    const real=v._real||v;
+    if(real){real._editPending=true;if(real._editDraft==null)real._editDraft=v.title||''}
+    const cur=real&&real._editDraft!=null?real._editDraft:(v.title||'');
+    nameEl.textContent='';
+    inline(nameEl,cur,function(val){
+      if(real){real._editPending=false;real._editDraft=null}
+      const t=(val||'').trim();
+      if(!t){opRemove(v);return}
+      if(t===v.title)return;
+      v.title=t;opRename(v,t);
+    },false,function(val){if(real)real._editDraft=val},!!resume);
+    return true;
+  }
+  function editNode(n){
+    if(!n)return false;
+    for(let i=0;i<rowMap.length;i++){
+      const r=rowMap[i];
+      if(r&&(r===n||r._real===n||String(r.id)===String(n.id)))return beginEdit(r);
+    }
+    return false;
   }
   /* 同级排序落点：只认同一父级、可见兄弟之间的空隙（含最前/最后）。
      返回 {before,after,y,left,right,noop}；不在合法空隙内返回 null。 */
@@ -669,7 +939,8 @@ export function createDecomposer(container, opts){
     if(!dragSt.moved&&Math.abs(e.clientX-dragSt.px0)+Math.abs(e.clientY-dragSt.py0)>4)
       dragSt.moved=true;
     if(!dragSt.moved)return;
-    dragSt.el.classList.add('dragging');
+    if(dragSt.multi)dragSt.list.forEach(function(x){const e2=nodeEl(x);if(e2)e2.classList.add('dragging')});
+    else dragSt.el.classList.add('dragging');
     document.body.classList.add('dc-dragging');
     let hit=null,gap=null,mode=null;
     if(dragSt.canAssign)hit=dropAt(e.clientX,e.clientY);
@@ -696,7 +967,9 @@ export function createDecomposer(container, opts){
     g.style.left=(e.clientX+14)+'px';
     g.style.top=(e.clientY-10)+'px';
     g.classList.toggle('bad',mode==='invalid');
-    if(mode==='assign')g.textContent=o.drag&&o.drag.ghostText?o.drag.ghostText(dragSt.n,hit):dragSt.n.title;
+    if(mode==='assign'&&dragSt.multi)
+      g.textContent=o.drag&&o.drag.ghostListText?o.drag.ghostListText(dragSt.list,hit):(dragSt.list.length+' 项');
+    else if(mode==='assign')g.textContent=o.drag&&o.drag.ghostText?o.drag.ghostText(dragSt.n,hit):dragSt.n.title;
     else if(mode==='reorder')g.textContent=dragSt.n.title+' · 同级排序';
     else if(mode==='noop')g.textContent=dragSt.n.title+' · 当前顺序';
     else if(mode==='invalid')g.textContent='不可放置 · 只能同级排序';
@@ -717,11 +990,13 @@ export function createDecomposer(container, opts){
     if(!d.moved)return;
     dragEndAt=Date.now();
     const hit=d.canAssign?dropAt(e.clientX,e.clientY):null;
-    if(hit&&o.drag&&o.drag.onDrop){
-      o.drag.onDrop(d.n,hit);
+    if(hit&&o.drag&&d.multi&&o.drag.onDropList){
+      host(()=>o.drag.onDropList(d.list,hit));    /* 多选：交给宿主一次合并写（一步撤销） */
+    }else if(hit&&o.drag&&!d.multi&&o.drag.onDrop){
+      host(()=>o.drag.onDrop(d.n,hit));
     }else if(d.canReorder&&o.reorder&&o.reorder.onReorder){
       const gap=reorderGap(d.n,e.clientX,e.clientY);
-      if(gap&&!gap.noop)o.reorder.onReorder(d.n,gap.before,gap.after);
+      if(gap&&!gap.noop)host(()=>o.reorder.onReorder(d.n,gap.before,gap.after));
     }else if(o.drag&&o.drag.free&&scrollEl){
       const rect=scrollEl.getBoundingClientRect();
       if(e.clientX>=rect.left&&e.clientX<=rect.right&&e.clientY>=rect.top&&e.clientY<=rect.bottom){
@@ -736,15 +1011,18 @@ export function createDecomposer(container, opts){
     if(destroyed){document.removeEventListener('pointerdown',onOutside,true);return}
     if(!container.contains(ev.target))return;
     if(ev.target.closest('.dc-newrow,.n-plus'))return;
+    if(selKeys.size&&!(ev.target.closest&&ev.target.closest('.dc-node')))selClear();   /* 点画布空白＝清选区 */
     if(addCtx){addCtx=null;render()}
   }
 
   /* ---------- 内联编辑（numMode：工时等数字窄框；名称宽框） ---------- */
-  function inline(el,cur,done,numMode){
+  function inline(el,cur,done,numMode,onInput,caretEnd){
     const i=document.createElement('input');
     i.className='dc-input';i.value=cur;
     i.style.width=numMode?'52px':'150px';
-    el.textContent='';el.appendChild(i);i.focus();i.select();
+    el.textContent='';el.appendChild(i);i.focus();
+    if(caretEnd){try{i.setSelectionRange(cur.length,cur.length)}catch(e){}}
+    else i.select();
     let fin=false;
     const finish=v=>{if(fin)return;fin=true;done(v)};
     i.onblur=()=>finish(i.value.trim()||cur);
@@ -753,9 +1031,12 @@ export function createDecomposer(container, opts){
       if(e.key==='Escape')finish(cur);
       e.stopPropagation();
     };
+    if(onInput)i.oninput=function(){onInput(i.value)};
   }
 
-  function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+  /* 本组件零依赖，所以自带一份 HTML 转义（与 utils.escHtml 同规则）。结果既用于文本也用于
+     属性值（title="…"）——此前这份不转义引号，标题里带一个 " 就能拼出额外的属性。 */
+  function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
   function round(v){return Math.round((+v||0)*10)/10}
 
   function fit(){
@@ -797,10 +1078,14 @@ export function createDecomposer(container, opts){
   function destroy(){
     destroyed=true;
     if(viewportTO){clearTimeout(viewportTO);viewportTO=null}
+    if(linkTO){clearInterval(linkTO);linkTO=null}
+    if(linkRAF){cancelAnimationFrame(linkRAF);linkRAF=0}
     if(typeof window!=='undefined')window.removeEventListener('resize',onViewportResize);
     if(fitRO){fitRO.disconnect();fitRO=null}
     if(visRO){visRO.disconnect();visRO=null}
     if(outsideBound){document.removeEventListener('pointerdown',onOutside,true);outsideBound=false}
+    if(selBound){document.removeEventListener('keydown',onSelKey,true);selBound=false}
+    selKeys.clear();
     if(ghostEl)ghostEl.remove();
     container.innerHTML='';
   }
@@ -898,6 +1183,24 @@ export function createDecomposer(container, opts){
       e.preventDefault();
     });
   }
+  function elOfNode(n){                            /* 节点→DOM（宿主锚定弹层用，如根卡树切换菜单） */
+    const els=container.querySelectorAll('.dc-node');
+    for(let i=0;i<els.length;i++)if(rowMap[+els[i].dataset.i]===n)return els[i];
+    return null;
+  }
+  function reveal(n){                              /* 把某张卡滚到视口中央，返回它的 DOM（宿主定位用；没画出来返回 null） */
+    const el=elOfNode(n);
+    if(!el||!scrollEl)return null;
+    /* 画布带缩放变换：按实测偏差逼近（除以缩放系数），再夹回画布范围 */
+    for(let k=0;k<2;k++){
+      const r=el.getBoundingClientRect(),s=scrollEl.getBoundingClientRect();
+      const dx=(r.left+r.width/2)-(s.left+s.width/2),dy=(r.top+r.height/2)-(s.top+s.height/2);
+      if(Math.abs(dx)<1&&Math.abs(dy)<1)break;
+      scrollEl.scrollLeft+=dx/zoom;scrollEl.scrollTop+=dy/zoom;
+      clampScroll();
+    }
+    return el;
+  }
   return{render:render,getData:getData,destroy:destroy,fit:fit,zoomBy:zoomBy,
     getZoom:function(){return zoom},setZoom:setZoom,
     divide:opDivide,rename:opRename,setHours:opSetHours,remove:opRemove,
@@ -905,9 +1208,7 @@ export function createDecomposer(container, opts){
       const nd=el&&el.closest?el.closest('.dc-node'):null;
       return nd?rowMap[+nd.dataset.i]:null;
     },
-    elOfNode:function(n){                             /* 节点→DOM（宿主锚定弹层用，如根卡树切换菜单） */
-      const els=container.querySelectorAll('.dc-node');
-      for(let i=0;i<els.length;i++)if(rowMap[+els[i].dataset.i]===n)return els[i];
-      return null;
-    }};
+    editNode:editNode,                                /* 重渲染后聚焦某张卡改名（周/月新建卡用） */
+    elOfNode:elOfNode,
+    reveal:reveal};
 }

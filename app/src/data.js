@@ -1,6 +1,7 @@
-import {mulberry32} from './utils.js';
+
 import {data} from './state.js';
-import {today,isOverdue} from './calendar.js';
+import {today,effTimeline,timeOf} from './calendar.js';
+import {closedAncestor,suspendedBy,staleLevels} from './node-status.js';
 
 /* 任务字段约定（叶节点原子字段，物候态由此推导，杜绝矛盾组合）：
    planned 已排期 / progress 完成二值 0|1 / effort 投入度 0..1（驱动青柿→黄柿的连续物候）
@@ -37,26 +38,42 @@ export function maxIdOf(root){var m=0;
 
 /* ================= 自底向上聚合：工时桶/完成率/告警态/物候键 =================
    任何数据变更后必须重跑（mutations.refresh 收口调用） */
-export function derive(n,dayKey){
+export function derive(n,dayKey,t){
   dayKey=dayKey||today().d;
+  t=t||timeOf(dayKey);                            /* 日 / 周 / 月三级"现在"（模块 14） */
   const B={done:0,overdue:0,assigned:0,floating:0};
   if(n.leaf){
     n._stage=null;
     const ab=!!n.abandoned;
-    const doneH=n.hours*(n.progress>=1?1:0);
-    B.done+=doneH;
-    /* 逾期按展示层派生（makeup||assignD < 今天）；overdue 标志仅作历史事实。
-       放弃任务不计逾期（R16 四桶约束：不新增 abandoned 桶）。 */
-    const over=!ab&&isOverdue(n,dayKey);
-    if(over)B.overdue+=n.hours-doneH;
-    else if(ab)B.assigned+=n.hours-doneH;
-    else if(!n.assignD&&!n.assignW&&!n.assignM)B.floating+=n.hours-doneH;
-    else B.assigned+=n.hours-doneH;
-    n.H=n.hours;n.leafCount=1;n.redCount=over?1:0;
-    n.bare=!ab&&!(n.progress>=1)&&!n.assignD&&!n.assignW;   /* 断梢：assignM 不影响（已定） */
-    if(n.progress>=1&&!n.completedAt)n.completedAt=Date.now();   /* R28：完成时间戳 */
+    const done=n.progress>=1;
+    const doneH=n.hours*(done?1:0);
+    /* "算不算数"与查询层 / 周投影是同一个口径（node-status）。此前这里对 closed 和
+       suspendedAt 毫无概念：放弃关闭的分支照样被算成浮动负载、照样亮红光；
+       挂起分支里过了期的叶子照样算逾期。 */
+    const closed=!!closedAncestor(n);          /* 自身或祖先已关闭（终态） */
+    const susp=!closed&&!!suspendedBy(n);      /* 在挂起分支里：工时照计，但不催办 */
+    if(closed&&!done){
+      /* 终态分支里没做完的叶子不再是待办：不进任何桶、不计入工时合计、不亮红光。
+         已经做完的叶子仍然计入"已完成"——那是已经发生的工作。 */
+      n.H=0;n.leafCount=1;n.redCount=0;
+    }else{
+      B.done+=doneH;
+      /* 超时按三级派生（模块 14 / R128：日超时 / 周超时 / 月超时，核心在 node-status.staleLevels，
+         与界面标记同一份）；overdue 标志仅作历史事实。放弃任务不计超时（R16 四桶约束：不新增 abandoned 桶）。
+         已完成、已放弃、挂起的都不计（R128：日超时 = 有效日已过期 ∧ 未完成）。staleLevels 只看时间线，
+         完成态由调用方判（另一个调用方是 governance.overdueLevels）——2026-12-06 补上「未完成」：
+         12-01 换成 staleLevels 时把原先 isOverdue 自带的这一条丢了，已完成的叶子照样算一次超时，
+         分支角标「超时 N」和顶栏「过期 N」都跟着多算（用户：实用功能优化 17 个超时，其实都做完了） */
+      const over=!ab&&!done&&!susp&&staleLevels(effTimeline(n),t).length>0;
+      if(over)B.overdue+=n.hours-doneH;
+      else if(ab)B.assigned+=n.hours-doneH;
+      else if(!n.assignD&&!n.assignW&&!n.assignM)B.floating+=n.hours-doneH;
+      else B.assigned+=n.hours-doneH;
+      n.H=n.hours;n.leafCount=1;n.redCount=over?1:0;
+    }
+    if(done&&!n.completedAt)n.completedAt=Date.now();   /* R28：完成时间戳 */
   }else{
-    n.children.forEach(function(c){derive(c,dayKey)});
+    n.children.forEach(function(c){derive(c,dayKey,t)});
     n.H=n.children.reduce((s,c)=>s+c.H,0);
     for(const k in B)B[k]=n.children.reduce((s,c)=>s+c.buckets[k],0);
     n.leafCount=n.children.reduce((s,c)=>s+c.leafCount,0);

@@ -64,6 +64,13 @@ function checkNode(n,path,issues,ctx){
   if(n.assignW!=null&&!DAY.test(String(n.assignW)))issues.push(path+': assignW 非日键('+n.assignW+')');
   if(n.assignD!=null&&!DAY.test(String(n.assignD)))issues.push(path+': assignD 非日键('+n.assignD+')');
   if(n.makeup!=null&&!DAY.test(String(n.makeup)))issues.push(path+': makeup 非日键('+n.makeup+')');
+  if(n.orig!=null){                 /* 原分配快照（模块 14 / R134）：{m 月键, w 周键, d 日键, at}，子键可空 */
+    if(!isObj(n.orig))issues.push(path+': orig 非对象');
+    else['m','w','d'].forEach(function(k){
+      var v=n.orig[k];
+      if(v!=null&&(k==='m'?!MON.test(String(v)):!DAY.test(String(v))))issues.push(path+': orig.'+k+' 键非法('+v+')');
+    });
+  }
   if(n.dependsOn!=null){
     if(!Array.isArray(n.dependsOn))issues.push(path+': dependsOn 非数组');
     else n.dependsOn.forEach(function(d){
@@ -104,8 +111,15 @@ function checkNode(n,path,issues,ctx){
     checkNode(n.children[i],path+'.children['+i+']',issues,ctx);
 }
 
-/** 深校验整份存档文档（schema v3）。@returns {string[]} 问题列表，空=通过 */
-export function validateDocDeep(doc){
+/* "结构性"问题的特征：节点不是对象 / 没有数字 id / id 重复 / children 不是数组。
+   这些才会真正破坏多设备合并（按 id 合并）与载入；其余（空标题、非法日期键……）是数据质量问题，
+   客户端在个别入口下会产生它们（例如新增子级后不输入直接失焦），不该因此拒收整份文档。 */
+var HARD_ISSUE=/不是对象|缺 id|id 重复|children 非数组|trees 非数组/;
+
+/** 深校验整份存档文档（schema v3）。
+ *  opts.hardOnly=true 只返回结构性问题——服务端整包写入时用这一档（见 server.js PUT /api/data）。
+ *  @returns {string[]} 问题列表，空=通过 */
+export function validateDocDeep(doc,opts){
   var issues=[],ctx={ids:new Set(),deps:[]};
   if(!isObj(doc)){return['文档: 不是对象']}
   if(doc.schema!==3)issues.push('文档: schema='+doc.schema+'（深校验只认 v3；v2 由浅校验兼容）');
@@ -129,5 +143,5 @@ export function validateDocDeep(doc){
   ctx.deps.forEach(function(d){
     if(!ctx.ids.has(d.to))issues.push(d.path+': dependsOn 指向不存在 id('+d.to+')');
   });
-  return issues;
+  return opts&&opts.hardOnly?issues.filter(function(s){return HARD_ISSUE.test(s)}):issues;
 }

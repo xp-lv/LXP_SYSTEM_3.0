@@ -7,6 +7,7 @@
  * 用法：
  *   node deploy/backup-lxp-data.mjs
  *   DATA_DIR=/path/to/data node deploy/backup-lxp-data.mjs
+ *   LXP_BACKUP_ROOT=/app/backup node deploy/backup-lxp-data.mjs   （全量备份落到别处，例如独立的备份卷）
  *
  * 恢复：停服务 → 把 full-<时间戳>/ 里的 data.json、attachments.json、files/
  *       复制回 DATA_DIR → 启动服务。
@@ -19,7 +20,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
   : path.join(ROOT, 'app', 'data');
-const BACKUP_ROOT = path.join(DATA_DIR, 'backup');
+/* 全量备份的落点。缺省在数据目录的 backup/ 里；设了 LXP_BACKUP_ROOT 就落到别处——例如 docker-compose 里
+   那个独立的 lxp-backup 卷（滚动备份也写在那里，见服务端的 BACKUP_DIR）。与数据同盘的备份挡不住整卷故障。 */
+const BACKUP_ROOT = process.env.LXP_BACKUP_ROOT ? path.resolve(process.env.LXP_BACKUP_ROOT) : path.join(DATA_DIR, 'backup');
 const KEEP = Math.max(1, Number(process.env.LXP_BACKUP_KEEP) || 10);
 
 function stamp() {
