@@ -13,6 +13,8 @@
 
 services:
   lxp:
+    # 固定镜像 tag：部署方案里的 docker build -t lxp-system:v3 / tag latest / 回滚 + compose up 才能生效
+    image: lxp-system:latest
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -24,14 +26,20 @@ services:
       - TOKEN=${TOKEN:?请设置 TOKEN 环境变量}
       - PORT=8080
       - NODE_ENV=production
-      # 滚动备份写到独立的 lxp-backup 卷（见文件末尾）。不设时落在数据卷内的 backup/，与数据同盘——
-      # 挡不住「误删数据卷」这类整卷故障。这个卷此前一直挂着，却没有任何东西写进去。
+      # 滚动备份写到独立的 lxp-backup 卷（实际卷名 deploy_lxp-backup，见文件末尾）。不设时落在数据卷内的 backup/，
+      # 与数据同盘——挡不住「误删数据卷」这类整卷故障。这个卷此前一直挂着，却没有任何东西写进去。
       - BACKUP_DIR=/app/backup
+      # 文献库根落在 deploy_lxp-data 卷内；不设会落到 /paper-library（app 用户不可写）
+      - PAPER_LIBRARY_ROOT=/app/data/paper-library
     volumes:
-      - lxp-data:/app/data         # 数据持久化（data.json 独立于容器生命周期）
-      - lxp-backup:/app/backup     # 备份目录
+      # 卷键 lxp-data / lxp-backup 的实际卷名是 deploy_lxp-data / deploy_lxp-backup（见文件末尾）
+      # 已有旧卷的属主修复见 部署方案.md「升级已有部署」
+      - lxp-data:/app/data         # 数据持久化（data.json/附件/交付物/文献库，独立于容器生命周期）
+      - lxp-backup:/app/backup     # 备份目录（滚动 + 全量备份）
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/api/health"]
+      # /api/health 恒 200，ok 取决于 DATA_DIR 可写且 attachments 清单可读，故校验 JSON 的 "ok":true；
+      # 再确认文献库根与备份目录对 app 用户可写（目录缺失/属主不对时容器会被标为 unhealthy）
+      test: ["CMD-SHELL", "wget -q -O - http://localhost:8080/api/health | grep -q '\"ok\":true' && test -w \"$$PAPER_LIBRARY_ROOT\" && test -w \"$$BACKUP_DIR\""]
       interval: 30s
       timeout: 3s
       retries: 3
@@ -41,6 +49,10 @@ services:
         max-size: "10m"
         max-file: "3"
 
+# 卷实际名默认为 <compose 项目名>_<卷键>：在 deploy/ 目录（或 -f deploy/docker-compose.yml）下项目名为 deploy，
+# 所以实际卷名是 deploy_lxp-data / deploy_lxp-backup（部署方案.md 的备份/恢复命令以此为准）。
+# 属主：新镜像预建 /app/data/paper-library 与 /app/backup 并 chown app:app，空卷首次挂载会继承；
+# 已有旧卷升级时若 /app/backup 或 /app/data/paper-library 不可写，按 部署方案.md「升级已有部署」修复属主。
 volumes:
   lxp-data:
     driver: local

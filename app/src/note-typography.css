@@ -1,0 +1,55 @@
+/* note-typography.css · 切片 8 学术笔记排版（D-69）
+   仅由 app/index.html 引入（/app/src/note-typography.css）；reader.html 不引。 */
+
+/* 摘要卡（blockquote.lx-note-summary 与手动兜底 div.lx-note-summary 共用） */
+.lx-note-summary{display:block;margin:6px 0 8px;padding:6px 9px;border-left:3px solid rgba(139,150,248,.75);
+  border-radius:0 6px 6px 0;background:rgba(139,150,248,.09);color:var(--lx-text-2);font-size:11px;line-height:1.6}
+.lx-note-summary p{margin:2px 0}
+.lx-note-summary strong{color:var(--lx-text-1)}
+.plr-sticky-body .lx-note-summary,.plr-sticky-preview .lx-note-summary{padding:4px 7px;font-size:10px;margin:3px 0 5px}
+.plr-sticky-body .lx-note-summary p,.plr-sticky-preview .lx-note-summary p{margin:0}
+
+/* 笔记标题层级（便利贴正文 / 编辑器预览 / 放大预览 / 笔记查看器） */
+.plr-sticky-body h1,.plr-sticky-preview h1,.plr-editor-expanded-preview h1,.note-view-body h1{
+  font-size:13px;line-height:1.4;margin:6px 0 4px;color:var(--lx-text-1);font-weight:700}
+.plr-sticky-body h2,.plr-sticky-preview h2,.plr-editor-expanded-preview h2,.note-view-body h2{
+  font-size:12px;line-height:1.4;margin:6px 0 3px;color:var(--lx-text-1);font-weight:600;
+  padding-bottom:2px;border-bottom:1px solid var(--lx-line-1)}
+.plr-sticky-body h3,.plr-sticky-preview h3,.plr-editor-expanded-preview h3,.note-view-body h3{
+  font-size:11.5px;line-height:1.4;margin:5px 0 2px;color:var(--lx-text-1);font-weight:600}
+.plr-editor-expanded-preview h1{font-size:16px;margin:10px 0 6px}
+.plr-editor-expanded-preview h2{font-size:14px;margin:10px 0 5px}
+.plr-editor-expanded-preview h3{font-size:13px}
+.note-view-body h1{font-size:18px;margin:12px 0 8px}
+.note-view-body h2{font-size:15px;margin:12px 0 6px}
+.note-view-body h3{font-size:13px;margin:10px 0 5px}
+
+/* 标准管道表格：外层包裹防溢出，窄卡片横向滚动 */
+.lx-table-wrap{overflow-x:auto;max-width:100%;margin:5px 0;
+  border:1px solid var(--lx-line-1);border-radius:6px;background:rgba(255,255,255,.02)}
+.lx-md-table{width:100%;border-collapse:collapse;font-size:10px;line-height:1.5}
+.lx-md-table th,.lx-md-table td{padding:3px 6px;border-bottom:1px solid var(--lx-line-1);
+  border-right:1px solid var(--lx-line-1);text-align:left;vertical-align:top;word-break:break-word}
+.lx-md-table th:last-child,.lx-md-table td:last-child{border-right:0}
+.lx-md-table tbody tr:last-child td{border-bottom:0}
+.lx-md-table thead th{background:rgba(139,150,248,.1);color:var(--lx-text-1);font-weight:600;white-space:nowrap}
+.lx-md-align-left{text-align:left}
+.lx-md-align-center{text-align:center}
+.lx-md-align-right{text-align:right}
+
+/* 数学占位与 KaTeX 展示 */
+.lx-math{display:inline}
+.lx-math-display{display:block;margin:5px 0;overflow-x:auto;overflow-y:hidden;max-width:100%}
+.lx-math .katex{font-size:1.05em}
+.lx-math-display .katex-display{margin:4px 0;overflow-x:auto;overflow-y:hidden;padding:2px 0}
+.katex-display{overflow-x:auto;overflow-y:hidden;max-width:100%}
+.lx-math-error{color:var(--lx-warn,#D9A13E);border-bottom:1px dashed rgba(217,161,62,.55);
+  font-family:Consolas,"Microsoft YaHei",monospace;white-space:pre-wrap}
+
+/* 笔记查看器卡片内排版（/app 主页面） */
+.note-view-body .lx-note-summary{margin:8px 0 10px;font-size:12px}
+.note-view-body .lx-md-table{font-size:11.5px}
+.note-view-body .lx-md-table th,.note-view-body .lx-md-table td{padding:5px 8px}
+.plr-editor-expanded-preview .lx-note-summary{margin:8px 0 10px;font-size:12px}
+.plr-editor-expanded-preview .lx-md-table{font-size:11.5px}
+.plr-editor-expanded-preview .lx-table-wrap{margin:8px 0}

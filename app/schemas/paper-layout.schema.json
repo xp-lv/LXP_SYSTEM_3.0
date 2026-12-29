@@ -1,0 +1,89 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "paper-layout/1",
+  "type": "object",
+  "required": [
+    "schema",
+    "paper",
+    "canvas",
+    "notes",
+    "updatedAt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "paper-layout/1"
+    },
+    "paper": {
+      "type": "string"
+    },
+    "canvas": {
+      "type": "object",
+      "required": [
+        "x",
+        "y",
+        "zoom"
+      ],
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "zoom": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 8
+        }
+      }
+    },
+    "notes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "x",
+          "y",
+          "w",
+          "h",
+          "z",
+          "open"
+        ],
+        "properties": {
+          "x": {
+            "type": "number",
+            "minimum": -20000,
+            "maximum": 20000
+          },
+          "y": {
+            "type": "number",
+            "minimum": -20000,
+            "maximum": 20000
+          },
+          "w": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "h": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "z": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000000
+          },
+          "open": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "updatedAt": {
+      "type": "string"
+    }
+  }
+}

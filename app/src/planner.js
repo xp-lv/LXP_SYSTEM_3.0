@@ -200,7 +200,7 @@ function toggleTreeMenu(anchorEl){
     isle.trees.forEach(function(t,ti){items.push({isle:isle,ii:ii,ti:ti,tree:t});});
   });
   var h='<div class="pl-wheel-list">';
-  if(!items.length)h+='<div class="ptm-tree none">（暂无目标——去世界页种下第一棵）</div>';
+  if(!items.length)h+='<div class="ptm-tree none">（暂无目标——请用画布上的「＋ 新主目标」按钮种植）</div>';
   items.forEach(function(it){
     h+='<div class="ptm-tree'+(it.tree===data.root?' on':'')+'" data-ii="'+it.ii+'" data-ti="'+it.ti+
       '" title="切换到「'+escHtml(it.tree.title)+'」">'+
@@ -359,6 +359,9 @@ function renderCanvas(){
          卡片上限按本页 CSS（206/170）覆写，配合「?」14px 让估算不偏小。 */
       flowColumns:true,flowGap:52,cardMaxW:206,nameMaxW:170,
       pinOrigin:true,   /* 展开分支不重排整张画布（画面不动） */
+      /* 2026-12-07（用户）：画布无边际可自由拖动；所有卡片都拖出屏幕时，
+         屏幕边缘出一个箭头，点击把最近的卡片拉回屏幕中央。 */
+      infinite:true,offscreenArrow:true,
       /* 2026-12-04（用户）：T3 下的任务按普通树排——父节点/版本框相对子卡列居中，不再贴第一张卡 */
       afterRender:function(){bindPlanInspector()},   /* 内部重绘后复位属性栏（拖拽结束等） */
       hint:'点击分支=展开/收起详情 · 点根卡=切换目标 · ＋=建分支 · 右键=对象菜单 · 拖分支/卡到月框=配月',
@@ -562,13 +565,12 @@ function renderCanvas(){
       select:{},                             /* Ctrl/⌘ 多选（资格沿用 canDrag，2026-12-04） */
       drag:{
         /* 任何一级卡片都可拖到月框：分支=批量配月（未完成的跟随并重置，R130）；父级卡=整包子树配月；
-           分支详情里内联的排期叶（Wood / 探针卡）=单块改月（R129：月超时块在顶层页改月） */
+           分支详情里内联的排期叶（Wood / 探针卡）=单块改月；带子任务的父任务=整包改月（2026-12-09 放开） */
         canDrag:function(n){
           if(n===data.root||n.abandoned||n.closed)return false;
           if(n._vgroup||n._vzone)return false;
           if(n._inline){
-            var r=n._real;
-            return !!(r&&isSchedCard(r)&&(r.progress||0)<1&&!r.abandoned&&!r.closed);   /* 已完成不可改排（R127） */
+            return canDragInline(n._real);
           }
           if(n.parent===data.root)return true;
           /* T4 转化出来的执行子分支也能拖去月框 */
@@ -908,6 +910,23 @@ function collectBranchMonth(branch,mk,out,seen){
     });
   })(branch);
 }
+/* 内联卡可拖资格（2026-12-09 修）：父任务（带子任务的 Wood）不是 isSchedCard，
+   之前被整条挡掉——用户反馈「顶层目标无法对父任务进行拖拽」。
+   现在：叶子 / 探针照旧；父任务只要有未完成、算数的排期后代就允许拖，
+   落点走 reassignSubtree（整包子树配月）。区容器不参与。 */
+function canDragInline(r){
+  if(!r||r.abandoned||r.closed||r.zone||(r.progress||0)>=1||!isActive(r))return false;
+  if(isSchedCard(r))return true;
+  var ok=false;
+  (function w(x){
+    (x.children||[]).forEach(function(c){
+      if(ok||c.abandoned||c.closed||c.zone||!isActive(c))return;
+      if(isSchedCard(c)&&(c.progress||0)<1){ok=true;return}
+      w(c);
+    });
+  })(r);
+  return ok;
+}
 /* 内联卡（Wood / 探针卡）：复刻 reassignSubtree(...,{self:true}) 的收集范围 */
 function collectInlineMonth(v,mk,out,seen){
   function take(c){
@@ -1043,7 +1062,7 @@ function bindCtxMenu(){
     var n=canvasInst&&canvasInst.nodeOfEl?canvasInst.nodeOfEl(e.target):null;
     if(!n||n._vgroup||n._zoneNode||n.__v)return;
     var real=inlineReal(n);
-    if(!real||real===data.root||real.zone)return;
+    if(!real||real.zone)return;
     e.stopPropagation();
     govContextMenu(real,e.clientX,e.clientY,function(){renderPlan()});
   },true);

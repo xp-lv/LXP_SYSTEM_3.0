@@ -11,10 +11,11 @@ import {projectWeek,projectNode,realOf} from './week-projection.js';
 import {markRendered as viewsMark,showView} from './router.js';
 import {setDay,setWeek,onWeek} from './period.js';
 import {renderTreePage} from './tree-page.js';
+import {collectDayLeaves} from './day-assign.js';
 import {bindInspector,helpOf} from './inspector.js';
 import {attachBadge} from './attachments.js';
 import {govBadge, guardMut, govProbeAddMenu, govToast, odBadge, movedBadge} from './gov-ui.js';
-import {depOrderWarn,isProbe,isSchedCard,isActive,unschedTip,overdueLevels,overdueLabel} from './governance.js';
+import {depOrderWarn,isProbe,unschedTip,overdueLevels,overdueLabel} from './governance.js';
 import {DAY_ORDER} from './week-docks-pixel.js';
 import {setWeekDockLevels,dockHitAt,setDropHover} from './ascii-sea.js';
 import {takePendingLocate,revealCard,unfoldPath} from './locate.js';
@@ -74,42 +75,7 @@ function odLevels(n){
   if(!isLeafN(n))return[];
   return overdueLevels(realOf(n));
 }
-/* 一次拖动要落日的真实排期叶（2026-12-04）：选中的可以是排期叶，也可以是任意一级容器——
-   递归收虚拟子树里的排期叶（已完成 / 放弃 / 终态 / 挂起 / 无工时 / 已经在这一天的跳过，按 id 去重）。
-   探针＝WOOD 分解包：内部的 Wood 按 assignProbePackage 的同一条规则并入（未自带 assignD 的跟随，
-   已排日的保留原排期；子探针本身不跟随，只往下收它里面的 Wood）。 */
-function collectDayLeaves(nodes,dk){
-  var out=[],seen={};
-  function add(r,pkg){
-    if(!r||seen[r.id])return;
-    if(!isSchedCard(r)||(r.progress||0)>=1||r.abandoned||r.closed)return;
-    if(!pkg){
-      if(!isActive(r))return;
-      if(!(r.hours>0))return;                  /* 落日前必须有工时 */
-    }
-    if(effTimeline(r).day===dk)return;
-    seen[r.id]=1;out.push(r);
-  }
-  function walk(v){
-    var real=v&&(v._real||v);
-    if(!real)return;
-    if(real.kind==='probe'){
-      add(real,false);
-      (function wp(p){
-        (p.children||[]).forEach(function(c){
-          if(c.abandoned||c.closed)return;
-          if(c.kind!=='probe'&&!c.assignD)add(c,true);
-          wp(c);
-        });
-      })(real);
-      return;
-    }
-    if(isSchedCard(real))add(real,false);
-    (v.children||[]).forEach(walk);
-  }
-  (nodes||[]).forEach(walk);
-  return out;
-}
+/* 一次拖动要落日的真实排期叶：实现移到 day-assign.js，与右键「分配到今日」共用 */
 /* 历史周横幅（R133）：过期周的页面按原分配存放原任务，只读；账单纯派生（R131） */
 function histBanner(weekKey){
   var s=q.periodStatement(allTreeRoots(),'w',weekKey);
@@ -208,6 +174,9 @@ export function renderWeek(dir){
     options:{
     data:vroot,
     height:'100%',
+    /* 2026-12-07（用户）：周度画布同样无边际可拖；所有任务卡都在屏幕外时
+       边缘出箭头，点击把最近的卡拉回屏幕中央。 */
+    infinite:true,offscreenArrow:true,
     helpOf:helpOf,
     afterRender:function(){requestAnimationFrame(bindWeekInspector)},
     hint:vroot.children.length?'':'暂无任务——右键空白处「＋ 临时任务」，或在宏观/今日页添加任务',

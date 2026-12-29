@@ -10,11 +10,37 @@ const DOC = { schema: 3, savedAt: 1, domains: [{ id: 1, name: 'd', color: '#fff'
   trees: [{ id: 1, title: 'goal', children: [{ id: 11, title: 'E1 task', leaf: true, hours: 1 }] }], island: { treeSlots: [] }, temps: [] };
 const GOOD = { schema: 1, version: 3, updatedAt: 1, tasks: { '11': { papers: [], files: [], links: [] } } };
 
+/* WHATWG Fetch 的 bad port 列表（undici 直接拒绝，如 6000/6566/6665-6669/6697/10080）。
+   测试用 listen(0) 随机端口，偶发分到这些端口时所有 fetch 都报 TypeError: fetch failed
+   （重试同一端口无效）。拿到这种端口就关掉重听一个。 */
+const FETCH_BLOCKED_PORTS = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95,
+  101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179,
+  389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601,
+  636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566,
+  6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+]);
+export function isFetchBlockedPort(port) { return FETCH_BLOCKED_PORTS.has(Number(port)); }
+export async function listenOnFetchSafePort(app, host) {
+  const h = host || '127.0.0.1';
+  for (let i = 0; i < 24; i++) {
+    const srv = await new Promise((resolve, reject) => {
+      const s = app.listen(0, h, () => resolve(s));
+      s.once('error', reject);
+    });
+    if (!isFetchBlockedPort(srv.address().port)) return srv;
+    await new Promise(r => { if (srv.closeAllConnections) srv.closeAllConnections(); srv.close(r); });
+  }
+  throw new Error('无法取得 fetch 可用端口（连续分到 Fetch bad port）');
+}
+
 async function startServer(T, seed, appOpts) {
   const dataDir = T.tmp('server');
   if (seed) seed(dataDir);
-  const { app } = createApp(Object.assign({ dataDir, token: TOKEN }, appOpts || {}));
-  const srv = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  /* 测试一律用一次性文献库根，不碰仓库真实 paper-library/ */
+  const paperLibraryRoot = T.tmp('plib-server');
+  const { app } = createApp(Object.assign({ dataDir, token: TOKEN, paperLibraryRoot }, appOpts || {}));
+  const srv = await listenOnFetchSafePort(app);
   const base = 'http://127.0.0.1:' + srv.address().port;
   const close = () => new Promise(r => { if (srv.closeAllConnections) srv.closeAllConnections(); srv.close(r); });
   return { base, dataDir, close };
@@ -54,8 +80,55 @@ async function quiet(fn) {
   try { return await fn(); } finally { console.error = orig; }
 }
 
-export async function run(T) {
+export function createRetryFetch(origFetch) {
+  return function (input, init) {
+    let attempt = 0;
+    const call = () => origFetch(input, init);
+    const retryable = (e) => e && e.name === 'TypeError' && /fetch failed/i.test(String(e.message || ''));
+    const once = () => call().catch(function (e) {
+      if (!retryable(e) || attempt >= 2) throw e;
+      attempt++;
+      return new Promise(function (r) { setTimeout(r, 10 * attempt); }).then(call);
+    });
+    return once().catch(function (e) {
+      if (!retryable(e) || attempt >= 2) throw e;
+      attempt++;
+      return new Promise(function (r) { setTimeout(r, 25 * attempt); }).then(call);
+    });
+  };
+}
+
+async function runInner(T) {
   const { ta, eq } = T;
+
+  await ta('测试门禁：传输层 fetch failed 最多重试 2 次，业务错误不重试', async () => {
+    let flakyCalls = 0;
+    const flaky = createRetryFetch(function () {
+      flakyCalls++;
+      if (flakyCalls === 1) return Promise.reject(new TypeError('fetch failed'));
+      return Promise.resolve('ok');
+    });
+    eq(await flaky('http://example.invalid/'), 'ok');
+    eq(flakyCalls, 2);
+    let bizCalls = 0;
+    const biz = createRetryFetch(function () {
+      bizCalls++;
+      return Promise.reject(Object.assign(new Error('boom'), { status: 500 }));
+    });
+    let caught = null;
+    try { await biz('http://example.invalid/'); } catch (e) { caught = e; }
+    if (!caught || caught.status !== 500) throw new Error('业务错误不应被重试吞掉');
+    eq(bizCalls, 1);
+    let hardCalls = 0;
+    const hard = createRetryFetch(function () {
+      hardCalls++;
+      return Promise.reject(new TypeError('fetch failed'));
+    });
+    let hardErr = null;
+    try { await hard('http://example.invalid/'); } catch (e) { hardErr = e; }
+    if (!hardErr) throw new Error('连续传输失败应最终抛出');
+    eq(hardCalls, 3);
+  });
 
   await ta('#8 服务端：只在还没有任何数据时接受无版本写入；之后必须带版本号', async () => {
     const s = await startServer(T);
@@ -118,6 +191,235 @@ export async function run(T) {
       const list = await j(await fetch(s.base + '/api/attachments?taskId=11'));
       eq(list.counts, { papers: 0, files: 1, links: 0 });
     } finally { await s.close(); }
+  });
+
+  await ta('agent API：任务笔记端点（固定路径、创建幂等、app 读取）', async () => {
+    const deliv = T.tmp('delivNotes');
+    const s = await startServer(T, dir => {
+      fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify(DOC));
+      fs.writeFileSync(path.join(dir, 'attachments.json'), JSON.stringify(GOOD));
+    }, { deliverablesRoot: deliv });
+    try {
+      const first = await j(await fetch(s.base + '/api/agent/notes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: 11 }),
+      }));
+      eq(first.created, true); eq(first.relPath, 'notes/11.md');
+      const file = path.join(deliv, 'notes', '11.md');
+      if (!fs.existsSync(file)) throw new Error('笔记文件未落盘');
+      const second = await j(await fetch(s.base + '/api/agent/notes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: 11 }),
+      }));
+      eq(second.created, false);
+      const read = await j(await fetch(s.base + '/api/notes?taskId=11'));
+      if (!read.text.includes('# E1 task') || !read.text.includes('A.1')) throw new Error('读取内容不对：' + read.text);
+      eq(read.relPath, 'notes/11.md');
+      eq(read.absPath, file);
+      fs.writeFileSync(file, '# 手写正文\n');
+      eq((await j(await fetch(s.base + '/api/notes?taskId=11'))).text, '# 手写正文\n');
+      eq((await fetch(s.base + '/api/notes?taskId=999')).status, 404);
+      const att = await j(await fetch(s.base + '/api/attachments?taskId=11'));
+      eq(att.files.filter(f => f.isNote).length, 1);
+    } finally { await s.close(); }
+  });
+
+  await ta('agent API：任务笔记拒绝 schema2 恶意任务 id 路径穿越；data.json 读取错误 503 不泄露路径', async () => {
+    const deliv = T.tmp('delivNoteEvil');
+    const evilDoc = {
+      schema: 2, savedAt: 1, domains: [{ id: 1, name: 'd' }], active: { domainId: 1, treeId: 1 },
+      trees: [{ id: 1, title: 'goal', children: [
+        { id: '../../escaped-by-taskid', title: 'Evil task', leaf: true },
+        { id: '../sibling-note', title: 'Sibling task', leaf: true },
+        { id: '11', title: 'E1 task', leaf: true },
+      ] }],
+      island: { treeSlots: [] }, temps: [],
+    };
+    const s = await startServer(T, dir => {
+      fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify(evilDoc));
+      fs.writeFileSync(path.join(dir, 'attachments.json'), JSON.stringify({ schema: 1, version: 1, updatedAt: 1, tasks: {} }));
+    }, { deliverablesRoot: deliv });
+    try {
+      const escapedTarget = path.join(deliv, '..', 'escaped-by-taskid.md');
+      const evil1 = await fetch(s.base + '/api/agent/notes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId: '../../escaped-by-taskid' }),
+      });
+      eq(evil1.status, 400);
+      if (fs.existsSync(escapedTarget)) throw new Error('恶意 taskId 写出了 DELIVERABLES_ROOT');
+      const siblingFile = path.join(deliv, 'sibling-note.md');
+      fs.writeFileSync(siblingFile, '# SIBLING SECRET\n');
+      const evil2 = await fetch(s.base + '/api/agent/notes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId: '../sibling-note' }),
+      });
+      eq(evil2.status, 400);
+      const readEvil = await fetch(s.base + '/api/notes?taskId=' + encodeURIComponent('../sibling-note'));
+      eq(readEvil.status, 400);
+      if (/SIBLING SECRET/.test(await readEvil.text())) throw new Error('越界读到了根内 .md');
+      /* data.json 底层读失败：503 错误不含绝对路径/内容 */
+      fs.writeFileSync(path.join(s.dataDir, 'data.json'), JSON.stringify(evilDoc) + ' ');
+      const origRead = fs.readFileSync;
+      const origErr = console.error;
+      let readRes, postRes;
+      try {
+        console.error = function () {};
+        fs.readFileSync = function (file) {
+          if (String(file) === path.join(s.dataDir, 'data.json')) {
+            const e = new Error("EACCES: permission denied, open 'F:\\\\secret\\\\lxp\\\\app\\\\data\\\\.data.json'");
+            e.code = 'EACCES';
+            throw e;
+          }
+          return origRead.apply(fs, arguments);
+        };
+        readRes = await fetch(s.base + '/api/notes?taskId=11');
+        postRes = await fetch(s.base + '/api/agent/notes', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ taskId: 11 }),
+        });
+      } finally { fs.readFileSync = origRead; console.error = origErr; }
+      eq(readRes.status, 503);
+      const readBody = await readRes.json();
+      if (/secret|F:|plib/.test(readBody.error || ''))
+        throw new Error('GET /api/notes 错误泄露路径：' + readBody.error);
+      eq(postRes.status, 503);
+      const postBody = await postRes.json();
+      if (/secret|F:|plib/.test(postBody.error || ''))
+        throw new Error('POST /api/agent/notes 错误泄露路径：' + postBody.error);
+      const ok = await fetch(s.base + '/api/agent/notes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId: 11 }),
+      });
+      eq(ok.status, 200);
+      eq((await ok.json()).relPath, 'notes/11.md');
+    } finally { await s.close(); }
+  });
+
+  await ta('agent API：任务笔记拒绝 schema2 非数字 id；notes 读写底层 fs 错误不泄露绝对路径', async () => {
+    const deliv = T.tmp('delivNoteSanitize');
+    const doc = {
+      schema: 2, savedAt: 1, domains: [{ id: 1, name: 'd' }], active: { domainId: 1, treeId: 1 },
+      trees: [{ id: 1, title: 'goal', children: [
+        { id: 'evil-task', title: 'Evil string id', leaf: true },
+        { id: '11', title: 'E1 task', leaf: true },
+      ] }],
+      island: { treeSlots: [] }, temps: [],
+    };
+    const s = await startServer(T, dir => {
+      fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify(doc));
+      fs.writeFileSync(path.join(dir, 'attachments.json'), JSON.stringify({ schema: 1, version: 1, updatedAt: 1, tasks: {} }));
+    }, { deliverablesRoot: deliv });
+    try {
+      const badPost = await fetch(s.base + '/api/agent/notes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId: 'evil-task' }),
+      });
+      eq(badPost.status, 400);
+      const badGet = await fetch(s.base + '/api/notes?taskId=evil-task');
+      eq(badGet.status, 400);
+      if (fs.existsSync(path.join(deliv, 'notes', 'evil-task.md')))
+        throw new Error('非数字任务 id 写出了笔记文件');
+      /* 回显绝对路径的 taskId 不得把路径带回错误消息 */
+      const absTaskId = 'F:\\secret\\Note_storage\\notes\\x.md';
+      const absPost = await fetch(s.base + '/api/agent/notes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId: absTaskId }),
+      });
+      eq(absPost.status, 400);
+      const absPostText = await absPost.text();
+      if (/secret|F:|Note_storage/.test(absPostText)) throw new Error('POST 错误回显了绝对路径：' + absPostText);
+      const absGet = await fetch(s.base + '/api/notes?taskId=' + encodeURIComponent(absTaskId));
+      eq(absGet.status, 400);
+      const absGetText = await absGet.text();
+      if (/secret|F:|Note_storage/.test(absGetText)) throw new Error('GET 错误回显了绝对路径：' + absGetText);
+      /* 写笔记底层 fs 失败：500 且错误原因不含绝对路径/文件名 */
+      const origWrite = fs.writeFileSync;
+      const origErr = console.error;
+      let postFail;
+      try {
+        console.error = function () {};
+        fs.writeFileSync = function (file, data, opts) {
+          if (String(file).replace(/\\/g, '/').endsWith('/notes/11.md')) {
+            const e = new Error("EACCES: permission denied, open 'F:\\\\secret\\\\Note_storage\\\\notes\\\\11.md'");
+            e.code = 'EACCES';
+            throw e;
+          }
+          return origWrite.apply(fs, arguments);
+        };
+        postFail = await fetch(s.base + '/api/agent/notes', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ taskId: 11 }),
+        });
+      } finally { fs.writeFileSync = origWrite; console.error = origErr; }
+      eq(postFail.status, 500);
+      const pfBody = await postFail.json();
+      if (/secret|F:|Note_storage|11\.md/.test(pfBody.error || ''))
+        throw new Error('POST /api/agent/notes 写失败错误泄露路径：' + pfBody.error);
+      /* 正常创建后再注入读失败：500 且不含绝对路径 */
+      const ok = await fetch(s.base + '/api/agent/notes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId: 11 }),
+      });
+      eq(ok.status, 200);
+      eq((await ok.json()).relPath, 'notes/11.md');
+      const origRead = fs.readFileSync;
+      let readFail;
+      try {
+        console.error = function () {};
+        fs.readFileSync = function (file) {
+          if (String(file).replace(/\\/g, '/').endsWith('/notes/11.md')) {
+            const e = new Error("EACCES: permission denied, open 'F:\\\\secret\\\\Note_storage\\\\notes\\\\11.md'");
+            e.code = 'EACCES';
+            throw e;
+          }
+          return origRead.apply(fs, arguments);
+        };
+        readFail = await fetch(s.base + '/api/notes?taskId=11');
+      } finally { fs.readFileSync = origRead; console.error = origErr; }
+      eq(readFail.status, 500);
+      const rfBody = await readFail.json();
+      if (/secret|F:|Note_storage|11\.md/.test(rfBody.error || ''))
+        throw new Error('GET /api/notes 读失败错误泄露路径：' + rfBody.error);
+    } finally { await s.close(); }
+  });
+
+  await ta('agent API：attachments.json 不可读时 health/notes 503 不泄露绝对路径', async () => {
+    const deliv = T.tmp('delivManifestErr');
+    const origRead = fs.readFileSync;
+    const origErr = console.error;
+    let s = null;
+    try {
+      console.error = function () {};
+      fs.readFileSync = function (file) {
+        if (String(file).endsWith('attachments.json')) {
+          const e = new Error("EACCES: permission denied, open 'F:\\\\secret\\\\lxp\\\\attachments.json'");
+          e.code = 'EACCES';
+          throw e;
+        }
+        return origRead.apply(fs, arguments);
+      };
+      s = await startServer(T, dir => {
+        fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify(DOC));
+        fs.writeFileSync(path.join(dir, 'attachments.json'), JSON.stringify(GOOD));
+      }, { deliverablesRoot: deliv });
+      const health = await j(await fetch(s.base + '/api/agent/health'));
+      eq(health.ok, false);
+      if (!health.manifestError) throw new Error('缺 manifestError');
+      if (/secret|F:|attachments\.json/.test(health.manifestError || ''))
+        throw new Error('health manifestError 泄露路径：' + health.manifestError);
+      const post = await fetch(s.base + '/api/agent/notes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId: 11 }),
+      });
+      eq(post.status, 503);
+      const body = await post.json();
+      if (/secret|F:|attachments\.json/.test(body.error || ''))
+        throw new Error('notes 503 泄露路径：' + body.error);
+      if (fs.existsSync(path.join(deliv, 'notes', '11.md')))
+        throw new Error('清单不可读时仍落盘了笔记');
+    } finally {
+      fs.readFileSync = origRead;
+      console.error = origErr;
+      if (s) await s.close();
+    }
   });
 
   await ta('#6 经 HTTP：清单损坏时 health 报 ok:false + 原因，读接口 503 JSON，写接口 503，原文件不动', async () => quiet(async () => {
@@ -283,6 +585,83 @@ function dayStamp(n) { return new Date(Date.UTC(2026, 0, 1) + n * 86400000).toIS
     } finally { await s.close(); }
   });
 
+  await ta('远程/只读令牌：GET /api/notes 与 /api/agent/health 不返回服务器绝对路径（本机保留）', async () => {
+    const deliv = T.tmp('delivRemoteRedact');
+    const s = await startServer(T, dir => {
+      fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify(DOC));
+      fs.writeFileSync(path.join(dir, 'attachments.json'), JSON.stringify(GOOD));
+    }, { deliverablesRoot: deliv, readToken: 'ro-token' });
+    try {
+      const created = await j(await fetch(s.base + '/api/agent/notes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: 11 }),
+      }));
+      const file = path.join(deliv, 'notes', '11.md');
+      eq(created.absPath, file);
+      const localRead = await j(await fetch(s.base + '/api/notes?taskId=11'));
+      eq(localRead.absPath, file);
+      const localHealth = await j(await fetch(s.base + '/api/agent/health'));
+      eq(localHealth.filesDir, path.join(s.dataDir, 'files'));
+      eq(localHealth.deliverablesRoot, path.resolve(deliv));
+      eq(localHealth.manifestFile, path.join(s.dataDir, 'attachments.json'));
+      /* 远程 READ_TOKEN：GET /api/notes 不返回 absPath */
+      const remoteReadRes = await withHost(s.base, '/api/notes?taskId=11', 'lxpsystem.example', {
+        Authorization: 'Bearer ro-token',
+      });
+      eq(remoteReadRes.status, 200);
+      const remoteRead = JSON.parse(remoteReadRes.body);
+      if ('absPath' in remoteRead) throw new Error('远程只读令牌 GET /api/notes 仍返回 absPath');
+      if (remoteReadRes.body.includes(deliv)) throw new Error('远程只读令牌 GET /api/notes 泄露绝对路径');
+      eq(remoteRead.relPath, 'notes/11.md');
+      if (!remoteRead.text.includes('# E1 task')) throw new Error('远程只读令牌读取笔记正文不对');
+      /* 远程 READ_TOKEN：/api/agent/health 不返回目录/清单绝对路径 */
+      const remoteHealthRes = await withHost(s.base, '/api/agent/health', 'lxpsystem.example', {
+        Authorization: 'Bearer ro-token',
+      });
+      eq(remoteHealthRes.status, 200);
+      const remoteHealth = JSON.parse(remoteHealthRes.body);
+      for (const k of ['filesDir', 'deliverablesRoot', 'manifestFile']) {
+        if (k in remoteHealth) throw new Error('远程只读令牌 health 仍返回 ' + k);
+      }
+      if (remoteHealthRes.body.includes(deliv) || remoteHealthRes.body.includes(s.dataDir))
+        throw new Error('远程只读令牌 health 泄露绝对路径');
+      eq(remoteHealth.ok, true);
+      /* 本机带 READ_TOKEN 也按只读令牌隐藏路径 */
+      const localRo = await j(await fetch(s.base + '/api/notes?taskId=11', {
+        headers: { Authorization: 'Bearer ro-token' },
+      }));
+      if ('absPath' in localRo) throw new Error('READ_TOKEN 调用仍返回 absPath');
+      /* 远程完整 TOKEN 同样不返回绝对路径（G-09 远程不返回绝对路径） */
+      const remoteFullRes = await withHost(s.base, '/api/notes?taskId=11', 'lxpsystem.example', {
+        Authorization: 'Bearer ' + TOKEN,
+      });
+      eq(remoteFullRes.status, 200);
+      if ('absPath' in JSON.parse(remoteFullRes.body))
+        throw new Error('远程完整令牌 GET /api/notes 仍返回 absPath');
+      const remoteFullHealth = await withHost(s.base, '/api/agent/health', 'lxpsystem.example', {
+        Authorization: 'Bearer ' + TOKEN,
+      });
+      eq(remoteFullHealth.status, 200);
+      if ('filesDir' in JSON.parse(remoteFullHealth.body))
+        throw new Error('远程完整令牌 health 仍返回 filesDir');
+      /* 远程完整 TOKEN POST /api/agent/notes 同样不返回 absPath */
+      const remotePost = await raw(s.base, '/api/agent/notes', {
+        method: 'POST',
+        headers: { Host: 'lxpsystem.example', Authorization: 'Bearer ' + TOKEN },
+        body: { taskId: 11 },
+      });
+      eq(remotePost.status, 200);
+      const remotePostBody = JSON.parse(remotePost.body);
+      if ('absPath' in remotePostBody) throw new Error('远程 POST /api/agent/notes 仍返回 absPath');
+      if (remotePost.body.includes(deliv)) throw new Error('远程 POST /api/agent/notes 泄露绝对路径');
+      eq(remotePostBody.relPath, 'notes/11.md');
+      /* 本机 POST 保留 absPath 供 app/ZCODE 使用 */
+      const localPost = await j(await fetch(s.base + '/api/agent/notes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: 11 }),
+      }));
+      eq(localPost.absPath, file);
+    } finally { await s.close(); }
+  });
+
   await ta('#18 健康检查反映真实状态：附件清单不可读 → ok:false（状态码仍 200，且不泄露服务器路径）', async () => quiet(async () => {
     const s = await startServer(T, dir => {
       fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify(DOC));
@@ -299,4 +678,17 @@ function dayStamp(n) { return new Date(Date.UTC(2026, 0, 1) + n * 86400000).toIS
       finally { await good.close(); }
     } finally { await s.close(); }
   }));
+}
+
+/* 门禁稳定性：本机回环随机端口上偶发 undici 连接层 TypeError: fetch failed（非应用响应）；
+   只对传输层失败做短延迟重试，避免 suite-server 首个 fetch 偶发把 run.mjs 的退出码打成 1。 */
+export async function run(T) {
+  const origFetch = globalThis.fetch;
+  if (typeof origFetch === 'function') globalThis.fetch = createRetryFetch(origFetch);
+  try {
+    await runInner(T);
+  } finally {
+    if (origFetch === undefined) delete globalThis.fetch;
+    else globalThis.fetch = origFetch;
+  }
 }

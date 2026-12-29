@@ -4,7 +4,7 @@
    宿主右侧：悬停/滚动时淡入，空闲淡出，可拖动，点击轨道跳转。
    只接管纵向滚动容器；周/月视图刻意隐藏的横向轨道不在注册表内。 */
 
-const HOSTS = '.tp-body,#execZone,#backlogPanel,#treeSel,#obPanel,.pl-tree-menu,.mc-tasks,.pl-wrap,.calScroll';
+const HOSTS = '.tp-body,#execZone,#backlogPanel,#treeSel,#obPanel,#obBody,#worldSearchList,#helpPop,.pl-tree-menu,.mc-tasks,.pl-wrap,.calScroll';
 const SKIP = '#viewPlan .mc-tasks,#viewPlan #plMonthTrack';
 const FADE_MS = 900;          /* 与 --lx-sb-fade 保持一致 */
 

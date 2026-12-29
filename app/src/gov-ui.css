@@ -62,3 +62,35 @@ display:flex;align-items:baseline;gap:8px}
 .gv-copy{margin-left:6px;padding:1px 7px;border-radius:5px;font-size:10px;cursor:pointer;
   background:rgba(255,255,255,.05);border:1px solid var(--lx-line-2);color:var(--lx-text-2,#A7AEC0)}
 .gv-copy:hover{border-color:var(--lx-accent,#8B96F8);color:var(--lx-text-1,#EDEFF7)}
+.gv-copy:disabled{opacity:.5;cursor:default}
+/* ================= 任务笔记查看器（notes.js） ================= */
+.gv-card.note-view-card{width:min(760px,94vw)}
+.note-view-path{display:flex;align-items:center;gap:8px;padding:7px 9px;margin:4px 0 10px;
+  border:1px solid var(--lx-line-1);border-radius:8px;background:rgba(255,255,255,.03);
+  font:10px/1.45 Consolas,"Cascadia Mono","Courier New","Microsoft YaHei",monospace;color:var(--lx-text-2,#A7AEC0)}
+.note-view-path[hidden]{display:none}
+.note-view-path code{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;color:var(--lx-text-1,#EDEFF7)}
+.note-view-body{max-height:58vh;overflow:auto;padding:2px 4px 6px;font-size:12px;line-height:1.65;
+  color:var(--lx-text-2,#A7AEC0);overflow-wrap:anywhere}
+.note-view-body h1,.note-view-body h2,.note-view-body h3,.note-view-body h4,
+.note-view-body h5,.note-view-body h6{margin:12px 0 5px;line-height:1.35;color:var(--lx-text-1,#EDEFF7)}
+.note-view-body h1{font-size:17px}
+.note-view-body h2{font-size:14.5px}
+.note-view-body h3{font-size:13px}
+.note-view-body p{margin:6px 0}
+.note-view-body ul,.note-view-body ol{margin:6px 0;padding-left:20px}
+.note-view-body li{margin:3px 0}
+.note-view-body code{font:11px/1.5 Consolas,monospace;background:rgba(255,255,255,.07);
+  padding:1px 4px;border-radius:4px}
+.note-view-body pre{margin:8px 0;padding:9px 10px;border-radius:6px;overflow:auto;
+  background:rgba(0,0,0,.28);border:1px solid var(--lx-line-1)}
+.note-view-body pre code{background:none;padding:0}
+.note-view-body blockquote{margin:8px 0;padding-left:10px;border-left:2px solid var(--lx-line-2);
+  color:var(--lx-text-3,#6E7689)}
+.note-view-body hr{border:0;border-top:1px dotted var(--lx-line-2);margin:10px 0}
+.note-view-body a{color:var(--lx-accent,#8B96F8);text-decoration:none}
+.note-view-body a:hover{text-decoration:underline}
+.note-view-actions{display:flex;justify-content:flex-start;margin-top:10px}
+.note-view-actions .ok{padding:6px 14px;border-radius:8px;border:0;background:var(--lx-accent,#8B96F8);
+  color:#0B0E16;font:inherit;font-weight:600;cursor:pointer}
+.note-view-actions .ok:disabled{opacity:.55;cursor:default}

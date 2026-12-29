@@ -16,6 +16,7 @@ export function setHoverLock(n,pt){
   _sync()}
 store.on('selection:set',function(n){setSelected(n)});
 store.on('hoverLock:set',function(n){setHoverLock(n)});
+store.on('focus:set-node',function(n){setFocus(n)});
 
 /* 逐层退出：返回本层名称；到底返回 null */
 export function escStep(){

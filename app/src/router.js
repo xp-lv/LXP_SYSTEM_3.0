@@ -48,7 +48,9 @@ function renderCurrent(v){
 /* 机制 E：chrome 注册表——元素→可见视图的唯一权威；任何模块不得再写这些元素的 display */
 const CHROME={
   crumb:['world'],minimap:['world'],helpPop:['world'],hintBtn:['world'],
-  treeSel:['world'],outlineD:['world'],obToggle:['world'],taskEditor:['world'],
+  treeSel:['world'],treeSelBtn:['world'],outlineD:['world'],obToggle:['world'],
+  worldContextBar:['world'],worldCamDock:['world'],
+  worldSearchToggle:['world'],worldSearchPop:['world'],
   stats:['world'],                     /* 世界页才显示活动树指标 */
   bgToggle:['world'],                  /* 背景风格开关（油画 / 水墨）只在世界页显示 */
   archiveBtns:['world'],               /* 树顶归档按钮只在世界视图显示 */
@@ -56,8 +58,10 @@ const CHROME={
   decoSea:['plan','month','week'],     /* ASCII 海饰：货船/码头 */
   backBoat:['month','week'],           /* 竞速艇返回按钮 */
   hoverCard:['world','today'],         /* 8.1 悬停果卡 */
-  toolToggle:['world'],dock:['world'], /* 右上 ⋯ 工具菜单（原底部隐藏栏的按钮）：只在世界页 */
-  hintBar:['world']                    /* 底部提示条：今天 + 世界里的操作提示 */
+  toolToggle:['world','plan','month','week','today'],dock:['world','plan','month','week','today'], /* 工具菜单全局常驻，撤销/备份各页可用 */
+  hintBar:['world'],                   /* 底部提示条（世界页） */
+  quotaToggle:['world','plan','month','week','today'],
+  quotaPanel:['world','plan','month','week','today']
 };
 export function applyChrome(view){
   document.body.dataset.view=view;
@@ -66,8 +70,11 @@ export function applyChrome(view){
     if(!el)continue;
     let show=CHROME[id].indexOf(view)>=0;
     if(id==='minimap'&&state.mode==='planet')show=false;   /* 星球模式隐藏小地图 */
-    if(!show&&id==='dock')el.classList.remove('show');     /* 离开世界页时顺带收起工具菜单 */
-    if(!show&&id==='toolToggle')el.classList.remove('on');
+    if(!show){
+      if(id==='dock'||id==='helpPop'||id==='treeSel'||id==='worldSearchPop')el.classList.remove('show');
+      if(id==='toolToggle'||id==='obToggle')el.classList.remove('on');
+      if(id==='toolToggle'||id==='obToggle'||id==='worldSearchToggle')el.setAttribute('aria-expanded','false');
+    }
     el.style.display=show?'':'none';
   }
 }
@@ -367,6 +374,7 @@ export function showView(name){
   document.querySelectorAll('.page').forEach(function(p){
     if(!(trioFrom&&trioTo&&p===prevEl))p.style.display='none'});
   applyChrome(name);
+  store.emit('view:shown',name);
   try{updateDeco(name)}catch(e){console.warn('[sea]',e.message)}
   markRendered();
   state.renderPaused=(name==='plan'||name==='month'||name==='week');

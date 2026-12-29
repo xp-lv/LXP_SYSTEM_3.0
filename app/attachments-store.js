@@ -17,6 +17,10 @@ import crypto from 'node:crypto';
 import {pruneBackups as backupsToDelete} from './backup-retention.js';
 /* 编号规则（letterCode / normalizeNumber）与客户端共用同一实现 */
 import {letterCode, normalizeNumber} from './src/numbering-core.js';
+/* 文件系统错误脱敏复用文献库存储层：错误消息只给 errno 原因，不带绝对路径 */
+import {fsReason, fsErr} from './paper-library-store.js';
+/* 切片 7：附件文献库入口装饰按规范化 DOI 匹配（纯函数，无外网/无请求） */
+import {normalizeDoiSafe} from './paper-metadata.js';
 
 const CFG = {
   dataDir: '',
@@ -40,8 +44,10 @@ export function configure(opts) {
   CFG.backupDir = opts.backupDir ? path.resolve(opts.backupDir) : path.join(CFG.dataDir, 'backup');
   CFG.deliverablesRoot = opts.deliverablesRoot ? path.resolve(opts.deliverablesRoot) : null;
   CFG.secret = opts.secret || 'lxp-attachments';
-  fs.mkdirSync(CFG.filesDir, { recursive: true });
-  fs.mkdirSync(CFG.backupDir, { recursive: true });
+  try {
+    fs.mkdirSync(CFG.filesDir, { recursive: true });
+    fs.mkdirSync(CFG.backupDir, { recursive: true });
+  } catch (e) { throw fsErr(e, '数据目录创建'); }
   manifest = readManifest();
   return publicConfig();
 }
@@ -71,11 +77,11 @@ function readManifest() {
     raw = fs.readFileSync(CFG.manifestFile, 'utf8');
   } catch (e) {
     if (e.code === 'ENOENT') return emptyManifest();
-    return unreadable('无法读取附件清单：' + e.message, null);
+    return unreadable('无法读取附件清单：' + fsReason(e), null);
   }
   let m = null;
   try { m = JSON.parse(raw); }
-  catch (e) { return unreadable('附件清单不是合法 JSON：' + e.message, raw); }
+  catch (e) { return unreadable('附件清单不是合法 JSON', raw); }
   if (!m || m.schema !== 1 || typeof m.tasks !== 'object' || !m.tasks)
     return unreadable('附件清单结构不符（需要 schema=1 且含 tasks）', raw);
   if (!Number.isFinite(m.version)) m.version = 0;
@@ -163,15 +169,15 @@ function readDoc() {
   try { st = fs.statSync(CFG.dataFile); }
   catch (e) {
     if (e.code === 'ENOENT') return null;
-    throw err(503, '任务树 data.json 无法读取：' + e.message);
+    throw err(503, '任务树 data.json 无法读取：' + fsReason(e));
   }
   if (docCache && docCache.mtimeMs === st.mtimeMs && docCache.size === st.size) return docCache.doc;
   let raw;
   try { raw = fs.readFileSync(CFG.dataFile, 'utf8'); }
-  catch (e) { throw err(503, '任务树 data.json 无法读取：' + e.message); }
+  catch (e) { throw err(503, '任务树 data.json 无法读取：' + fsReason(e)); }
   let doc;
   try { doc = JSON.parse(raw); }
-  catch (e) { throw err(503, '任务树 data.json 不是合法 JSON：' + e.message); }
+  catch (e) { throw err(503, '任务树 data.json 不是合法 JSON'); }
   docCache = { mtimeMs: st.mtimeMs, size: st.size, doc: doc };
   return doc;
 }
@@ -336,13 +342,22 @@ function taskRecord(taskId) {
   if (loadError) throw err(503, '附件清单不可读：' + loadError);
   const meta = findTaskMeta(taskId);
   const r = manifest.tasks[taskKey(taskId)] || { papers: [], files: [], links: [] };
+  /* 非数字任务 id（如旧 schema 2 字符串 id）仍允许只读列出附件；只有任务笔记路径本身要求数字 id。 */
+  let noteRel = null;
+  try { noteRel = noteRelPath(meta ? meta.node.id : taskId); } catch (_) { noteRel = null; }
   return {
     taskId,
     num: meta ? meta.num : null,
     title: meta ? String(meta.node.title || '') : null,
     tree: meta ? meta.tree : null,
     papers: active(r.papers).map(adornPaper),
-    files: active(r.files).map(adornFile),
+    files: active(r.files).map(function (f) {
+      const out = adornFile(f);
+      out.isNote = out.storage === 'link' && out.path === noteRel;
+      /* 笔记显示名跟着任务标题走：文件本身按 id 命名，标题改了不影响绑定 */
+      if (out.isNote && meta && meta.node.title) out.name = String(meta.node.title) + '.md';
+      return out;
+    }),
     links: active(r.links),
     counts: {
       papers: active(r.papers).length,
@@ -355,6 +370,156 @@ function taskRecord(taskId) {
 }
 export function taskAttachments(taskId) {
   return taskRecord(taskId);
+}
+/* ================= 切片 7：附件文献库入口装饰（I-17 / DC7-1） =================
+   纯只读：不修改附件清单、不碰 zoteroOpen/downloadUrl；只在响应出参加
+   paperId / readerUrl。索引 O(1) 查每条附件，异常时安全回退。 */
+const PAPER_ID_RE = /^p_[A-Za-z0-9-]+$/;
+function isActiveLibraryPaper(p) {
+  return !!p && typeof p === 'object' && p.deletedAt == null && !p.deleted;
+}
+function readerUrlForPaper(p) {
+  if (!isActiveLibraryPaper(p)) return null;
+  if (!p.pdf || p.pdfStatus !== 'ready') return null;
+  if (typeof p.id !== 'string' || !PAPER_ID_RE.test(p.id)) return null;
+  return '/reader?paper=' + encodeURIComponent(p.id);
+}
+function paperPdfShaKey(p) {
+  if (!isActiveLibraryPaper(p) || !p.pdf || p.pdfStatus !== 'ready') return null;
+  if (typeof p.id !== 'string' || !PAPER_ID_RE.test(p.id)) return null;
+  if (typeof p.pdf.id !== 'string') return null;
+  const m = /^sha256:([0-9a-fA-F]+)$/.exec(p.pdf.id.trim());
+  return m ? m[1].toLowerCase() : null;
+}
+function buildPaperDecorationIndex(libPapers) {
+  const byId = new Map(), bySourceId = new Map(), byDoi = new Map(), byPdfSha = new Map();
+  const list = Array.isArray(libPapers) ? libPapers : [];
+  for (const p of list) {
+    if (!isActiveLibraryPaper(p)) continue;
+    if (typeof p.id === 'string' && PAPER_ID_RE.test(p.id) && !byId.has(p.id)) byId.set(p.id, p);
+    if (typeof p.sourceId === 'string' && p.sourceId && !bySourceId.has(p.sourceId)) bySourceId.set(p.sourceId, p);
+    if (typeof p.doi === 'string' && p.doi.trim()) {
+      const norm = normalizeDoiSafe(p.doi);
+      if (norm && !byDoi.has(norm)) byDoi.set(norm, p);
+    }
+    const sha = paperPdfShaKey(p);
+    if (sha && !byPdfSha.has(sha)) byPdfSha.set(sha, p);
+  }
+  return { byId, bySourceId, byDoi, byPdfSha };
+}
+function matchPaperForAttachment(p, index) {
+  if (!p || typeof p !== 'object') return null;
+  const explicit = typeof p.paperId === 'string' ? p.paperId.trim() : '';
+  if (explicit && PAPER_ID_RE.test(explicit)) {
+    const hit = index.byId.get(explicit);
+    if (hit) return hit;
+  }
+  const zk = p.zoteroKey == null ? '' : String(p.zoteroKey).trim();
+  if (zk) {
+    const hit = index.bySourceId.get('zotero:' + zk);
+    if (hit) return hit;
+  }
+  if (typeof p.doi === 'string' && p.doi.trim()) {
+    const norm = normalizeDoiSafe(p.doi);
+    if (norm) {
+      const hit = index.byDoi.get(norm);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+function isPdfAttachmentFile(f) {
+  if (!f || typeof f !== 'object' || f.isDir) return false;
+  const mime = String(f.mime || '').split(';')[0].trim().toLowerCase();
+  if (mime === 'application/pdf') return true;
+  const names = [f.name, f.safeName, f.path];
+  for (const n of names) {
+    if (typeof n === 'string' && /\.pdf$/i.test(n.trim())) return true;
+  }
+  return false;
+}
+function fileShaKey(f) {
+  if (!f || typeof f !== 'object') return '';
+  for (const v of [f.sha256, f.fileId]) {
+    if (typeof v === 'string' && /^[0-9a-fA-F]+$/.test(v)) return v.toLowerCase();
+  }
+  return '';
+}
+/* 链接型附件指向本系统文献库的 PDF 文件流（/api/[agent/]paper-library/pdfs/<pdfId>）时取出其 sha256。
+   相对路径与任意主机的绝对地址都认：PDF 按内容 sha256 寻址，同一个 pdfId 就是同一份字节，
+   所以经隧道/别的端口访问时写下的绝对地址也能命中。其余链接一律返回空串（不装饰）。 */
+const LIBRARY_PDF_LINK_RE = /^\/api\/(?:agent\/)?paper-library\/pdfs\/([^/]+)$/;
+function libraryPdfShaFromLinkUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
+  try {
+    const u = new URL(rawUrl.trim(), 'http://lxp.local');
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    const m = LIBRARY_PDF_LINK_RE.exec(u.pathname);
+    if (!m) return '';
+    const pdfId = decodeURIComponent(m[1]);
+    const sha = /^sha256:([0-9a-fA-F]{64})$/.exec(pdfId);
+    return sha ? sha[1].toLowerCase() : '';
+  } catch (_) {
+    return '';
+  }
+}
+/** 纯函数：基于文献库论文列表装饰任务附件记录（不 mutate 入参，不抛错）。
+ *  papers[i] 增 paperId/readerUrl；files[i] 恒带 readerUrl，PDF 命中 pdf.id 时增 paperId；
+ *  links[i] 恒带 readerUrl，url 原样保留，指向文献库 PDF 文件流且命中活跃 ready 论文时增 paperId。 */
+export function decorateAttachmentRecord(record, libPapers) {
+  let out;
+  try { out = JSON.parse(JSON.stringify(record)); }
+  catch (_) {
+    try { out = Object.assign({}, record); }
+    catch (__) { return record; }
+  }
+  if (!record || typeof record !== 'object' || Array.isArray(record) ||
+      !out || typeof out !== 'object' || Array.isArray(out)) return out;
+  let index;
+  try { index = buildPaperDecorationIndex(libPapers); }
+  catch (_) { index = buildPaperDecorationIndex([]); }
+  if (Array.isArray(out.papers)) {
+    out.papers = out.papers.map(function (p) {
+      if (!p || typeof p !== 'object') return p;
+      const item = Object.assign({}, p);
+      let match = null;
+      try { match = matchPaperForAttachment(p, index); } catch (_) { match = null; }
+      item.paperId = match && typeof match.id === 'string' ? match.id : null;
+      item.readerUrl = match ? readerUrlForPaper(match) : null;
+      return item;
+    });
+  }
+  if (Array.isArray(out.files)) {
+    out.files = out.files.map(function (f) {
+      if (!f || typeof f !== 'object') return f;
+      const item = Object.assign({}, f);
+      item.readerUrl = null;
+      if (isPdfAttachmentFile(f)) {
+        const sha = fileShaKey(f);
+        const match = sha ? index.byPdfSha.get(sha) : null;
+        if (match) {
+          item.paperId = match.id;
+          item.readerUrl = readerUrlForPaper(match);
+        }
+      }
+      return item;
+    });
+  }
+  if (Array.isArray(out.links)) {
+    out.links = out.links.map(function (l) {
+      if (!l || typeof l !== 'object') return l;
+      const item = Object.assign({}, l);
+      item.readerUrl = null;
+      const sha = libraryPdfShaFromLinkUrl(l.url);
+      const match = sha ? index.byPdfSha.get(sha) : null;
+      if (match) {
+        item.paperId = match.id;
+        item.readerUrl = readerUrlForPaper(match);
+      }
+      return item;
+    });
+  }
+  return out;
 }
 export function summary() {
   if (loadError) throw err(503, '附件清单不可读：' + loadError);
@@ -369,13 +534,25 @@ export function summary() {
 
 /* ================= 论文 / 链接 ================= */
 function checkTask(taskId) {
-  if (!findTask(taskId)) throw err(404, 'task not found: ' + taskId);
+  if (!findTask(taskId)) throw err(404, 'task not found');
+}
+function parseOptionalPaperId(v, opts) {
+  const o = opts || {};
+  if (v === undefined) return { present: false, clear: false, value: null };
+  if (v === null || v === '') return { present: true, clear: !!o.allowClear, value: null };
+  if (typeof v !== 'string') throw err(400, '非法 paperId');
+  const s = v.trim();
+  if (!PAPER_ID_RE.test(s)) throw err(400, '非法 paperId');
+  return { present: true, clear: false, value: s };
 }
 export function addPaper(taskId, data) {
   try { checkTask(taskId); } catch (e) { return Promise.reject(e); }
   const d = data || {};
   const zoteroKey = str(d.zoteroKey);
   if (!zoteroKey) return Promise.reject(err(400, 'zoteroKey required'));
+  let paperIdIn;
+  try { paperIdIn = parseOptionalPaperId(d.paperId, { allowClear: false }); }
+  catch (e) { return Promise.reject(e); }
   return mutate(function (draft) {
     const r = recOf(draft, taskId);
     let p = r.papers.find(x => x.zoteroKey === zoteroKey && !x.deletedAt);
@@ -397,6 +574,7 @@ export function addPaper(taskId, data) {
     p.attachmentKey = str(d.attachmentKey, p.attachmentKey);
     p.status = normStatus(d.status, p.status);
     p.note = noteOf(d.note != null ? d.note : p.note);
+    if (paperIdIn.present && paperIdIn.value) p.paperId = paperIdIn.value;
     p.updatedAt = now();
     p.deletedAt = null;
     return adornPaper(p);
@@ -443,8 +621,10 @@ export function uploadFile(taskId, fileName, note, buffer, mime, addedBy) {
       f.updatedAt = now();
       return adornFile(f);
     }
-    fs.mkdirSync(dir, { recursive: true });
-    if (!fs.existsSync(abs)) fs.writeFileSync(abs, buffer);
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      if (!fs.existsSync(abs)) fs.writeFileSync(abs, buffer);
+    } catch (e) { throw fsErr(e, '文件写入'); }
     f = {
       id: newId(), kind: 'file', storage: 'copy', fileId: sha,
       name: original, safeName: safe, size: buffer.length,
@@ -459,15 +639,19 @@ export function uploadFile(taskId, fileName, note, buffer, mime, addedBy) {
 /* ================= 交付物：link 已有文件/文件夹 ================= */
 function resolveLinkPath(rel) {
   if (!CFG.deliverablesRoot) throw err(400, 'DELIVERABLES_ROOT not configured on server');
-  const rootReal = fs.realpathSync(CFG.deliverablesRoot);
+  let rootReal;
+  try { rootReal = fs.realpathSync(CFG.deliverablesRoot); }
+  catch (e) { throw fsErr(e, '交付物根目录读取'); }
   const abs = path.resolve(CFG.deliverablesRoot, rel);
   let real;
   try { real = fs.realpathSync(abs); }
-  catch (e) { throw err(404, 'path not found under DELIVERABLES_ROOT: ' + rel); }
+  catch (e) { throw err(404, 'path not found under DELIVERABLES_ROOT'); }
   const relReal = path.relative(rootReal, real);
   if (!relReal || relReal.startsWith('..') || path.isAbsolute(relReal))
     throw err(400, 'path outside DELIVERABLES_ROOT');
-  const st = fs.statSync(real);
+  let st;
+  try { st = fs.statSync(real); }
+  catch (e) { throw fsErr(e, '路径检查'); }
   return {
     abs: real,
     rel: relReal.replace(/\\/g, '/'),
@@ -491,11 +675,156 @@ export function addFileLink(taskId, data) {
       id: newId(), kind: 'file', storage: 'link', path: info.rel,
       name, size: info.size, mime: info.isDir ? 'inode/directory' : guessMime(name),
       isDir: info.isDir, note: noteOf(d.note),
-      addedAt: now(), addedBy: 'zcode',
+      addedAt: now(), addedBy: str(d.addedBy, 'zcode') || 'zcode',
     };
     r.files.push(f);
     return adornFile(f);
   });
+}
+
+/* ================= 任务笔记：固定路径 notes/<taskId>.md =================
+   与交付物的区别：笔记有唯一固定位置和文件名，由服务端分配；正文由 ZCODE 或用户
+   直接写文件，LXP 只登记一条 link 附件。创建幂等：文件已在就复用，附件记录已在
+   就复用，绝不用模板覆盖已有正文。 */
+/* 任务 id 必须是正的安全整数（data.json schema 3 的数字 id；schema 2 的旧数字字符串也可接受）。
+   schema 2 的任意字符串 id 绝不能拼进文件路径，避免路径穿越/保留设备名等绕过。 */
+const NOTE_ID_RE = /^[1-9]\d{0,19}$/;
+function noteIdString(taskId) {
+  if (typeof taskId === 'number') {
+    if (!Number.isSafeInteger(taskId) || taskId <= 0) throw err(400, '非法任务 id');
+    return String(taskId);
+  }
+  if (typeof taskId !== 'string' || !NOTE_ID_RE.test(taskId)) throw err(400, '非法任务 id');
+  const n = Number(taskId);
+  if (!Number.isSafeInteger(n) || n <= 0) throw err(400, '非法任务 id');
+  return taskId;
+}
+export function noteRelPath(taskId) {
+  return 'notes/' + noteIdString(taskId) + '.md';
+}
+function noteFileIn(dir, id) {
+  const base = path.resolve(dir);
+  const abs = path.resolve(base, id + '.md');
+  const relCheck = path.relative(base, abs);
+  if (relCheck !== id + '.md' || relCheck.startsWith('..') || path.isAbsolute(relCheck))
+    throw err(400, '非法任务 id');
+  return { rel: 'notes/' + id + '.md', abs: abs };
+}
+function assertNoteInDir(dirReal, abs, id) {
+  const relCheck = path.relative(dirReal, abs);
+  if (relCheck !== id + '.md' || relCheck.startsWith('..') || path.isAbsolute(relCheck))
+    throw err(404, 'note not found');
+}
+function noteTemplate(meta) {
+  const d = new Date();
+  const ymd = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' +
+    String(d.getDate()).padStart(2, '0');
+  return '# ' + String(meta.node.title || '(未命名任务)') + '\n' +
+    '- 编号：' + meta.num + '（以 LXP 为准）\n' +
+    '- 任务 id：' + meta.node.id + '\n' +
+    '- 创建：' + ymd + '\n\n' +
+    '## 记录\n';
+}
+/* 清单故障时先按 mutate 的规则重读一次：修好即继续，仍坏则拒绝，避免先落一个孤儿文件。 */
+function ensureWritable() {
+  if (!loadError) return;
+  const m = readManifest();
+  if (loadError) throw err(503, '附件清单不可读，写入已拒绝：' + loadError);
+  manifest = m;
+}
+/* 只建在 <DELIVERABLES_ROOT>/notes/ 下；notes 目录若是指向根外的符号链接，拒绝。 */
+function noteDir() {
+  if (!CFG.deliverablesRoot) throw err(400, 'DELIVERABLES_ROOT not configured on server');
+  let rootReal, dirReal;
+  try {
+    rootReal = fs.realpathSync(CFG.deliverablesRoot);
+    const dir = path.join(CFG.deliverablesRoot, 'notes');
+    fs.mkdirSync(dir, { recursive: true });
+    dirReal = fs.realpathSync(dir);
+  } catch (e) { throw fsErr(e, '笔记目录准备'); }
+  const rel = path.relative(rootReal, dirReal);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) ||
+      path.resolve(dirReal) !== path.resolve(rootReal, 'notes'))
+    throw err(400, 'notes dir outside DELIVERABLES_ROOT');
+  return dirReal;
+}
+export function createNote(taskId, opts) {
+  let meta;
+  try {
+    noteIdString(taskId);
+    meta = findTaskMeta(taskId);
+  } catch (e) { return Promise.reject(e); }
+  if (!meta) return Promise.reject(err(404, 'task not found'));
+  let abs = null, created = false, rel = null, id = null;
+  try {
+    /* 固定路径只允许数字节点 id；必须在任何写盘动作之前校验，避免先写文件再报错。 */
+    id = noteIdString(meta.node.id);
+    const planned = noteFileIn(CFG.deliverablesRoot || '.', id);
+    rel = planned.rel;
+    ensureWritable();
+    const dir = noteDir();
+    abs = path.join(dir, id + '.md');
+    if (path.relative(path.resolve(dir), path.resolve(abs)) !== id + '.md')
+      throw err(400, '非法任务 id');
+    fs.writeFileSync(abs, noteTemplate(meta), { flag: 'wx', encoding: 'utf8' });
+    created = true;
+  } catch (e) {
+    if (e && e.code === 'EEXIST' && abs) {
+      let isRegular = false;
+      try {
+        const st = fs.lstatSync(abs);
+        isRegular = st.isFile() && !st.isSymbolicLink();
+      }
+      catch (e2) { return Promise.reject(fsErr(e2, '无法检查笔记文件')); }
+      if (!isRegular)
+        return Promise.reject(err(409, 'note path is not a regular file: ' + rel));
+    } else {
+      return Promise.reject(e && e.status ? e : fsErr(e, '无法创建笔记文件'));
+    }
+  }
+  return addFileLink(meta.node.id, {
+    path: rel,
+    name: String(meta.node.title || '笔记').slice(0, 120) + '.md',
+    note: '任务笔记',
+    addedBy: (opts && opts.addedBy) || 'lxp',
+  }).then(function (rec) {
+    const info = resolveLinkPath(rel);
+    const dirReal = noteDir();
+    assertNoteInDir(dirReal, info.abs, id);
+    return { created: created, attachment: rec, relPath: info.rel, absPath: info.abs };
+  });
+}
+/* app 预览用：直接读固定路径（不依赖附件记录，登记缺失时也能读到正文）。 */
+export function readNote(taskId, opts) {
+  noteIdString(taskId);
+  const meta = findTaskMeta(taskId);
+  if (!meta) throw err(404, 'task not found');
+  const id = noteIdString(meta.node.id);
+  const rel = noteRelPath(id);
+  let info;
+  try { info = resolveLinkPath(rel); }
+  catch (e) { throw err(404, 'note not found'); }
+  const dirReal = noteDir();
+  assertNoteInDir(dirReal, info.abs, id);
+  if (info.isDir) throw err(400, 'note path is a directory');
+  if (info.size > 512 * 1024) throw err(413, 'note too large (max 512KB)');
+  let mtime, text;
+  try {
+    mtime = fs.statSync(info.abs).mtimeMs;
+    text = fs.readFileSync(info.abs, 'utf8');
+  } catch (e) { throw fsErr(e, '笔记读取'); }
+  const out = {
+    taskId: meta.node.id,
+    num: meta.num,
+    title: String(meta.node.title || ''),
+    relPath: info.rel,
+    size: info.size,
+    mtime: mtime,
+    text: text,
+  };
+  /* 远程/只读令牌访问不返回服务器绝对路径（G-09/X-12）；本机 app 需要 absPath 显示/复制路径。 */
+  if (!opts || opts.includeAbsPath !== false) out.absPath = info.abs;
+  return out;
 }
 
 /* ================= 修改 / 删除 ================= */
@@ -511,6 +840,11 @@ export function patchAttachment(taskId, attachmentId, patch) {
     if (p.note != null) hit.note = noteOf(p.note);
     if (p.title != null && hit.kind !== 'file') hit.title = str(p.title, hit.title);
     if (p.status != null && hit.kind === 'paper') hit.status = normStatus(p.status, hit.status);
+    if (Object.prototype.hasOwnProperty.call(p, 'paperId') && p.paperId !== undefined) {
+      const paperIdIn = parseOptionalPaperId(p.paperId, { allowClear: true });
+      if (paperIdIn.clear) delete hit.paperId;
+      else if (paperIdIn.value) hit.paperId = paperIdIn.value;
+    }
     hit.updatedAt = now();
     return hit.kind === 'paper' ? adornPaper(hit) : (hit.kind === 'file' ? adornFile(hit) : Object.assign({}, hit));
   });

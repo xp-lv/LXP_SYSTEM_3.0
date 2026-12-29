@@ -39,3 +39,7 @@ Thumbs.db
 
 # ── 数据快照 / 恢复导出（运行时数据，绝不提交）──
 deploy/lxp-*.json
+
+# ── 论文库（PDF/笔记/布局；运行时数据，绝不提交）──
+paper-library/*
+!paper-library/README.md

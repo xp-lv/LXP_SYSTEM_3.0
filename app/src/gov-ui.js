@@ -9,9 +9,11 @@
  */
 import {data} from './state.js';
 import * as M from './mutations.js';
-import {probeNeedsJudgment,isProbe,effTypeOf,underT4,overdueLevels,overdueLabel} from './governance.js';
+import {probeNeedsJudgment,isProbe,isSchedCard,effTypeOf,underT4,overdueLevels,overdueLabel} from './governance.js';
 import {today,effTimeline,origTimeline,weekDays} from './calendar.js';
-import {attachmentsFor,formatSize} from './attachments.js';
+import {collectDayLeaves} from './day-assign.js';
+import {attachmentsFor,formatSize,attachmentOpenTarget} from './attachments.js';
+import {createNoteFlow,openNoteViewer} from './notes.js';
 import {escHtml} from './utils.js';
 import {toast} from './toast.js';
 
@@ -670,7 +672,7 @@ export async function govPapersDialog(node) {
   if (!papers.length && !files.length && !links.length) {
     const code = (String(node.title || '').match(/^([A-Z]\d+(?:-W\d+)?)\b/) || [])[1] || '—';
     const ui = overlay('附件 · ' + (node.title || ''), '<div class="gv-note">这个任务还没有附件。<br>' +
-      'ZCODE 通过 LXP 附件 API 关联论文/交付物（Zotero 维护书目/PDF）。</div>' +
+      'ZCODE 通过 LXP 附件 API 关联论文/交付物（LXP 文献库维护书目/PDF，旧链接仍可回退 Zotero）。</div>' +
       '<div class="gv-note">任务代码：<b>' + escHtml(code) + '</b> · 任务 id：<b>' + escHtml(node.id) + '</b>' +
       ' <button class="gv-copy" data-copy-id>复制 id</button></div>',
       null, null, '关闭');
@@ -688,21 +690,29 @@ export async function govPapersDialog(node) {
   const read = papers.filter(p => p.status === 'read').length;
   const paperRows = papers.map(p => {
     const st = p.status === 'read' ? '✅' : p.status === 'reading' ? '🟠' : p.status === 'skipped' ? '⛔' : '⚪';
-    const openLabel = p.attachmentKey ? '打开 PDF' : '在 Zotero 中打开';
+    const open = attachmentOpenTarget(p, 'paper');
     const doi = p.doi ? ' · <a href="https://doi.org/' + escHtml(p.doi) + '" target="_blank" rel="noopener">DOI</a>' : '';
+    const titleHtml = open
+      ? '<a href="' + escHtml(open.href) + '" target="_blank" rel="noopener" title="' + escHtml(open.title) + '"><b>' + escHtml(p.title || '(未命名论文)') + '</b></a>'
+      : '<b>' + escHtml(p.title || '(未命名论文)') + '</b>';
+    const openHtml = open
+      ? '<a href="' + escHtml(open.href) + '" target="_blank" rel="noopener" title="' + escHtml(open.title) + '">' + escHtml(open.label) + '</a>'
+      : '';
     return '<div style="padding:9px 0;border-bottom:1px solid var(--lx-line-1,#1A1F2E)">' +
-      '<div style="font-size:12px;line-height:1.45">' + st + ' <b>' + escHtml(p.title || '(未命名论文)') + '</b></div>' +
+      '<div style="font-size:12px;line-height:1.45">' + st + ' ' + titleHtml + '</div>' +
       '<div style="font-size:10.5px;color:var(--lx-text-3,#6E7689);margin:3px 0">' +
       escHtml(p.authors || '') + ' · ' + escHtml(p.year || '') + ' · ' + escHtml(p.venue || '') + '</div>' +
-      '<div style="font-size:11px"><a href="' + escHtml(p.zoteroOpen) + '">' + openLabel + '</a>' + doi + '</div>' +
+      '<div style="font-size:11px">' + openHtml + doi + '</div>' +
       (p.note ? '<div style="font-size:10px;color:var(--lx-text-3,#6E7689);margin-top:3px">' + escHtml(p.note) + '</div>' : '') +
       '</div>';
   }).join('');
   const fileRows = files.map(f => {
     const meta = [f.isDir ? '目录' : formatSize(f.size), f.storage === 'link' ? '链接' : 'copy'].join(' · ');
+    const open = attachmentOpenTarget(f, 'file');
     return '<div style="padding:7px 0;border-bottom:1px solid var(--lx-line-1,#1A1F2E)">' +
       '<div style="font-size:11.5px">' +
-      (f.downloadUrl ? '<a href="' + escHtml(f.downloadUrl) + '" target="_blank" rel="noopener">' + escHtml(f.name) + '</a>'
+      (open ? '<a href="' + escHtml(open.href) + '" target="_blank" rel="noopener" title="' + escHtml(open.title) + '">' + escHtml(f.name) + '</a>' +
+        ' <span style="font-size:10px;color:var(--lx-text-3,#6E7689)">' + escHtml(open.label) + '</span>'
         : escHtml(f.name)) + '</div>' +
       '<div style="font-size:10px;color:var(--lx-text-3,#6E7689);margin-top:2px">' + escHtml(meta) +
       (f.note ? ' · ' + escHtml(f.note) : '') + '</div>' +
@@ -710,13 +720,16 @@ export async function govPapersDialog(node) {
       '</div>';
   }).join('');
   const linkRows = links.map(l => {
+    const open = attachmentOpenTarget(l, 'link');
+    const text = escHtml(l.title || l.url);
     return '<div style="padding:7px 0;border-bottom:1px solid var(--lx-line-1,#1A1F2E)">' +
-      '<div style="font-size:11.5px"><a href="' + escHtml(l.url) + '" target="_blank" rel="noopener">' +
-      escHtml(l.title || l.url) + '</a></div>' +
+      '<div style="font-size:11.5px">' + (open
+        ? '<a href="' + escHtml(open.href) + '" target="_blank" rel="noopener" title="' + escHtml(open.title) + '">' + text + '</a>'
+        : '<span>' + text + '</span>') + '</div>' +
       (l.note ? '<div style="font-size:10px;color:var(--lx-text-3,#6E7689);margin-top:2px">' + escHtml(l.note) + '</div>' : '') +
       '</div>';
   }).join('');
-  const body = '<div class="gv-note">来自 LXP 附件库（ZCODE 写入）；论文 PDF 由 Zotero 打开。</div>' +
+  const body = '<div class="gv-note">来自 LXP 附件库（ZCODE 写入）；已入库论文优先用 LXP 阅读器打开，其余回退 Zotero 或原下载链接。</div>' +
     (papers.length ? '<div class="gv-sec">论文 ' + papers.length + '（已读 ' + read + '）</div>' + paperRows : '') +
     ((files.length || links.length) ? '<div class="gv-sec">交付物 ' + (files.length + links.length) + '</div>' + fileRows + linkRows : '');
   overlay('附件 · ' + (node.title || ''), body, null, null, '关闭');
@@ -768,6 +781,11 @@ export function govContextMenu(node,x,y,refreshFn){
   /* —— 附件（任务↔论文/交付物，LXP 附件库；任何节点都能挂，含无代码的分支） —— */
   if(!node.zone)
     it('📎 附件…',function(){govPapersDialog(node)},'论文 / 交付物（LXP 附件库）');
+  /* —— 任务笔记（固定路径 notes/<任务id>.md；顶层目标 / 月度 / 周度右键通用） —— */
+  if(!node.zone&&node.lvl!=='temp'){
+    it('📝 新建笔记',function(){createNoteFlow(node)},'固定 notes/<任务id>.md');
+    it('📖 查看笔记',function(){openNoteViewer(node)},'正文 · 路径 · 复制');
+  }
   /* —— T3：建增量卡（一级） —— */
   if(t==='T3'&&!node.zone&&node.parent&&node.kind!=='increment')
     it('◆ 建增量卡',function(){govAddIncrement(node,rf)},'T3 流程切：本轮交付的半成品');
@@ -785,6 +803,23 @@ export function govContextMenu(node,x,y,refreshFn){
     it('🪓 执行 Wood（三问定刀）',function(){
       govWoodDialog(node,function(){inheritExecWoodMonth(node);rf()},{lane:'exec'});
     },'落定即长 Wood——收束线之后的执行（自动继承探针的月份）');
+  /* —— 直接分配到今日（顶层目标 / 月度 / 周度右键通用，2026-12-07）——
+     一步写日 / 周 / 月，不用先配月、再落周、再落日。只对「可排期的卡」出现
+     （叶子任务 / Wood / 增量 / 探针包）；分支容器本身不排期，不出这一项。
+     收集范围与周页把卡拖到日期列完全一致（已完成 / 无工时 / 已在今日 / 终态挂起的跳过）。 */
+  if(!node.zone&&isSchedCard(node)&&(node.parent||node.lvl==='temp')){
+    var _dk=today().d;
+    if(collectDayLeaves([node],_dk).length)
+      it('📅 分配到今日',function(){
+        var dk=today().d;
+        var leaves=collectDayLeaves([node],dk);
+        if(!leaves.length){govToast('没有可分配到今日的排期叶（已完成 / 无工时 / 已在今日）');return}
+        var res=M.reassignListToDay(leaves,dk);
+        govToast('已分配到今日 · '+res.moved+' 项'+
+          (res.makeup?'（其中 '+res.makeup+' 项按补点留痕）':'')+'（一步可撤销）');
+        rf();
+      },'直接写日 / 周 / 月；已完成 / 无工时 / 已在今日的卡不动');
+  }
   /* —— 通用治理（分支/区容器；探针也可依赖） —— */
   if(node.parent&&!isProbe(node)){
     it(node.closed?'↩ 撤销终点':'⏹ 终点',function(){
@@ -899,7 +934,7 @@ export function bindNodeCtx(container,getInst,refresh,opts){
        会弹出只对树根/临时组有意义的一两项） */
     if(!n||n._virtualRoot||n._group||n._vgroup||n._zoneNode||n.__v)return;
     var real=n._real||n;
-    if(!real||real===data.root||real.zone)return;
+    if(!real||real.zone)return;
     if(opts.canMenu&&!opts.canMenu(real,n)){                 /* 只读页（历史周/历史月）：给一句话，不静默 */
       e.preventDefault();e.stopPropagation();
       if(opts.onReadOnly)try{opts.onReadOnly()}catch(_){}

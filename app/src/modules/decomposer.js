@@ -29,6 +29,8 @@
      },
      lanes: false,                   // 泳道模式：根节点不渲染，每个二级节点=一条横向泳道
      laneColor(node)->'css色值',      // 泳道左缘色（如按目标着色），写入 --cc
+     infinite: false,                // 画布四周留超大空白：视觉上无边界，可自由平移
+     offscreenArrow: false,          // 所有任务卡都在视口外时，屏幕边缘出箭头指向整棵树的中点；点击让树居中
      —— 拖拽钩子（把节点拖到宿主指定的落点元素上）——
      drag: { canDrag(node), dropSelector, ghostText(node,dropEl), onDrop(node,dropEl) },
    })
@@ -76,6 +78,9 @@ export function createDecomposer(container, opts){
   const COMPACT=!!o.compact;
   if(COMPACT)container.classList.add('dc-compact');
   const PAD_X=COMPACT?54:70,PAD_Y=COMPACT?44:56,COL_STEP=COMPACT?210:252,ROW_STEP=COMPACT?70:76,FREE_PAD=COMPACT?200:260;
+  /* 无边际画布：四周留出超大空白。视觉上没有边界，用户可以把卡片拖到任意远处；
+     真正需要回看时由「屏幕外箭头」把最近/选中的卡片拉回视口。 */
+  const INFPAD=o.infinite?50000:0;
   let addCtx=null;
   let rowMap=[];
   /* 视口自适应缩放：只随屏幕尺寸变化，不随任务数量变化。
@@ -91,6 +96,7 @@ export function createDecomposer(container, opts){
   let lastLayout=null;
   let destroyed=false;
   let scrollEl=null;
+  let arrowEl=null;   /* 屏幕外箭头（o.offscreenArrow）：指向整棵树，点击让树居中 */
 
   /* ---------- 数据操作：默认实现（纯树直改），可被 ops 覆盖 ---------- */
   const OPS=Object.assign({
@@ -309,15 +315,16 @@ export function createDecomposer(container, opts){
     const visBox=container.clientWidth>0&&container.clientHeight>0;
     const baseY=Math.max((availH-totalH)/2,PAD_Y);
     if(o.pinOrigin&&baseOffsetY==null&&visBox)baseOffsetY=baseY;
-    const offsetY=(o.pinOrigin&&baseOffsetY!=null)?baseOffsetY:baseY;
+    const offsetY=((o.pinOrigin&&baseOffsetY!=null)?baseOffsetY:baseY)+INFPAD;
     /* 水平原点一次定稳（2026-11-06）：内容变宽/展开详情不再把已有卡片整体左移——
        首次按视口居中算一次，之后固定；只有容器尺寸变化才重算（onViewportResize）。 */
     const baseX=PAD_X+Math.max(0,(vw-contentW)/2);
     if(o.pinOrigin&&baseOffsetX==null&&visBox&&vw>0)baseOffsetX=baseX;
-    const offsetX=(o.pinOrigin&&baseOffsetX!=null)?baseOffsetX:baseX;
-    /* 原点固定后画布要覆盖「原点＋内容」：展开出来的卡片都能滚到/看到 */
-    const canvasW=o.pinOrigin?Math.max(canvasW0,offsetX+contentW):canvasW0;
-    const canvasH=o.pinOrigin?Math.max(canvasH0,offsetY+totalH+PAD_Y*2+reserve):canvasH0;
+    const offsetX=((o.pinOrigin&&baseOffsetX!=null)?baseOffsetX:baseX)+INFPAD;
+    /* 原点固定后画布要覆盖「原点＋内容」：展开出来的卡片都能滚到/看到。
+       无边际模式再在四周各留 INFPAD：画布本身足够大，平移不会撞到边界。 */
+    const canvasW=(o.pinOrigin?Math.max(canvasW0,offsetX+contentW):canvasW0)+INFPAD*2;
+    const canvasH=(o.pinOrigin?Math.max(canvasH0,offsetY+totalH+PAD_Y*2+reserve):canvasH0)+INFPAD*2;
     const contentLeft=offsetX;
     const contentRight=offsetX+(o.flowColumns?maxRight+24:md*COL_STEP+(COMPACT?190:214));
     const contentTop=offsetY;
@@ -405,11 +412,13 @@ export function createDecomposer(container, opts){
       clampScroll();                   /* 重渲染保留用户当前平移位置 */
     }
     bind();
+    if(o.offscreenArrow)mountArrow();
     if(o.afterRender)o.afterRender();   /* 宿主挂件（版本窗/探针窗）随内部重绘复位——
                                            内部 render 会清空容器，不重挂就会消失 */
-    requestAnimationFrame(function(){paintMosaic();drawLinks();});
+    requestAnimationFrame(function(){paintMosaic();drawLinks();updateArrow();});
     /* 画布一滚，原点变了就重画连线（滚动量常是分数，不重画线就离开像素中心）。按帧合并 */
     scrollEl.addEventListener('scroll',function(){
+      if(!destroyed)updateArrow();          /* 箭头即时跟随滚动，不依赖 rAF（后台标签页会被节流） */
       if(linkRAF)return;
       linkRAF=requestAnimationFrame(function(){linkRAF=0;if(!destroyed)drawLinks()});
     },{passive:true});
@@ -499,6 +508,107 @@ export function createDecomposer(container, opts){
     const maxY=Math.max(0,scrollEl.scrollHeight-scrollEl.clientHeight);
     scrollEl.scrollLeft=Math.max(0,Math.min(maxX,scrollEl.scrollLeft));
     scrollEl.scrollTop=Math.max(0,Math.min(maxY,scrollEl.scrollTop));
+  }
+
+  /* ---------- 屏幕外箭头 ----------
+     所有任务卡都移出视口时，在视口边缘放一个箭头指向整棵任务树的中点；
+     点击把整棵树的中点滚回屏幕中央（不是某一张卡）。任务卡有任何一部分在视口内都不出箭头。 */
+  function mountArrow(){
+    if(!o.offscreenArrow||destroyed)return;
+    if(!arrowEl){
+      arrowEl=document.createElement('button');
+      arrowEl.type='button';
+      arrowEl.className='dc-offscreen-arrow';
+      arrowEl.title='任务树在屏幕外 · 点击让整棵树回到屏幕中央';
+      arrowEl.setAttribute('aria-label','任务树在屏幕外，点击让整棵树回到屏幕中央');
+      arrowEl.innerHTML='<span class="dc-arrow-ico">➜</span>';
+      arrowEl.addEventListener('click',function(e){
+        e.preventDefault();e.stopPropagation();
+        centerTree();
+      });
+    }
+    container.appendChild(arrowEl);
+    updateArrow();
+  }
+  /* 屏幕外箭头只认真正的任务卡：版本框 / 区 / 版本组 / 历史版本 / 分隔线这些呈现容器
+     不算「任务块」——它们可见不代表有任务块在屏幕里。 */
+  function isTaskCard(n){
+    return !!(n&&!n._virtualRoot&&!n._vzone&&!n._vgroup&&!n._zoneNode&&!n._vro&&!n._group&&!n._tree&&!n._inlineHint&&!n.__v);
+  }
+  /* 整棵树（画出来的全部卡片）的包围盒；屏幕坐标 */
+  function treeBox(){
+    const els=container.querySelectorAll('.dc-node');
+    let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity,any=false;
+    for(let i=0;i<els.length;i++){
+      const rc=els[i].getBoundingClientRect();
+      if(rc.width<1&&rc.height<1)continue;
+      any=true;
+      if(rc.left<l)l=rc.left;
+      if(rc.top<t)t=rc.top;
+      if(rc.right>r)r=rc.right;
+      if(rc.bottom>b)b=rc.bottom;
+    }
+    return any?{left:l,top:t,right:r,bottom:b,cx:(l+r)/2,cy:(t+b)/2}:null;
+  }
+  /* 把整棵树的中点对到视口中心：按屏幕上的偏差反算滚动量（除以缩放） */
+  function centerTree(){
+    if(!scrollEl||destroyed)return;
+    const box=treeBox();
+    if(!box){updateArrow();return}
+    const vr=scrollEl.getBoundingClientRect();
+    const dx=box.cx-(vr.left+vr.width/2),dy=box.cy-(vr.top+vr.height/2);
+    if(Math.abs(dx)>=1||Math.abs(dy)>=1){
+      scrollEl.scrollLeft+=dx/zoom;
+      scrollEl.scrollTop+=dy/zoom;
+      clampScroll();
+    }
+    updateArrow();
+  }
+  function updateArrow(){
+    if(!o.offscreenArrow||!arrowEl||destroyed)return;
+    if(!scrollEl||!scrollEl.clientWidth||!scrollEl.clientHeight||!container.isConnected){
+      arrowEl.style.display='none';return;
+    }
+    const vr=scrollEl.getBoundingClientRect();
+    if(vr.width<2||vr.height<2){arrowEl.style.display='none';return}
+    /* 页面转场（视图从下方滑入）时画布只露一条边，这时不出箭头——否则切换页面会闪一下 */
+    const winW=(typeof window!=='undefined'&&window.innerWidth)||vr.width;
+    const winH=(typeof window!=='undefined'&&window.innerHeight)||vr.height;
+    const visW=Math.max(0,Math.min(vr.right,winW)-Math.max(vr.left,0));
+    const visH=Math.max(0,Math.min(vr.bottom,winH)-Math.max(vr.top,0));
+    if(visW<40||visH<40||visW<vr.width*.8||visH<vr.height*.8){
+      arrowEl.style.display='none';return;
+    }
+    const els=container.querySelectorAll('.dc-node');
+    let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity,taskCount=0,visible=false;
+    for(let i=0;i<els.length;i++){
+      const el=els[i],n=rowMap[+el.dataset.i];
+      const rc=el.getBoundingClientRect();
+      if(rc.width<1&&rc.height<1)continue;
+      /* 包围盒取整棵树（含呈现容器）；可见性只看真实任务卡 */
+      if(rc.left<l)l=rc.left;
+      if(rc.top<t)t=rc.top;
+      if(rc.right>r)r=rc.right;
+      if(rc.bottom>b)b=rc.bottom;
+      if(isTaskCard(n)){
+        taskCount++;
+        const ix=Math.min(rc.right,vr.right)-Math.max(rc.left,vr.left);
+        const iy=Math.min(rc.bottom,vr.bottom)-Math.max(rc.top,vr.top);
+        if(ix>0.5&&iy>0.5){visible=true;break}
+      }
+    }
+    if(taskCount===0||visible){arrowEl.style.display='none';return}
+    const cx=(l+r)/2,cy=(t+b)/2;
+    const vx=vr.left+vr.width/2,vy=vr.top+vr.height/2;
+    const ang=Math.atan2(cy-vy,cx-vx);
+    const m=36;
+    const px=Math.max(vr.left+m,Math.min(vr.right-m,cx));
+    const py=Math.max(vr.top+m,Math.min(vr.bottom-m,cy));
+    const cr=container.getBoundingClientRect();
+    arrowEl.style.display='flex';
+    arrowEl.style.left=(px-cr.left)+'px';
+    arrowEl.style.top=(py-cr.top)+'px';
+    arrowEl.style.setProperty('--ang',(ang*180/Math.PI).toFixed(1)+'deg');
   }
 
   function defaultMeta(n){
@@ -1087,6 +1197,7 @@ export function createDecomposer(container, opts){
     if(selBound){document.removeEventListener('keydown',onSelKey,true);selBound=false}
     selKeys.clear();
     if(ghostEl)ghostEl.remove();
+    if(arrowEl){arrowEl.remove();arrowEl=null}
     container.innerHTML='';
   }
 
@@ -1124,6 +1235,7 @@ export function createDecomposer(container, opts){
     container.addEventListener('pointerdown',function(e){
       var se=container.querySelector('.dc-scroll');
       if(!se)return;
+      if(e.target.closest&&e.target.closest('.dc-offscreen-arrow'))return;   /* 箭头自己处理点击 */
       var isCtrl=e.target.closest('.n-plus,.dc-input,.dc-newrow');
       var isCard=!!(e.target.closest('.dc-node')&&!isCtrl);
       var isRight=e.button===2;
@@ -1199,6 +1311,7 @@ export function createDecomposer(container, opts){
       scrollEl.scrollLeft+=dx/zoom;scrollEl.scrollTop+=dy/zoom;
       clampScroll();
     }
+    updateArrow();
     return el;
   }
   return{render:render,getData:getData,destroy:destroy,fit:fit,zoomBy:zoomBy,

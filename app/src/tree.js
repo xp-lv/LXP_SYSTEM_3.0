@@ -3,7 +3,8 @@ import {scene} from './scene.js';
 import {state,data,pickMeshes,berryPick} from './state.js';
 import {clamp} from './utils.js';
 import {renderCrumb} from './ui.js';
-import {sph,tgt} from './camera.js';
+import {sph,tgt,tgtGoal,cancelCamFly} from './camera.js';
+import {minimapPointToWorld} from './shell-menu-model.js';
 import {getTrees,getWorldIsland,treeColorOf} from './world-api.js';
 import {slotOf} from './slots.js';
 import {todayMounted} from './period.js';
@@ -149,6 +150,7 @@ export function drawMap(){
   if(sig===mapSig)return;
   mapSig=sig;
   mg.clearRect(0,0,170,170);
+  mg.fillStyle='rgba(200,210,235,.45)';mg.font='10px sans-serif';mg.fillText('导航图',10,16);
   const s=(78)/640,cx=85,cy=88;
   mg.strokeStyle='rgba(140,170,255,.12)';mg.beginPath();mg.arc(cx,cy,52,0,7);mg.stroke();
   for(const reg of treeReg){
@@ -162,3 +164,30 @@ export function drawMap(){
       mg.beginPath();mg.arc(cx+b.x*s,cy+b.z*s,1.8,0,7);mg.fill()}}
   mg.strokeStyle='rgba(255,255,255,.5)';mg.lineWidth=1.2;
   mg.beginPath();mg.arc(cx+tgt.x*s,cy+tgt.z*s,clamp(sph.r*.09,7,26),0,7);mg.stroke()}
+
+/* 小地图可交互：点击或拖动把镜头注视目标平移到对应世界 XZ（仅平移 tgtGoal，不改旋转/缩放） */
+(function(){
+  if(!mm||typeof mm.addEventListener!=='function')return;
+  let mapDrag=false;
+  function panMapTo(e){
+    const r=mm.getBoundingClientRect();
+    if(!r||!r.width||!r.height)return;
+    const w=minimapPointToWorld(e.clientX-r.left,e.clientY-r.top,r.width,r.height);
+    cancelCamFly();
+    tgtGoal.x=w.x;tgtGoal.z=w.z;
+  }
+  mm.addEventListener('pointerdown',function(e){
+    if(e.button&&e.button!==1)return;
+    e.preventDefault();
+    mapDrag=true;
+    try{if(mm.setPointerCapture)mm.setPointerCapture(e.pointerId)}catch(_){}
+    panMapTo(e);
+  });
+  mm.addEventListener('pointermove',function(e){if(mapDrag)panMapTo(e)});
+  function endMapDrag(e){
+    mapDrag=false;
+    try{if(mm.releasePointerCapture)mm.releasePointerCapture(e&&e.pointerId)}catch(_){}
+  }
+  mm.addEventListener('pointerup',endMapDrag);
+  mm.addEventListener('pointercancel',endMapDrag);
+})();

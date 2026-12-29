@@ -8,6 +8,7 @@ import {updateTask,updateTemp,addTemp,removeTemp,bulkMakeup,setCloseNote,complet
         toggleChecklistItem,addChecklistItem,removeChecklistItem,renameChecklistItem,renameNode,
         setOrder,ensureOrder,setExec} from './mutations.js';
 import {govSettle,govBadge,bindGovBadges,govMenuAt} from './gov-ui.js';
+import {createNoteFlow,openNoteViewer} from './notes.js';
 import {inlineEdit} from './inline-edit.js';
 import {completionBlockers,isDue,overdueLevels,overdueLabel} from './governance.js';
 import {notify} from './notify.js';
@@ -238,6 +239,30 @@ function execRender(){
   });
   zone.innerHTML=h;
   zone.classList.toggle('collapsed',_zoneCollapsed);
+
+  /* ── 右键执行中的倒计时任务块（2026-12-07，用户：正在执行的倒计时任务块也要能右键）：
+     新建笔记（与清单卡同一个入口）＋ 改名。临时任务不挂笔记，但仍可改名。 ── */
+  zone.querySelectorAll('.ez-main').forEach(function(main){
+    main.addEventListener('contextmenu',function(ev){
+      ev.preventDefault();ev.stopPropagation();
+      var pair=main.closest('.ez-pair');
+      var n=pair?nodeAnyById(+pair.dataset.grp):null;
+      if(!n)return;
+      var items=[];
+      if(n.lvl!=='temp'){
+        items.push({label:'📝 新建笔记',hint:'固定路径 notes/<任务id>.md',fn:function(){createNoteFlow(n)}});
+        items.push({label:'📖 查看笔记',hint:'正文 · 路径 · 复制',fn:function(){openNoteViewer(n)}});
+      }
+      items.push({label:'✎ 改名',hint:'',fn:function(){
+        var v=prompt('改名：',n.title);
+        if(v&&v.trim()){
+          tryWrite(function(){if(n.lvl==='temp')updateTemp(n.id,{title:v.trim()});else renameNode(n,v.trim())});
+          enterToday();
+        }
+      }});
+      govMenuAt(ev.clientX,ev.clientY,items,n.title);
+    });
+  });
 
   /* ── 绑定：面板折叠（T9j）／‹ › 翻看（v11） ── */
   var tg=document.getElementById('ezToggle');
@@ -1143,6 +1168,7 @@ function resumeTodayRename(){
   if(!n)return;
   todayRenameEditor(card,n,true);
 }
+/* 今日页右键「新建笔记 / 查看笔记」：与检视栏共用 notes.js 的流程与查看器。 */
 export function enterToday(){
   var el=document.getElementById('viewToday');
   if(!el)return;
@@ -1544,9 +1570,13 @@ function bindToday(){
       var n=nodeAnyById(+card.dataset.nid);
       if(!n)return;
       e.preventDefault();e.stopPropagation();
-      govMenuAt(e.clientX,e.clientY,[{label:'✎ 改名',hint:'',fn:function(){
-        beginTodayRename(card,n);
-      }}],n.title);
+      var items=[];
+      if(n.lvl!=='temp'){
+        items.push({label:'📝 新建笔记',hint:'固定路径 notes/<任务id>.md',fn:function(){createNoteFlow(n)}});
+        items.push({label:'📖 查看笔记',hint:'正文 · 路径 · 复制',fn:function(){openNoteViewer(n)}});
+      }
+      items.push({label:'✎ 改名',hint:'',fn:function(){beginTodayRename(card,n)}});
+      govMenuAt(e.clientX,e.clientY,items,n.title);
     });
   });
   /* 执行区：点击任务卡主体（非环非按钮）= 开始执行（05.6 T9a） */

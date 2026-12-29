@@ -1,7 +1,7 @@
 import './debug.js';                           // 调试探针（副作用模块）
 import {state,data} from './state.js';
 import {fixAspect,renderer} from './scene.js';
-import {resetCam,snapCam} from './camera.js';
+import {resetCam,snapCam,sphGoal,cancelCamFly,homePose} from './camera.js';
 import {animate} from './loop.js';
 import {initWorld,onTreeChanged,exportDoc,getTrees} from './world.js';
 import {rebuild} from './tree.js';
@@ -15,11 +15,16 @@ import {initAsciiSea} from './ascii-sea.js';
 import {store} from './store.js';
 import {notify} from './notify.js';
 import * as persist from './persistence.js';
-import {initDemoPanels} from './demo/panels.js';
+import {initDemoPanels,refreshOutline} from './demo/panels.js';
 import {initTodayStage} from './today.js';
 import {initScrollbars} from './scrollbars.js';
 import {initArchiveButtons,refreshArchiveButtons} from './archive-button.js';
 import {setIdSalt} from './data.js';
+import {installReaderLinkDelegation} from './reader-window.js';
+import {mountQuotaPanel} from './quota-panel.js';
+import {initShellMenus,openConfirmDialog} from './shell-menus.js';
+import {zoomStepRadius} from './shell-menu-model.js';
+import {toast} from './toast.js';
 
 /* ================= 启动装配（main.js） ================= */
 /* 云端同步 v4：全量双向同步 + 三向合并 + 实时应用 */
@@ -152,25 +157,46 @@ try{
       a.download='lxp-backup-'+d.getFullYear()+p2(d.getMonth()+1)+p2(d.getDate())+'.json';
       document.body.appendChild(a);a.click();
       setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},800);
-    }catch(e){alert('备份导出失败：'+e.message)}
+    }catch(e){toast('备份导出失败：'+e.message,'warn',3200)}
   };
   if(bi)bi.onclick=function(){bkf&&bkf.click()};
   if(bkf)bkf.onchange=function(){
     var f=bkf.files[0];if(!f)return;
     var rd=new FileReader();
     rd.onload=function(){
-      import('./world.js').then(function(w){
-        var doc=persist.importJSON(rd.result);
-        if(!doc){alert('备份文件校验失败（非本系统存档）');return}
-        w.importDoc(doc);
-        try{persist.writeDoc(w.exportDoc())}catch(e){}
-        try{refreshArchiveButtons()}catch(e){}
-        alert('备份已导入');
+      var doc=null;
+      try{doc=persist.importJSON(rd.result)}catch(_){doc=null}
+      if(!doc){toast('备份文件校验失败（非本系统存档）','warn',3200);return}
+      openConfirmDialog({
+        title:'从备份恢复数据？',
+        body:'文件「'+f.name+'」已通过校验。导入会整体替换当前任务树、排期与画布布局（建议先导出一份当前备份），确认后继续。',
+        okText:'确认导入并覆盖',
+        onOk:function(){
+          try{
+            worldMod.importDoc(doc);
+            try{persist.writeDoc(worldMod.exportDoc())}catch(e){}
+            try{refreshArchiveButtons()}catch(e){}
+            toast('备份已导入','ok',2200);
+          }catch(e){toast('备份导入失败：'+((e&&e.message)||e),'warn',3600)}
+        }
       });
     };
     rd.readAsText(f);
     bkf.value='';
   };
+  installReaderLinkDelegation(document);   /* /reader 链接统一按篇复用窗口（C-21） */
+  var quotaCtl=null;
+  try{quotaCtl=mountQuotaPanel();}catch(e){console.warn('[quota]',e&&e.message)}
+  try{persist.setPref('help_open','0')}catch(_){}
+  try{initShellMenus({
+    quotaCtl:quotaCtl,
+    getActiveTree:function(){return worldMod.getActiveTree()},
+    refreshOutline:refreshOutline,
+    zoomStep:function(dir){cancelCamFly();sphGoal.r=zoomStepRadius(sphGoal.r,dir)},
+    resetPose:function(){resetCam()},
+    getZoomRadius:function(){return sphGoal.r},
+    getHomeRadius:function(){return homePose.ok?homePose.r:1900}
+  });}catch(e){console.warn('[shell-menus]',e&&e.message)}
   window.__BOOT_OK=true;
 }catch(err){
   document.body.insertAdjacentHTML('beforeend',

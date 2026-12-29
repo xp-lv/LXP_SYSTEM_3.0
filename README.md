@@ -61,6 +61,7 @@ node tests/check.mjs   # 架构规则
 | `TOKEN` | 访问令牌（远程 / 隧道访问必带） | 未设则启动时生成临时令牌 |
 | `PORT` | 监听端口 | 3000 |
 | `DATA_DIR` | 数据目录（任务树、附件清单、交付物） | `app/data` |
+| `PAPER_LIBRARY_ROOT` | 文献库根目录（papers/pdfs/notes 等） | 仓库顶层 `paper-library/` |
 | `DELIVERABLES_ROOT` | 交付物 link 模式的根目录 | 不设 = link 模式不可用 |
 | `BACKUP_DIR` | 滚动备份目录；建议指到数据之外的卷 | `DATA_DIR/backup` |
 | `READ_TOKEN` | 可选的只读令牌（只能 GET） | 不设 |

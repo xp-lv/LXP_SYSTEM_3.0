@@ -9,7 +9,8 @@ import {undo,redo} from './mutations.js';
 import {toast} from './toast.js';
 import {store} from './store.js';
 import {govPapersDialog} from './gov-ui.js';
-import {registerView,showView,safeRender,markRendered,refreshCurrentView} from './router.js';
+import {openLibrary, installReaderBridge} from './paper-library.js';
+import {registerView,showView,safeRender,markRendered,refreshCurrentView,applyChrome} from './router.js';
 
 /* ================= 应用视图装配（views.js） =================
    页面在这里注册到 router；router 不反向 import 页面——打破 views ↔ pages 循环。
@@ -47,9 +48,15 @@ registerView('today',{enter:enterToday,leave:leaveToday});
 export {showView,markRendered,refreshCurrentView};
 
 export function initViews(){
+  try { installReaderBridge(); } catch (_) {}
   document.querySelectorAll('[data-nav]').forEach(function(b){
     b.onclick=function(){
       var n=b.dataset.nav;
+      if(n==='library'){
+        store.emit('shell:menu-close-all');
+        if(typeof document.querySelector==='function'&&document.querySelector('.plb-overlay'))return; /* 已打开时不重建丢失搜索/筛选状态 */
+        openLibrary();return;
+      }
       /* 导航入口「今日」永远回真今天（周泡泡进入的日视角不残留，§8.3） */
       if(n==='today'){
         setDay(null);
@@ -65,7 +72,10 @@ export function initViews(){
   document.addEventListener('keydown',function(e){
     if(!(e.metaKey||e.ctrlKey))return;
     if(e.key!=='z'&&e.key!=='Z')return;
-    if(e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'))return;
+    if(e.defaultPrevented)return;
+    if(e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||e.target.isContentEditable))return;
+    /* 文献库/阅读浮层/模态框打开时，不让快捷键穿透去撤销背景任务树 */
+    if(typeof document.querySelector==='function'&&document.querySelector('.plb-overlay,.plr-overlay,.gv-ov,.pt-np-ov'))return;
     /* 今日页 data.root 是虚拟周树，撤销回放会与其打架。原先在这里一声不响地 return，
        按了没反应像坏了——说一声怎么办（2026-12-01）。按住不放只提示一次 */
     if(todayMounted()){if(!e.repeat)flashToast('今日页不支持撤销：今天完成的任务再点一下环就能撤回');return}
@@ -87,26 +97,9 @@ export function initViews(){
     if(ok)refreshHistoryView();
     flashToast(ok?'↷ 重做':'没有可重做的操作');
   };
-  /* 工具菜单（右上 ⋯，世界页）：原底部隐藏栏的按钮搬到这里——帮助·图例 / 视角回正 /
-     撤销重做 / 备份导入。点按钮、点外面、Esc 都收起；显隐仍归 applyChrome（注册表里
-     toolToggle / dock 只在世界页）。帮助从菜单里点开时由 ui.js 发 tools:close 让位。 */
-  var tt=document.getElementById('toolToggle'),dk=document.getElementById('dock');
-  function setTools(on){
-    if(!tt||!dk)return;
-    dk.classList.toggle('show',!!on);tt.classList.toggle('on',!!on);
-    tt.setAttribute('aria-expanded',on?'true':'false')}
-  if(tt&&dk){
-    tt.onclick=function(e){e.stopPropagation();setTools(!dk.classList.contains('show'))};
-    document.addEventListener('pointerdown',function(e){     /* 点外面收起 */
-      if(!dk.classList.contains('show'))return;
-      if(e.target&&e.target.closest&&e.target.closest('.lx-sb'))return;   /* 自绘滚动条 */
-      if(dk.contains(e.target)||tt.contains(e.target))return;
-      setTools(false)},true);
-    dk.addEventListener('click',function(e){                /* 点了菜单里任何按钮：收起 */
-      if(e.target&&e.target.closest&&e.target.closest('button'))setTools(false)});
-  }
-  store.on('tools:close',function(){setTools(false)});
+  /* 全局工具菜单 #toolToggle/#dock 的开合、互斥、Esc 与外点收起统一由 shell-menus.js 接管 */
   state.view='world';
+  applyChrome('world');
 }
 /* 撤销/重做后重绘当前规划视图：undo 只回放数据与 3D，不自动重建 DOM 画布 */
 function refreshHistoryView(){

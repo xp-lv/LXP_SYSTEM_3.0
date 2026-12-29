@@ -1,0 +1,295 @@
+# Kimi API 开放平台
+
+> Kimi K3.1 Pro 是 Kimi 面向长程编程与端到端知识工作的旗舰模型，1M token 上下文，综合智能达到领先水平。Kimi API 开放平台提供多款大模型 API，支持超长上下文、多模态理解与 Tool Calling。
+
+- [快速开始](https://platform.kimi.com/docs/get-api-key.md): 从创建 API Key 到完成第一次 Kimi API 调用。
+- [功能总览](https://platform.kimi.com/docs/features.md): 按模型推理、工具调用、生态集成和托管智能体查看 Kimi 开放平台的主要能力，并跳转到对应使用文档。
+- [Kimi K3.2 Flash](https://platform.kimi.com/docs/guide/kimi-k3-2-flash-quickstart.md): 了解 Kimi K3.2 Flash 的模型定位、适用场景与 API 调用方式：推理强度、流式输出、视觉输入、工具调用与 100 万 token 上下文。
+- [Kimi K3.1 Pro](https://platform.kimi.com/docs/guide/kimi-k3-1-pro-quickstart.md): 了解 Kimi K3.1 Pro 的 API 调用方式：推理强度、流式输出、视觉输入、工具调用与 100 万 token 上下文。
+- [Kimi K3](https://platform.kimi.com/docs/guide/kimi-k3-quickstart.md): 了解 Kimi K3 的长程编程、知识工作、深度推理、视觉理解与 100 万 token 上下文能力。
+- [模型列表](https://platform.kimi.com/docs/models.md): 查看 Kimi 开放平台当前可用的多模态与编程模型，以及已下线模型的迁移提示。
+- [思考模型](https://platform.kimi.com/docs/guide/use-thinking-models.md): 了解 Kimi 思考模式的模型选择、`reasoning_content`、多轮保留策略、工具调用和 token 计费。
+- [推理强度](https://platform.kimi.com/docs/guide/use-reasoning-effort.md): 使用 `reasoning_effort` 在 `low`、`high` 和 `max` 之间调节 Kimi K3.1 Pro 的推理深度、延迟与 token 消耗。
+- [配置多轮对话参数](https://platform.kimi.com/docs/guide/engage-in-multi-turn-conversations-using-kimi-api.md): 在无状态的 Kimi API 中维护消息历史、控制上下文长度，并正确构建多轮对话请求。
+- [使用 Kimi API 的流式输出功能](https://platform.kimi.com/docs/guide/utilize-the-streaming-output-feature-of-kimi-api.md): 使用 Kimi API SSE 流式输出降低首 token 等待时间，解析增量响应并获取最终用量数据。
+- [使用 Kimi API 的 JSON Mode](https://platform.kimi.com/docs/guide/use-json-mode-feature-of-kimi-api.md): 使用 `response_format` 启用 Kimi API JSON Mode，通过提示词和代码安全获取、解析结构化 JSON 输出。
+- [使用 Kimi API 的 Partial Mode](https://platform.kimi.com/docs/guide/use-partial-mode-feature-of-kimi-api.md): 使用 Kimi API Partial Mode 续写给定文本、固定回复开头、继续被截断的输出或保持角色一致性。
+- [配置 Kimi 视觉模型](https://platform.kimi.com/docs/guide/use-kimi-vision-model.md): 为 Kimi 多模态模型构建图片和视频输入，支持 base64、URL、文件上传与多图片对话。
+- [上下文缓存最佳实践](https://platform.kimi.com/docs/guide/context-caching.md): 了解 Kimi API 上下文缓存的适用场景与计费，提高缓存命中率，选择 5m / 1h 缓存时长（TTL），并查看缓存用量。
+- [动态加载工具](https://platform.kimi.com/docs/guide/use-dynamic-tool-loading.md): 按需将工具定义追加到 Kimi 对话中，减少 token 消耗、提高工具选择准确性并保留前缀缓存。
+- [使用 Kimi API 完成工具调用（tool_calls）](https://platform.kimi.com/docs/guide/use-kimi-api-to-complete-tool-calls.md): 定义、注册和执行 Kimi API `tool_calls`，回传工具执行结果，并了解流式工具调用与常见注意事项。
+- [联网搜索最佳实践](https://platform.kimi.com/docs/guide/best-practices-for-web-search.md): 按场景选择搜索接口、控制成本、写有效查询词、配置参数，提升联网搜索结果质量。
+- [如何在 Kimi API 中使用官方工具](https://platform.kimi.com/docs/guide/use-official-tools.md): 查看 Kimi 开放平台可用的官方工具，并了解如何在 Chat Completions API 中配置和调用它们。
+- [工具调用约束](https://platform.kimi.com/docs/guide/use-tool-choice.md): 使用 `tool_choice` 让 Kimi 自动选择、强制或禁止工具调用，并结合工具定义提高可靠性。
+- [Kimi API 工具调用最佳实践](https://platform.kimi.com/docs/guide/tool-calling-best-practices.md): 工具数量较多时，结合动态加载、tool_choice 与推理强度设计工具调用流程。
+- [使用 response_format 控制模型输出格式](https://platform.kimi.com/docs/guide/response_format.md): 使用 `response_format` 启用 JSON Mode 或 Structured Output，并处理模式、结构和 Partial Mode 限制。
+- [自动断线重连](https://platform.kimi.com/docs/guide/auto-reconnect.md): 为 Kimi API 流式请求实现断线重连，并结合 Partial Mode 从中断处继续生成。
+- [使用 Kimi API 进行文件问答](https://platform.kimi.com/docs/guide/use-kimi-api-for-file-based-qa.md): 使用 Kimi API 上传文件、抽取内容并将其加入对话，实现单文件或多文件问答。
+- [使用 Batch API 批量处理任务](https://platform.kimi.com/docs/guide/use-batch-api.md): 通过 Batch API 上传 JSONL 请求、创建和查询批处理任务，并下载大规模异步推理结果。
+- [在 Kimi Code CLI 中使用 Kimi API Platform](https://platform.kimi.com/docs/guide/kimi-code-cli.md): 使用 Kimi API Platform API Key 接入、切换和更新 Kimi Code CLI。
+- [在 Codex 中使用 Kimi K3.1 Pro](https://platform.kimi.com/docs/guide/codex-kimi.md): 通过 Kimi Responses API 将 Codex 直连 Kimi K3.1 Pro：配置 API Key、编辑 `~/.codex/config.toml`，并分别在桌面端与 CLI 中验证连接。
+- [在 OpenClaw 中连接 Kimi](https://platform.kimi.com/docs/guide/use-kimi-in-openclaw.md): 使用 OpenClaw 和 Kimi API 构建跨平台 AI 智能体。按照指南安装 OpenClaw 并配置 Kimi API 密钥。
+- [在 Claude Code 中使用 Kimi](https://platform.kimi.com/docs/guide/claude-code-kimi.md): 介绍如何将 Kimi API 接入 Claude Code，并完成模型选择与配置验证。
+- [在 OpenCode 中使用 Kimi 模型](https://platform.kimi.com/docs/guide/open-code.md): 安装 OpenCode，通过内置认证接入中国区 Kimi 开放平台，并使用 Kimi K3 及其推理强度档位。
+- [在 Hermes Agent 中使用 Kimi K3](https://platform.kimi.com/docs/guide/use-kimi-in-hermes-agent.md): 安装 Hermes Agent，接入中国区 Kimi 开放平台，并启用 Kimi K3 的文本、图片和视频理解能力。
+- [在 Playground 中配置 ModelScope MCP 服务器](https://platform.kimi.com/docs/guide/configure-the-modelscope-mcp-server.md): 在 Kimi Playground 中同步并启用 ModelScope 托管的 MCP 服务，让模型调用已配置的工具。
+- [调试工具](https://platform.kimi.com/docs/guide/use-moonpalace.md): 安装并使用 MoonPalace 跨平台调试 Kimi API，管理对话、参数、文件、工具调用和上下文缓存。
+- [使用 Playground 调试模型](https://platform.kimi.com/docs/guide/use-playground-to-debug-the-model.md): 在 Kimi Playground 中比较模型、调整参数、测试工具调用，并将调试结果转换为 API 请求。
+- [使用 Admin API 进行组织管理](https://platform.kimi.com/docs/guide/org-admin-api.md): 将 Admin API 接入企业现有系统，自动处理成员入离职、项目与权限管理、财务对账和安全审计。
+- [使用控制台进行组织管理](https://platform.kimi.com/docs/guide/org-best-practice.md): 了解组织、项目与 API Key 的层级关系和版本区别，在控制台设置项目预算与限速、管理成员、配置模型访问策略和 IP 白名单，并查看组织和项目消费分析。
+- [产品概览](https://platform.kimi.com/docs/hosted-agents/overview.md): 了解 Kimi Hosted Agents 的产品形态、核心能力、官方技能与插件，以及官方 Agent 最佳实践。
+- [快速开始](https://platform.kimi.com/docs/hosted-agents/quickstart.md): 预构建、可配置的托管智能体运行平台，适合 Agent 长程任务与异步工作。
+- [使用控制台](https://platform.kimi.com/docs/hosted-agents/console.md): 通过 Kimi 托管智能体控制台配置智能体、环境、凭据库、记忆库和文件，并管理会话与触发器。
+- [使用 kha CLI 管理托管智能体](https://platform.kimi.com/docs/hosted-agents/kha.md): 在 AI 编程助手中通过自然语言创建和配置智能体、创建会话、提交和继续任务，并获取产物。
+- [迁移到托管智能体](https://platform.kimi.com/docs/hosted-agents/migration.md): 从基于模型推理 API 自建的智能体循环，迁移到托管智能体。
+- [创建与管理智能体](https://platform.kimi.com/docs/hosted-agents/agents.md): 创建、更新、版本管理和归档托管智能体的配置对象。
+- [权限策略](https://platform.kimi.com/docs/hosted-agents/permissions.md): 为托管智能体配置工具权限：直接放行或在执行前等待客户端确认，并查看每次工具调用的评估结果。
+- [技能](https://platform.kimi.com/docs/hosted-agents/skills.md): 挂载版本化技能包或从会话仓库中发现技能，并理解其生命周期与同名规则。
+- [接入 MCP](https://platform.kimi.com/docs/hosted-agents/mcp.md): 在智能体上声明 MCP 服务，通过凭据库注入访问凭据，让托管智能体调用第三方 MCP 工具。
+- [插件](https://platform.kimi.com/docs/hosted-agents/plugins.md): 创建、管理和引用插件：区分官方插件与自定义插件，准备插件包、发布版本，并在智能体中完成配置。
+- [工具](https://platform.kimi.com/docs/hosted-agents/tools.md): 查看托管智能体的内置与自定义工具、使用限制与按需加载方式。
+- [执行环境](https://platform.kimi.com/docs/hosted-agents/environments.md): 配置云环境的预装依赖、网络访问策略和初始化脚本，创建会话时按 ID 绑定。
+- [沙箱规格参考](https://platform.kimi.com/docs/hosted-agents/sandbox-reference.md): 托管智能体云沙箱的操作系统、预装运行时和工具、文件系统、访问权限及网络访问规则。
+- [自托管环境](https://platform.kimi.com/docs/hosted-agents/self-hosted-environments.md): 通过控制台和 kha CLI，在自己的基础设施中运行托管智能体的沙箱工具。
+- [启动会话](https://platform.kimi.com/docs/hosted-agents/sessions.md): 创建会话以运行智能体，绑定所需的执行环境和资源，并发送首条消息启动任务。
+- [会话管理](https://platform.kimi.com/docs/hosted-agents/session-operations.md): 查看和更新会话，取消当前轮次，并管理会话生命周期。
+- [事件流](https://platform.kimi.com/docs/hosted-agents/event-stream.md): 订阅会话和线程的 SSE 事件流，读取历史事件，并在断线后继续接收智能体输出。
+- [项目 Webhook](https://platform.kimi.com/docs/hosted-agents/webhooks.md): 订阅项目内资源的变化，验证事件签名，并可靠处理 Webhook 通知。
+- [凭据库](https://platform.kimi.com/docs/hosted-agents/vaults.md): 保存第三方服务凭据，在创建会话时绑定凭据库，并管理凭据的授权、轮换和归档。
+- [挂载 GitHub 仓库](https://platform.kimi.com/docs/hosted-agents/github.md): 在创建会话时挂载公开或私有 GitHub 仓库，选择分支或 commit，并处理仓库准备错误。
+- [文件](https://platform.kimi.com/docs/hosted-agents/files.md): 上传文件、在会话中绑定文件，并浏览或下载会话文件。
+- [记忆](https://platform.kimi.com/docs/hosted-agents/memory.md): 创建可跨会话使用的记忆库，管理其中的文件，并按版本检查和恢复内容。
+- [Dreams](https://platform.kimi.com/docs/hosted-agents/dreams.md): 为记忆库配置自动整理条件，查看运行记录，并按文件版本核对和恢复变更。
+- [多智能体编排](https://platform.kimi.com/docs/hosted-agents/multiagent-orchestration.md): 配置智能体之间的任务委派，在同一个会话中运行子线程，并观察多智能体执行状态和事件。
+- [定时运行智能体](https://platform.kimi.com/docs/hosted-agents/triggers.md): 使用 cron 定时或手动运行智能体，查看运行记录并管理触发器生命周期。
+- [PPT 生成智能体设计](https://platform.kimi.com/docs/hosted-agents/official-ppt-agent.md): 介绍官方 PPT 助手的模型、系统提示词、技能与插件配置，并说明如何据此搭建产出型智能体。
+- [金融投资分析智能体设计](https://platform.kimi.com/docs/hosted-agents/official-investment-research-agent.md): 介绍官方金融投资分析助手的多智能体架构、路由规则与投研插件配置，并说明如何据此搭建投研智能体。
+- [金融财务建模智能体设计](https://platform.kimi.com/docs/hosted-agents/official-financial-modeling-agent.md): 介绍官方金融财务建模智能体的单智能体与机构金融插件架构，说明建模流程、数据溯源和假设管理规则，并提供起始配置、运行成本估算与搭建指南。
+- [金融深度研究智能体设计](https://platform.kimi.com/docs/hosted-agents/official-financial-deep-research-agent.md): 介绍官方金融深度研究智能体如何从数据获取、研究到生成 Word 深度报告和路演 PPT，并提供起始配置、运行成本估算与搭建指南。
+- [金融晨报智能体设计](https://platform.kimi.com/docs/hosted-agents/official-financial-morning-report-agent.md): 介绍官方金融晨报监控智能体的定时调度、双插件分工和无人值守运行方式，并提供起始配置、运行成本估算与搭建指南。
+- [港股 IPO 扫描智能体设计](https://platform.kimi.com/docs/hosted-agents/official-hk-ipo-scan-agent.md): 介绍官方港股 IPO 扫描智能体的定时监控架构、不可信招股书处理规则和 A/H 对标数据设计，并提供起始配置、运行成本估算与搭建指南。
+- [金融组合复盘智能体设计](https://platform.kimi.com/docs/hosted-agents/official-financial-portfolio-review-agent.md): 介绍官方金融组合复盘智能体的三种持仓输入方式、记忆库增量更新机制，以及 Excel 底稿和 HTML 报告双产物，并提供起始配置、运行成本估算与搭建指南。
+- [国内投行法律建议智能体设计](https://platform.kimi.com/docs/hosted-agents/official-domestic-investment-banking-legal-advice-agent.md): 介绍官方国内投行法律建议智能体的检索与溯源设计、官方公告引用规则和待核实处理，并提供起始配置、运行成本估算与搭建指南。
+- [金融监管处罚日报智能体设计](https://platform.kimi.com/docs/hosted-agents/regulatory-daily-report-agent.md): 用托管智能体每天定时下载监管机构行政处罚公示，结构化保存处罚记录并生成日报草稿，覆盖职责分工、技能封装、定时任务、按域代理与人工审核流程。
+- [基金对账智能体设计](https://platform.kimi.com/docs/hosted-agents/official-fund-reconciliation-agent.md): 介绍官方基金对账助手的三角色信任隔离架构、按角色裁剪的工具白名单和独立复核机制，并提供起始配置、运行成本估算与搭建指南。
+- [SRE 事故响应智能体设计](https://platform.kimi.com/docs/hosted-agents/official-sre-incident-agent.md): 介绍官方 SRE 事故响应助手的 1 主 + 3 子调查架构、起点复核、轮次边界审批机制和只读事故记忆，并提供起始配置、运行成本估算与搭建指南。
+- [玩家游戏顾问智能体设计](https://platform.kimi.com/docs/hosted-agents/game-advisor-agent.md): 用托管智能体构建游戏内置顾问：游戏知识与玩家状态两类数据的划分、防剧透策略、系统提示词设计，以及从最小版本到接入真实游戏数据的完整路径。
+- [出海社群运营智能体设计](https://platform.kimi.com/docs/hosted-agents/discord-community-ops-agent.md): 使用 Kimi 托管智能体整理 Discord 社区反馈、生成简报和回复草稿，基于历史问答，并在人工审核后批量发送消息。
+- [AI 小游戏研运智能体设计](https://platform.kimi.com/docs/hosted-agents/mini-game-studio.md): 使用四个定时触发的托管智能体搭建 AI 小游戏研运流程：热点选题、游戏制作、演示视频录制和 Discord 发布，包含三道人工审核。部署由企业自建服务完成。附完整起始配置、运行成本估算与搭建步骤。
+- [常见问题](https://platform.kimi.com/docs/hosted-agents/faq.md): 托管智能体常见问题：资源概念与区别、版本与并发、会话运行与故障、文件与记忆库、控制台能力边界。
+- [更新日志](https://platform.kimi.com/docs/hosted-agents/changelog.md): 托管智能体 API 的调用方可见变更记录：新增能力、行为变更与契约声明更新。
+- [API 概述](https://platform.kimi.com/docs/api/overview.md): 查看 Kimi API 的服务地址、认证方式、请求格式、兼容性和主要接口入口。
+- [模型参数参考](https://platform.kimi.com/docs/api/models-overview.md): 查看 `kimi-k3`、`kimi-k3.1-pro`、`kimi-k3.2-flash` 及 K2 系列模型在 Chat Completions API 中的参数默认值和使用限制。
+- [常见错误码说明](https://platform.kimi.com/docs/api/errors.md): 查询 Kimi API 的 HTTP 状态码、错误类型、常见原因和对应的排查处理方法。
+- [Chat Completions API](https://platform.kimi.com/docs/api/chat.md): 创建对话补全：向 Kimi 模型发送消息并获取回复，支持流式输出、工具调用与视觉输入。
+- [Responses API](https://platform.kimi.com/docs/api/responses.md): 创建一次模型响应。传入文本或图片，生成文本或 JSON 输出；也可以让模型调用你定义的函数工具，或使用服务端执行的联网搜索。
+- [Messages API](https://platform.kimi.com/docs/api/messages.md): 以 Anthropic Messages API 兼容的格式调用 Kimi 模型，支持流式输出、工具调用、图片输入、思考与结构化输出。
+- [列出模型](https://platform.kimi.com/docs/api/list-models.md): 列出当前可用的模型及其 ID。
+- [计算 Token](https://platform.kimi.com/docs/api/estimate.md): 在发送请求前估算输入内容的 Token 数量。
+- [查询余额](https://platform.kimi.com/docs/api/balance.md): 查询当前账户的可用余额。
+- [校验请求签名](https://platform.kimi.com/docs/api/signatures-verify.md): 校验 Kimi API 返回的请求签名，证明请求确实由 Kimi API 处理且请求的是指定模型，而非被转发到其他服务。
+- [联网搜索 Basic](https://platform.kimi.com/docs/api/tools-search.md): 通过 /v1/tools/search 接口发起网页搜索，返回结构化搜索结果。
+- [联网搜索 Pro](https://platform.kimi.com/docs/api/tools-search-pro.md): 通过 /v1/tools/search_pro 接口发起网页搜索，支持站点与时间范围约束，并返回结构化正文片段。
+- [网页抓取](https://platform.kimi.com/docs/api/tools-fetch.md): 通过 /v1/tools/fetch 接口抓取指定 URL 的网页内容，返回页面标题与 Markdown 格式正文。
+- [上传文件](https://platform.kimi.com/docs/api/files-upload.md): 上传文件用于文本内容抽取、图片理解或视频理解，支持 pdf、doc、txt 等文本类格式。
+- [列出文件](https://platform.kimi.com/docs/api/files-list.md): 列出当前账户已上传的文件。
+- [获取文件信息](https://platform.kimi.com/docs/api/files-retrieve.md): 获取指定文件的元信息。
+- [删除文件](https://platform.kimi.com/docs/api/files-delete.md): 删除指定的已上传文件。
+- [获取文件内容](https://platform.kimi.com/docs/api/files-content.md): 获取以 file-extract 用途上传的文件的提取内容，返回 Markdown 格式文本。
+- [创建批处理任务](https://platform.kimi.com/docs/api/batch-create.md): 创建批处理任务，以更低价格异步批量处理请求。
+- [列出批处理任务](https://platform.kimi.com/docs/api/batch-list.md): 列出当前账户的批处理任务。
+- [获取批处理任务详情](https://platform.kimi.com/docs/api/batch-retrieve.md): 获取指定批处理任务的详情与进度。
+- [取消批处理任务](https://platform.kimi.com/docs/api/batch-cancel.md): 取消一个进行中的批处理任务。
+- [列出智能体](https://platform.kimi.com/docs/api-reference/智能体/列出智能体.md): 返回调用方的智能体，默认最新在前，除非 `order` 为 `created_at`。已归档的智能体不会出现在列表中。
+- [创建智能体](https://platform.kimi.com/docs/api-reference/智能体/创建智能体.md): 创建智能体及其首个不可变版本（`"1"`）。
+- [获取智能体](https://platform.kimi.com/docs/api-reference/智能体/获取智能体.md): 返回单个智能体及其最新版本。已归档的智能体仍可读取。
+- [更新智能体](https://platform.kimi.com/docs/api-reference/智能体/更新智能体.md): 修改请求体中提供的字段，并创建一个新的不可变智能体版本。
+- [归档智能体](https://platform.kimi.com/docs/api-reference/智能体/归档智能体.md): 归档智能体。已归档的智能体仍可读取，但不能更新，也不能用于开启新会话。已有会话不受影响。
+- [列出智能体版本](https://platform.kimi.com/docs/api-reference/智能体/列出智能体版本.md): 返回智能体的不可变版本，最新在前。每一项都是该版本捕获的完整配置。
+- [列出产物](https://platform.kimi.com/docs/api-reference/产物/列出产物.md): 列出调用方可见的产物，最近交付的在前。每个条目为该产物的最新版本。用 `session_id` 筛选单个会话的产物。
+- [获取产物](https://platform.kimi.com/docs/api-reference/产物/获取产物.md): 返回产物指定版本的元数据。未指定 `version` 时返回最新版本，指定时返回该确切版本。要下载同一版本的内容，请将响应中的 `version` 传给 `/content`；该接口省略版本时会重新选择最新版本。
+- [删除产物](https://platform.kimi.com/docs/api-reference/产物/删除产物.md): 永久删除一个产物及其全部版本。已上报该产物的事件不会撤回。
+- [下载产物内容](https://platform.kimi.com/docs/api-reference/产物/下载产物内容.md): 下载产物内容。未指定 `version` 时下载最新版本。
+- [列出产物版本](https://platform.kimi.com/docs/api-reference/产物/列出产物版本.md): 按从新到旧的顺序列出产物版本。每项包含该版本的元数据。将条目的 `version` 传给 `/content` 可下载对应版本的内容。
+- [列出环境](https://platform.kimi.com/docs/api-reference/环境/列出环境.md): 返回调用方的环境，最新在前。除非 `include_archived` 为 true，否则不包含已归档的环境。
+- [创建环境](https://platform.kimi.com/docs/api-reference/环境/创建环境.md): 创建一个环境，将其配置冻结为不可变版本 `"1"`，并开始构建。
+- [获取环境](https://platform.kimi.com/docs/api-reference/环境/获取环境.md): 返回单个环境，包括其最新版本的构建状态。已归档的环境仍可读取。
+- [删除环境](https://platform.kimi.com/docs/api-reference/环境/删除环境.md): 永久删除一个已归档的环境及其全部版本。
+- [更新环境](https://platform.kimi.com/docs/api-reference/环境/更新环境.md): 仅修改请求体中出现的字段。`null` 值会被拒绝（400 `invalid_parameter_error`），传入空对象或空数组可清空对应集合。
+- [归档环境](https://platform.kimi.com/docs/api-reference/环境/归档环境.md): 归档一个环境。已归档的环境拒绝更新，也不能承载新会话。现有会话不受影响。
+- [列出工作项](https://platform.kimi.com/docs/api-reference/工作队列/列出工作项.md): 按最新在前列出环境中的工作项。终态项作为审计记录保留，除非用 `status` 筛选，否则一并返回。
+- [轮询认领工作项](https://platform.kimi.com/docs/api-reference/工作队列/轮询认领工作项.md): 为调用方认领环境中最早且与 worker 版本兼容的待处理工作项。认领后该项进入租约状态：用确认请求确认收到、用心跳续租，并通过停止请求释放；这些请求都须携带轮询响应中的 `generation`。`block_ms` 大于零时，调用会长轮询，直到有工作到达或等待预算耗尽（届时返回空响应）。每次成功轮询都会认领一个工作项，因此不要对成功的请求做幂等重试。
+- [获取工作队列统计](https://platform.kimi.com/docs/api-reference/工作队列/获取工作队列统计.md): 返回该环境的队列统计（按活跃行实时计算）：`depth` 为待认领行数，`claimed` 为租约中行数，`workers` 为持有租约的不同 worker 数，`oldest_queued_at` 为最老待认领行的入队时间（无待认领行时缺省）。
+- [获取工作项](https://platform.kimi.com/docs/api-reference/工作队列/获取工作项.md): 按 ID 返回一个工作项。任意生命周期状态的项均可返回，包括保留作审计记录的终态项。路径环境与工作项所属环境不符时返回 404：该项对其他环境的调用方不可见，响应不携带其租约状态。
+- [确认收到已投递的工作项](https://platform.kimi.com/docs/api-reference/工作队列/确认收到已投递的工作项.md): 确认收到已投递的工作项，并将其状态从 `queued` 改为 `starting`。调用会记录 `acknowledged_at`。如果 worker 未在固定的 5000ms 确认窗口内完成确认，后台任务会将该项退回队列。收到工作项后应立即确认，再启动较慢的执行器。代次过期时返回 412 `failed_precondition_error`。如果路径中的环境与工作项所属环境不同，则返回 404，且响应不包含租约状态。
+- [为已认领的工作项续租](https://platform.kimi.com/docs/api-reference/工作队列/为已认领的工作项续租.md): 为调用方已认领的工作项续租。`id`、`worker_id` 和 `generation` 必须与该项的当前状态一致。代次过期表示该项已被回收，也可能已由其他 worker 重新认领。此时调用返回 412 `failed_precondition_error`，并附带当前代次；请重新轮询以同步状态。如果路径中的环境与工作项所属环境不同，调用返回 404。其他环境下的调用方无法查看该项，响应也不会包含租约状态。
+- [停止或完成工作项](https://platform.kimi.com/docs/api-reference/工作队列/停止或完成工作项.md): 不传 `final_status` 时请求优雅停止：工作项进入 `stopping`，worker 在下次心跳中收到该状态，取消正在执行的工具，在续租期间完成结果回写，再提交 `final_status: completed`。确认时若会话仍忙碌则取消会话，并将工作项释放为 `completed`。
+- [列出文件](https://platform.kimi.com/docs/api-reference/文件/列出文件.md): 列出已上传的文件。不带 `kimi-api-version` 请求头的请求列出整个组织的文件列表；`2026-09-01-beta` 请求列出项目下的文件。不带 `page_size` 时返回完整列表。通过 `POST /v1/sessions/{id}/resources` 将文件挂载到会话。
+- [上传文件](https://platform.kimi.com/docs/api-reference/文件/上传文件.md): 以 multipart 表单数据上传一个文件，并返回其文件记录。
+- [获取文件](https://platform.kimi.com/docs/api-reference/文件/获取文件.md): 返回已上传文件的元数据和当前处理状态。请求 `/content` 前先检查 `purpose` 和 `extract_status`；当 `purpose` 为 `image` 或 `video` 时，无法通过该端点读取内容。
+- [删除文件](https://platform.kimi.com/docs/api-reference/文件/删除文件.md): 删除一个文件，并释放其名称供后续上传使用。`batch` 文件只能由上传它的用户删除，否则返回 403。
+- [获取文件内容](https://platform.kimi.com/docs/api-reference/文件/获取文件内容.md): 返回文件按其处理用途可用的内容。
+- [列出记忆库](https://platform.kimi.com/docs/api-reference/记忆库/列出记忆库.md): 返回调用方的记忆库，最新在前。除非 `include_archived` 为 true，否则不包含已归档的记忆库。
+- [创建记忆库](https://platform.kimi.com/docs/api-reference/记忆库/创建记忆库.md): 创建项目作用域的记忆库。
+- [获取记忆库](https://platform.kimi.com/docs/api-reference/记忆库/获取记忆库.md): 返回记忆库的元数据和归档状态。通过该记忆库的 `/memories` 接口浏览其中的文件。已归档的记忆库仍可读取。
+- [删除记忆库](https://platform.kimi.com/docs/api-reference/记忆库/删除记忆库.md): 永久删除已归档的记忆库及其全部文件和版本历史。
+- [更新记忆库](https://platform.kimi.com/docs/api-reference/记忆库/更新记忆库.md): 重命名记忆库或修改其描述。请求体中未出现的字段保持当前值。
+- [归档记忆库](https://platform.kimi.com/docs/api-reference/记忆库/归档记忆库.md): 归档一个记忆库。归档不可撤销。
+- [列出记忆](https://platform.kimi.com/docs/api-reference/记忆库/列出记忆.md): 返回记忆库当前的文件，最新在前，不含文件内容。已删除的文件不在其中。已归档的记忆库仍可读取。
+- [创建记忆](https://platform.kimi.com/docs/api-reference/记忆库/创建记忆.md): 在记忆库中创建一个文件，并记录为第一个版本。
+- [获取记忆](https://platform.kimi.com/docs/api-reference/记忆库/获取记忆.md): 返回单个文件的元数据和当前的 base64 编码内容。已删除的文件返回 404。已归档的记忆库仍可读取。
+- [删除记忆](https://platform.kimi.com/docs/api-reference/记忆库/删除记忆.md): 删除文件并记录一个 `deleted` 版本。文件的版本历史仍可读取。对已删除的文件再次删除返回 404。
+- [更新记忆](https://platform.kimi.com/docs/api-reference/记忆库/更新记忆.md): 修改文件的路径、内容或两者，并把更改记录为新版本。
+- [列出记忆版本](https://platform.kimi.com/docs/api-reference/记忆库/列出记忆版本.md): 返回文件的版本历史，仅含元数据。默认最旧在前，`order` 为 `desc` 时最新在前。已删除文件的版本仍可列出。
+- [获取记忆版本内容](https://platform.kimi.com/docs/api-reference/记忆库/获取记忆版本内容.md): 返回单个版本的元数据及其历史内容的 base64 编码。`deleted` 版本以及已删除正文的版本不返回内容。
+- [删除记忆版本正文](https://platform.kimi.com/docs/api-reference/记忆库/删除记忆版本正文.md): 永久删除一个历史版本的正文，仅保留其元数据。已删除的正文无法恢复。
+- [获取 Dreams 策略](https://platform.kimi.com/docs/api-reference/记忆库/获取-dreams-策略.md): 返回单个记忆库的 Dreams 策略。
+- [更新 Dreams 策略](https://platform.kimi.com/docs/api-reference/记忆库/更新-dreams-策略.md): 整体替换单个记忆库的 Dreams 策略。
+- [列出插件](https://platform.kimi.com/docs/api-reference/插件/列出插件.md): 返回可用于智能体配置的已上架插件，按 ID 升序排列。`query` 对名称、描述和关键词做大小写不敏感匹配。
+- [创建插件](https://platform.kimi.com/docs/api-reference/插件/创建插件.md): 通过 `.zip` 插件包上传发布一个项目自有的插件及其第一个版本。
+- [校验插件包](https://platform.kimi.com/docs/api-reference/插件/校验插件包.md): 校验一个插件包并返回全部结论，不产生任何副作用。
+- [获取插件](https://platform.kimi.com/docs/api-reference/插件/获取插件.md): 返回单个已上架插件，包括其捆绑的 MCP 服务器与技能。未上架的插件返回 404。
+- [归档插件](https://platform.kimi.com/docs/api-reference/插件/归档插件.md): 归档一个项目自有的插件。
+- [列出插件版本](https://platform.kimi.com/docs/api-reference/插件/列出插件版本.md): 返回该插件已发布的版本，语义版本最新的在前。已归档插件的版本不再可读。
+- [创建插件版本](https://platform.kimi.com/docs/api-reference/插件/创建插件版本.md): 通过 `.zip` 插件包上传为项目自有插件发布一个新的不可变版本。
+- [获取插件版本内容](https://platform.kimi.com/docs/api-reference/插件/获取插件版本内容.md): 下载项目自有插件指定确切发布版本的插件包归档。响应始终为 `application/zip`，字节与提交时的归档一致。`official` 插件不提供插件包下载，返回 400 `failed_precondition_error`。已归档的插件返回 404。
+- [列出会话](https://platform.kimi.com/docs/api-reference/会话/列出会话.md): 返回调用方的会话，最近更新的排在最前，除非 `order` 另有指定。列表项省略 `resources` 绑定。请使用 `GET /v1/sessions/{id}` 获取。
+- [创建会话](https://platform.kimi.com/docs/api-reference/会话/创建会话.md): 创建运行选定智能体版本的会话，初始状态为 `idle`。
+- [获取会话](https://platform.kimi.com/docs/api-reference/会话/获取会话.md): 返回单个会话，包含其资源绑定和协调者的智能体快照（含系统提示词）。
+- [删除会话](https://platform.kimi.com/docs/api-reference/会话/删除会话.md): 永久删除一个已归档的会话及其资源绑定。
+- [更新会话](https://platform.kimi.com/docs/api-reference/会话/更新会话.md): 修改会话的标题或智能体覆盖配置。仅 `title` 与 `agent_overrides` 可修改，请求体中未出现的字段保持原值。
+- [归档会话](https://platform.kimi.com/docs/api-reference/会话/归档会话.md): 归档会话：将其终止并取消其线程。运行中的会话无法归档（400 `failed_precondition_error`），正在停止的会话返回 409 `conflict_error`。先发送 `user.interrupt` 事件，等待会话空闲后再归档。已归档的会话拒绝更新和新事件，但仍可读取。
+- [继续会话](https://platform.kimi.com/docs/api-reference/会话/继续会话.md): 恢复当前空闲且已中断的会话，不需要请求体。正在停止或已终止的会话返回 409 `conflict_error`。未中断的会话保持不变。延迟或重试的请求可能恢复后来的一次停止。等待返回的控制版本上 `continue_pending` 变为 false；更新的控制版本会取代本次请求。保留已有排队输入，本操作不添加消息。恢复自托管会话时，若 worker 租约已释放，则会重新将工作项加入队列。
+- [列出会话事件](https://platform.kimi.com/docs/api-reference/会话/列出会话事件.md): 分页返回协调者线程的会话事件历史，按时间从早到晚排列。`agent.delta` 仅通过实时流发送，不会出现在历史中。
+- [向会话发送事件](https://platform.kimi.com/docs/api-reference/会话/向会话发送事件.md): 接收用户事件作为会话输入，返回 202。接受不代表已消费：待处理输入出现在「列出待处理事件」接口中，此时尚未作为 `user.message` 出现在事件历史中。
+- [列出待处理输入事件](https://platform.kimi.com/docs/api-reference/会话/列出待处理输入事件.md): 按时间从早到晚列出会话已接收、尚未送入执行轮次的输入事件。可在投递前通过此接口检查或撤回排队输入；投递后，事件会从列表中移除。列表不分页。
+- [撤回待处理事件](https://platform.kimi.com/docs/api-reference/会话/撤回待处理事件.md): 在投递前移除一个排队中的输入事件。`event_id` 已投递、已撤回或从未排队时，返回 400。
+- [流式获取会话事件（SSE）](https://platform.kimi.com/docs/api-reference/会话/流式获取会话事件（sse）.md): 通过 Server-Sent Events 打开会话的实时事件流。
+- [列出会话文件系统中的文件](https://platform.kimi.com/docs/api-reference/会话/列出会话文件系统中的文件.md): 列出会话文件系统中一个目录的直接子项：目录在前，随后文件按名称排序。列表不递归。
+- [下载会话文件系统中的文件](https://platform.kimi.com/docs/api-reference/会话/下载会话文件系统中的文件.md): 下载会话文件系统中的一个文件。`path` 为必填，取列表结果中的路径。
+- [列出会话资源](https://platform.kimi.com/docs/api-reference/会话/列出会话资源.md): 返回绑定到会话的资源，每项都带有服务端分配的绑定 `id`。
+- [添加会话资源](https://platform.kimi.com/docs/api-reference/会话/添加会话资源.md): 将一个已上传的文件绑定到会话，并返回该绑定。
+- [获取会话资源](https://platform.kimi.com/docs/api-reference/会话/获取会话资源.md): 返回一个由会话分配的 `resource_id` 标识的资源绑定。使用资源列表或添加资源响应中的 ID；它与底层文件、凭据库或记忆库的 ID 不同。
+- [移除会话资源](https://platform.kimi.com/docs/api-reference/会话/移除会话资源.md): 从会话中移除一个资源绑定。对于文件，工作区中的链接会一并移除。
+- [列出会话线程](https://platform.kimi.com/docs/api-reference/会话/列出会话线程.md): 返回会话的线程：协调者在前，随后按创建顺序列出子线程，每个线程都带有固定的智能体快照。
+- [获取会话线程](https://platform.kimi.com/docs/api-reference/会话/获取会话线程.md): 返回线程的状态、父子关系和固定的智能体版本快照。使用会话事件流可查看全部线程的活动；使用该线程的事件接口可查看其历史和实时活动。
+- [归档会话线程](https://platform.kimi.com/docs/api-reference/会话/归档会话线程.md): 终止子线程并取消其当前执行，会话正在停止时也允许操作。对协调者返回 400 `failed_precondition_error`，应改为归档会话。
+- [列出线程事件](https://platform.kimi.com/docs/api-reference/会话/列出线程事件.md): 分页返回单个线程的事件历史，默认最旧的在前。会话级接口返回协调者线程的历史。`order` 为 `desc` 或 `processed_at_desc` 时最新在前。
+- [流式获取线程事件（SSE）](https://platform.kimi.com/docs/api-reference/会话/流式获取线程事件（sse）.md): 通过 Server-Sent Events 订阅指定线程的实时事件流，其中只包含该线程产生的事件。通过该线程的 `/events` 接口读取已保存的历史事件。帧格式、增量投递和恢复游标行为与会话事件流相同。
+- [列出技能](https://platform.kimi.com/docs/api-reference/技能/列出技能.md): 返回调用方项目的技能与已启用的官方技能，按创建时间升序排列。已归档的技能不会列出。
+- [创建技能](https://platform.kimi.com/docs/api-reference/技能/创建技能.md): 通过 `.zip` 或 `.skill` 包上传创建项目拥有的技能及其第一个不可变版本。
+- [获取技能](https://platform.kimi.com/docs/api-reference/技能/获取技能.md): 返回单个技能。已归档的技能返回 404。
+- [删除技能](https://platform.kimi.com/docs/api-reference/技能/删除技能.md): 归档项目拥有的技能。此操作等同于 `POST /v1/skills/{id}/archive`。
+- [归档技能](https://platform.kimi.com/docs/api-reference/技能/归档技能.md): 归档一个项目拥有的技能。`DELETE /v1/skills/{id}` 是该操作的别名。
+- [列出技能版本](https://platform.kimi.com/docs/api-reference/技能/列出技能版本.md): 返回技能的不可变版本，最新在前。已归档技能的版本仍可列出。
+- [获取技能版本内容](https://platform.kimi.com/docs/api-reference/技能/获取技能版本内容.md): 下载指定确切版本的技能（`version` 必须是数字版本号，不能是 `latest`）。默认或使用 `format=markdown` 时，响应为 `text/markdown` 格式的原始 `SKILL.md` 指令。使用 `format=archive` 时，响应为 `application/zip` 格式的完整技能包。未知 `format` 值返回 400 `invalid_parameter_error`。目录凭证读取已归档技能时返回 404。Session work token 可通过 `format=archive` 下载仍属于其 Session 生效集合的已归档精确版本，但不能…
+- [列出触发器](https://platform.kimi.com/docs/api-reference/触发器/列出触发器.md): 返回调用方可见的触发器，最近更新的排在最前。不设置 `status` 时不包含已归档的触发器。`policy_type` 按策略类型筛选，`agent_id` 按所属智能体筛选。
+- [创建触发器](https://platform.kimi.com/docs/api-reference/触发器/创建触发器.md): 创建一个处于活跃状态的触发器，为智能体启动会话。
+- [获取触发器](https://platform.kimi.com/docs/api-reference/触发器/获取触发器.md): 返回单个触发器。cron 策略处于活跃状态时包含即将到来的运行时间。
+- [更新触发器](https://platform.kimi.com/docs/api-reference/触发器/更新触发器.md): 仅修改请求体中出现的字段。传入空对象或空数组可清空集合，`null` 值会被拒绝（400 `invalid_parameter_error`）。状态变更通过暂停、恢复与归档操作进行。
+- [归档触发器](https://platform.kimi.com/docs/api-reference/触发器/归档触发器.md): 永久归档触发器：归档后不再触发，`reuse_session` 绑定被释放，运行记录保留。
+- [暂停触发器](https://platform.kimi.com/docs/api-reference/触发器/暂停触发器.md): 停止计划运行。暂停期间触发器不参与调度，原本会触发的时刻不产生运行记录。进行中的运行不受影响，仍可手动运行。暂停已暂停的触发器为空操作。平台管理的触发器（`origin_type` 已设置）与已归档的触发器会被拒绝，返回 400 `failed_precondition_error`。
+- [运行触发器](https://platform.kimi.com/docs/api-reference/触发器/运行触发器.md): 立即运行一次触发器，即使它已暂停也会执行。操作同步完成，并返回终态运行记录（`completed`、`failed` 或 `skipped`）。
+- [列出触发器运行记录](https://platform.kimi.com/docs/api-reference/触发器/列出触发器运行记录.md): 返回一个触发器的运行记录，最新在前。用 `has_error` 可只筛出失败的运行。
+- [获取触发器运行记录](https://platform.kimi.com/docs/api-reference/触发器/获取触发器运行记录.md): 返回运行状态、已分配的会话（如有）以及失败或跳过原因。先通过运行列表查找近期记录，再用此接口读取指定运行。运行不属于该触发器时返回 404。
+- [恢复触发器](https://platform.kimi.com/docs/api-reference/触发器/恢复触发器.md): 恢复已暂停触发器的计划运行。调度从当前时刻重新开始，暂停期间错过的运行不会补跑。恢复活跃触发器为空操作。平台管理（已设置 `origin_type`）或已归档的触发器会被拒绝，并返回 400 `failed_precondition_error`。
+- [列出凭据库](https://platform.kimi.com/docs/api-reference/凭据库/列出凭据库.md): 返回调用方可见的凭据库，最近创建的排在最前。除非 `include_archived` 为 true，否则不包含已归档的凭据库。
+- [创建凭据库](https://platform.kimi.com/docs/api-reference/凭据库/创建凭据库.md): 创建一个凭据库，用于将凭据分组并绑定到会话。
+- [检查凭据覆盖情况](https://platform.kimi.com/docs/api-reference/凭据库/检查凭据覆盖情况.md): 按请求顺序，报告每个 MCP 服务器 URL 在哪些凭据库中有活跃凭据。
+- [获取凭据库](https://platform.kimi.com/docs/api-reference/凭据库/获取凭据库.md): 返回凭据库的非敏感元数据和归档状态。通过 `/credentials` 接口查看其中的凭据记录；读取凭据时也不会返回秘密值。
+- [删除凭据库](https://platform.kimi.com/docs/api-reference/凭据库/删除凭据库.md): 永久删除一个已归档的凭据库及其中的全部凭据。
+- [更新凭据库](https://platform.kimi.com/docs/api-reference/凭据库/更新凭据库.md): 修改凭据库的显示名称或元数据。请求体中未出现的字段保持当前值。
+- [归档凭据库](https://platform.kimi.com/docs/api-reference/凭据库/归档凭据库.md): 归档凭据库及其中的所有活跃凭据，并清除凭据的秘密值。归档后，会话无法再使用这些凭据。
+- [列出凭据](https://platform.kimi.com/docs/api-reference/凭据库/列出凭据.md): 返回凭据库中的凭据，最近创建的排在最前，且不返回秘密值。除非 `include_archived` 为 true，否则不包含已归档的凭据。
+- [创建凭据](https://platform.kimi.com/docs/api-reference/凭据库/创建凭据.md): 在凭据库中存储一条凭据。秘密值为只写：仅在请求中接受，静态加密存储，且不会出现在任何响应中。
+- [批量创建凭据](https://platform.kimi.com/docs/api-reference/凭据库/批量创建凭据.md): 以原子方式创建 1–20 条凭据：任一条目校验失败则全部不创建。
+- [获取凭据](https://platform.kimi.com/docs/api-reference/凭据库/获取凭据.md): 返回一条凭据的非敏感配置。秘密值不返回。已归档的凭据仍可读取。
+- [删除凭据](https://platform.kimi.com/docs/api-reference/凭据库/删除凭据.md): 永久删除一条已归档的凭据。凭据必须先归档（否则返回 400 `failed_precondition_error`）。需要保留记录时请使用归档。
+- [更新凭据](https://platform.kimi.com/docs/api-reference/凭据库/更新凭据.md): 重命名凭据或轮换秘密值。
+- [归档凭据](https://platform.kimi.com/docs/api-reference/凭据库/归档凭据.md): 归档凭据，清除其秘密值并释放其唯一键，之后可创建替代凭据。已归档的凭据不再对会话可用，但仍可读取。
+- [发起 MCP OAuth 授权](https://platform.kimi.com/docs/api-reference/凭据库/发起-mcp-oauth-授权.md): 为一个 MCP 服务器发起 OAuth 授权流程，并返回需在浏览器中打开的 URL。完成授权后，会在凭据库中创建一条 `mcp_oauth` 凭据。
+- [获取 OAuth 会话](https://platform.kimi.com/docs/api-reference/凭据库/获取-oauth-会话.md): 返回 OAuth 授权流程的当前状态：进行中为 `pending`。成功为 `authorized`，并携带已创建的 `credential_id`。失败为 `failed`，并携带人类可读的 `error`。未知或已过期的 OAuth 会话返回 404。
+- [列出 Webhook](https://platform.kimi.com/docs/api-reference/webhook-通知/列出-webhook.md): 列出当前项目的 Webhook，包含已禁用的 Webhook，按创建时间从新到旧排序。
+- [创建 Webhook](https://platform.kimi.com/docs/api-reference/webhook-通知/创建-webhook.md): 创建一个处于禁用状态的 Webhook，并返回签名密钥。保存密钥并配置接收端后，再启用 Webhook。每个项目最多有 32 个 Webhook，包含已禁用的 Webhook；超出上限返回 400 `failed_precondition_error`。多个 Webhook 可以使用同一地址。
+- [查询 Webhook](https://platform.kimi.com/docs/api-reference/webhook-通知/查询-webhook.md): 返回 Webhook 的目标地址、订阅事件类型和启用状态；处于禁用状态时还会包含 `disabled_reason`。签名密钥仅在创建 Webhook 或轮换密钥时返回。
+- [删除 Webhook](https://platform.kimi.com/docs/api-reference/webhook-通知/删除-webhook.md): 永久删除 Webhook，停止向其发送新的业务事件。已有事件继续使用原地址和签名密钥发送和重试。
+- [更新 Webhook](https://platform.kimi.com/docs/api-reference/webhook-通知/更新-webhook.md): 更新指定配置字段，对后续事件生效。已有事件继续使用原地址和签名密钥。修改地址不改变 Webhook 的启用状态。启用 Webhook 会清除 `disabled_reason`。空请求体返回 400 `invalid_request_error`。
+- [轮换 Webhook 签名密钥](https://platform.kimi.com/docs/api-reference/webhook-通知/轮换-webhook-签名密钥.md): 替换签名密钥并返回新值。已有事件继续使用旧密钥，接收端应同时接受新旧密钥，直到这些事件发送结束。
+- [发送 webhook 事件](https://platform.kimi.com/docs/api-reference/webhook-通知/发送-webhook-事件.md): 向配置的 HTTPS 地址发送事件通知。解析消息体前，请按照 [Standard Webhooks 规范](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md)对原始字节验证 HMAC-SHA256 签名。时间戳与当前时间的偏差应在五分钟以内，并按事件 ID 去重。返回 2xx 响应表示已接收。
+- [Admin API 概述](https://platform.kimi.com/docs/admin-api/overview.md): 通过接口管理组织成员、邀请和项目，查询、改名和吊销推理 API 密钥，并查询账单、用量与审计日志。
+- [查询日账单](https://platform.kimi.com/docs/admin-api/billing-daily-bills.md): 按自然日查询组织日账单，支持项目、API key 过滤和游标分页；模型费用明细见 `model_details`。
+- [查询产品账单](https://platform.kimi.com/docs/admin-api/billing-product-bills.md): 产品维度账单（按模型/业务类型聚合的费用），游标分页（`has_more`/`next`）。金额为毫分；T 日数据于 T+1 日 07:00（UTC+8）起可查。
+- [查询请求明细](https://platform.kimi.com/docs/admin-api/billing-request-details.md): 按组织 + 时间窗查询逐笔请求明细（T-1 就绪：当日数据次日早 7:00 CST 起可查），游标分页。金额为毫分；支持 project_id/key 过滤。
+- [查询中断请求](https://platform.kimi.com/docs/admin-api/billing-interrupted-requests.md): 客户端中断请求的增量明细（`finish_reason = 'client_disconnected'`），按摄入时间正序、近实时可查，适合增量轮询（无 `data_not_ready` 门）。
+- [查询账户余额](https://platform.kimi.com/docs/admin-api/billing-account.md): 查询账户余额
+- [查询审计日志](https://platform.kimi.com/docs/admin-api/audit-logs.md): 查询组织内的审计事件（控制台管理操作、登录事件与 Admin API 操作），按事件时间倒序返回，游标分页。
+- [查询用量聚合](https://platform.kimi.com/docs/admin-api/usage.md): 查询用量聚合
+- [查询组织信息](https://platform.kimi.com/docs/admin-api/organization.md): 查询组织信息
+- [列出成员](https://platform.kimi.com/docs/admin-api/members.md): 查询成员列表
+- [获取成员](https://platform.kimi.com/docs/admin-api/member.md): 查询单个成员
+- [修改成员角色](https://platform.kimi.com/docs/admin-api/member-update-role.md): 修改成员角色。将管理员降级为成员时，组织内至少需保留另一名管理员，否则返回 `400 last_admin_protected`。
+- [移除成员](https://platform.kimi.com/docs/admin-api/member-remove.md): 将成员移出组织。组织创建者不可被移除；移除管理员时，组织内至少需保留另一名管理员，否则返回 `400 last_admin_protected`。重复移除返回 `404 member_not_found`。
+- [列出邀请](https://platform.kimi.com/docs/admin-api/invites.md): 查询邀请列表
+- [获取邀请](https://platform.kimi.com/docs/admin-api/invite.md): 查询单个邀请
+- [创建邀请](https://platform.kimi.com/docs/admin-api/invite-create.md): 创建邀请。key 持有者必须是组织管理员；邀请人记录为 key 持有者。响应中的被邀请人联系方式已脱敏，与列表端点口径一致。
+- [列出项目](https://platform.kimi.com/docs/admin-api/projects.md): 查询项目列表
+- [获取项目](https://platform.kimi.com/docs/admin-api/project.md): 查询单个项目
+- [创建项目](https://platform.kimi.com/docs/admin-api/project-create.md): 创建项目。名称限 1-20 个非空白字符，描述最多 50 个字符。
+- [更新项目](https://platform.kimi.com/docs/admin-api/project-update.md): 更新项目名称和/或描述；至少提供一个字段。
+- [归档项目](https://platform.kimi.com/docs/admin-api/project-archive.md): 归档项目。归档是幂等操作：重复归档已归档的项目会成功并返回当前状态，不刷新 `archived_at`，也不重复产生审计事件。
+- [列出项目成员](https://platform.kimi.com/docs/admin-api/project-members.md): 查询项目成员列表
+- [添加项目成员](https://platform.kimi.com/docs/admin-api/project-member-add.md): 将组织成员加入项目（upsert）：成员不存在则添加，已存在则更新其项目内角色；重复同一请求不会创建重复成员。`uid` 必须已是组织成员。
+- [修改项目成员角色](https://platform.kimi.com/docs/admin-api/project-member-update-role.md): 修改项目成员角色。
+- [移除项目成员](https://platform.kimi.com/docs/admin-api/project-member-remove.md): 将成员移出项目。重复移除返回 `404 member_not_found`。
+- [列出项目推理 API 密钥](https://platform.kimi.com/docs/admin-api/project-api-keys.md): 查询项目推理 API 密钥 列表（仅元数据，不返回 secret）
+- [获取推理 API 密钥 元数据](https://platform.kimi.com/docs/admin-api/api-key.md): 查询单个推理 API 密钥
+- [推理 API 密钥 改名](https://platform.kimi.com/docs/admin-api/api-key-rename.md): 重命名推理 API 密钥。key 必须属于该项目与当前认证组织。名称限 1-30 个 UTF-8 字符。响应不返回 secret。
+- [吊销推理 API 密钥](https://platform.kimi.com/docs/admin-api/api-key-revoke.md): 吊销（软删除）推理 API 密钥。吊销可能因缓存延迟生效，并非即时。重复吊销返回 `404 key_not_found`。
+- [查询组织速率限制](https://platform.kimi.com/docs/admin-api/rate-limits.md): 查询组织速率限制
+- [查询项目模型限速列表](https://platform.kimi.com/docs/admin-api/project-model-limits.md): 返回指定项目已配置的全部模型限速。未配置的模型不会出现在列表中。
+- [创建项目模型限速](https://platform.kimi.com/docs/admin-api/project-model-limit-create.md): 为指定项目和模型创建 TPM、ITPM、RPM 与并发限制。
+- [查询单个项目模型限速](https://platform.kimi.com/docs/admin-api/project-model-limit.md): 查询指定项目×模型的当前配置；未配置时返回 404。
+- [更新项目模型限速](https://platform.kimi.com/docs/admin-api/project-model-limit-update.md): 部分更新指定项目×模型配置。
+- [删除项目模型限速](https://platform.kimi.com/docs/admin-api/project-model-limit-delete.md): 删除指定项目×模型配置。
+- [查询项目支出限额](https://platform.kimi.com/docs/admin-api/project-spend-limits.md): 项目日/月/累计支出限额，单位毫分。
+- [更新项目支出限额](https://platform.kimi.com/docs/admin-api/project-spend-limits-update.md): 更新项目支出限额（单位毫分）。每个字段三种语义：不传表示保持当前值；传 `null` 表示清除限额（不限）；传数值表示设置新限额。
+- [模型推理价格说明](https://platform.kimi.com/docs/pricing/chat.md): 了解 Kimi 模型推理的 token 计费单位、输入输出计费方式、缓存优惠和各模型价格入口。
+- [批量推理定价](https://platform.kimi.com/docs/pricing/batch.md): 查看 Kimi BatchJob 批量推理的输入、输出和缓存命中 token 价格及计费说明。
+- [联网搜索定价](https://platform.kimi.com/docs/pricing/websearch.md): 查看 Kimi 联网搜索与网页抓取工具的调用价格、计费单位和使用说明。
+- [托管智能体定价](https://platform.kimi.com/docs/pricing/hosted-agents.md): 查看 Kimi 托管智能体（Hosted Agents）的沙箱、模型推理和插件定价。
+- [充值与限速](https://platform.kimi.com/docs/pricing/limits.md): 查看 Kimi 开放平台的充值要求、账户等级与 RPM、TPM、TPD 限速，以及提升额度的方式。
+- [加入开发者反馈社群！](https://platform.kimi.com/docs/api/join-the-community.md): 加入 Kimi 开发者反馈群，与开发者交流、反馈问题并分享 Build with Kimi 项目。
+- [账号与财务](https://platform.kimi.com/docs/guide/account-and-payments.md): 查看 Kimi 开放平台的充值、余额、赠送金、发票、账单和企业实名认证等账号与财务问题。
+- [问题排查](https://platform.kimi.com/docs/guide/troubleshooting.md): 排查 Kimi API 账号、计费、认证、模型参数、输出长度、限速和网络连接等常见问题。
+- [如何解决重复调用问题](https://platform.kimi.com/docs/guide/tool-call-repeat.md): 排查 tool_calls 消息布局，并在业务侧检测重复工具调用，通过系统提示词提醒模型停止对同一工具的重复调用。
+- [主要概念](https://platform.kimi.com/docs/introduction.md): 了解 Kimi API 的模型、Prompt、Token、上下文长度、流式输出、工具调用和多模态等基础概念。
+- [与 Kimi 其他产品对比](https://platform.kimi.com/docs/guide/product-plans.md): Kimi API 开放平台是按量计费模式、无订阅制方案，与 Kimi 会员、Kimi Code 等产品不同，请注意区分。
+- [什么是零数据保留（ZDR）？](https://platform.kimi.com/docs/guide/zero-data-retention.md): 了解 Kimi 开放平台面向企业客户提供的零数据保留（ZDR）模式。
+- [Kimi 官方合作伙伴](https://platform.kimi.com/docs/guide/official-partners.md): 查看官方合作伙伴列表（更新日期：2026 年 12 月 11 日）
+- [压缩对话历史](https://platform.kimi.com/docs/guide/compact-conversation-history.md): 在客户端将较早的对话轮次总结为摘要，保留最近完整轮次，减少后续请求的上下文长度。
+- [清理旧工具结果](https://platform.kimi.com/docs/guide/clear-old-tool-results.md): 用占位文本替换消息历史中的旧工具结果，减少后续请求的输入 token 数；需要时可按记录编号回查原文。
+- [将旗舰模型作为顾问工具](https://platform.kimi.com/docs/guide/use-advisor-tool.md): 在客户端将旗舰模型封装为顾问工具，供轻量模型在长程任务中按需提问，辅助解决复杂排错与方案决策。
+- [通过代码编排工具调用](https://platform.kimi.com/docs/guide/programmatic-tool-calling.md): 在客户端定义代码执行工具，让模型生成 Python 代码在隔离容器中批量调用函数并汇总结果，减少多轮工具调用的往返次数与上下文长度。
+- [基于 PDF 内容进行问答](https://platform.kimi.com/docs/guide/ask-questions-about-pdf-content.md): 使用 Kimi API 实现基于 PDF 内容的问答，附真实运行输出。
+- [AI 可读文档](https://platform.kimi.com/docs/guide/ai-readable-docs.md): 通过 llms.txt、llms-full.txt、OpenAPI Schema 和单页 Markdown，将 Kimi 开放平台文档提供给 AI 编程助手、企业机器人或 RAG 系统。
+- [Prompt 最佳实践](https://platform.kimi.com/docs/guide/prompt-best-practice.md): 通过清晰指令、示例、角色和输出约束编写更稳定、可控的 Kimi 系统提示与用户提示。
+- [基准测试最佳实践](https://platform.kimi.com/docs/guide/benchmark-best-practice.md): 使用流式请求、合理采样和重试策略，对 Kimi 模型进行可复现的基准评测。
+- [使用控制台进行批量推理](https://platform.kimi.com/docs/guide/use-batch-inference.md): 在 Kimi 开放平台控制台中创建、监控并下载批量推理任务结果，无需编写代码。
+- [用 Kimi K3 搭建 Agent](https://platform.kimi.com/docs/guide/use-kimi-k3-to-setup-agent.md): 以行业信息整理为例，组合 Kimi K3、官方联网搜索和自定义工具，构建可运行的 Agent。
+- [Muon 优化器的首次大规模训练实践](https://platform.kimi.com/docs/changelog/moonlight.md): 历史技术文章：了解 Moonlight 项目如何通过权重衰减和更新比例调整，将 Muon 优化器扩展到大模型训练。
+- [MoBA：面向长文本大模型的混合块注意力机制](https://platform.kimi.com/docs/changelog/moba.md): 历史技术文章：了解 MoBA 如何将专家混合思想应用于稀疏注意力，以提高长文本模型的训练与推理效率。
+- [Kimi 开放平台服务协议](https://platform.kimi.com/docs/agreement/modeluse.md): 了解 Kimi 开放平台的账号、API 使用、计费、数据与合规规则及双方权利义务。
+- [Kimi 开放平台隐私政策](https://platform.kimi.com/docs/agreement/userprivacy.md): 了解 Kimi 开放平台如何收集、使用、存储、共享和保护个人信息，以及用户的数据权利。
+- [Kimi 用户服务协议](https://platform.kimi.com/docs/agreement/userservice.md): 了解 Kimi 用户服务的账号管理、使用规范、知识产权、责任限制与争议解决条款。
+- [Kimi 开放平台充值协议](https://platform.kimi.com/docs/agreement/payment.md): 了解 Kimi 开放平台充值、余额使用、退款、发票与相关风险提示。
+- [平台新功能发布记录](https://platform.kimi.com/docs/changelog/index.md): 查看 Kimi 开放平台的历史功能发布、模型上线、产品优化与问题修复记录。
+
+## OpenAPI Specs
+
+- [openapi](/docs/admin-api/openapi.yaml)
+- [openapi](/docs/hosted-agents/openapi.yaml)
+- [openapi](/docs/openapi.json)
+
+## Optional
+
+- [开发工作台](https://platform.kimi.com/console/projects/playground)

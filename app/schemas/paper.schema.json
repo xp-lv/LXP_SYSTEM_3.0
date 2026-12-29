@@ -1,0 +1,138 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "paper/1",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "title",
+    "status",
+    "pdfStatus",
+    "source",
+    "createdAt",
+    "updatedAt"
+  ],
+  "properties": {
+    "schema": {
+      "const": "paper/1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^p_[A-Za-z0-9-]+$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "authors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "year": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "venue": {
+      "type": "string"
+    },
+    "doi": {
+      "type": "string"
+    },
+    "url": {
+      "type": "string"
+    },
+    "abstract": {
+      "type": "string"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "status": {
+      "enum": [
+        "unread",
+        "reading",
+        "read",
+        "skipped"
+      ]
+    },
+    "pdfStatus": {
+      "enum": [
+        "none",
+        "pending",
+        "ready",
+        "failed"
+      ]
+    },
+    "pdf": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "size",
+            "pages",
+            "addedAt"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$"
+            },
+            "size": {
+              "type": "number",
+              "minimum": 0
+            },
+            "pages": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "addedAt": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "source": {
+      "enum": [
+        "manual",
+        "doi",
+        "arxiv",
+        "zotero",
+        "upload"
+      ]
+    },
+    "sourceId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "createdAt": {
+      "type": "string"
+    },
+    "updatedAt": {
+      "type": "string"
+    },
+    "deletedAt": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

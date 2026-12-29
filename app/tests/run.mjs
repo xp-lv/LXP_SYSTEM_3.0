@@ -23,6 +23,7 @@ import {undo,redo,updateTask,updateTemp,addSubtask,bulkMakeup,
 import {merge3,docEqual} from '../src/sync-merge.js';
 import {data} from '../src/state.js';
 import {ribbonD,headD} from '../src/modules/decomposer.js';   /* 分解器连线的纯几何（锥形枝条 / 箭头三角） */
+import {collectDayLeaves} from '../src/day-assign.js';        /* 落日排期叶的收集（周页拖拽 / 右键分配到今日共用） */
 /* 钉死"今天"（模块 14 的 R129 守卫按真实时间判过期；套件不再随日历漂移）：
    2026-11-01（周日）——晚于所有"过去"夹具（10 月及更早），早于原语分配的全部目标（11-04 起）。 */
 setClock('2026-11-01');
@@ -3009,6 +3010,21 @@ t('orig 形状校验：月 / 周 / 日键合法才通过；入档字段进快照
   const sink={id:7,title:'k',leaf:true,hours:1,children:[],orig:{m:'2026-11',w:null,d:null,at:3}};
   eq(reviveNode(snapNode(sink)).orig,{m:'2026-11',w:null,d:null,at:3});
 });
+t('collectDayLeaves：只收未完成 / 有工时 / 未在目标日 / 算数的排期叶；探针包内的 Wood 跟随',()=>{
+  const dk='2026-12-07';
+  const suspended={id:9,title:'s',suspendedAt:1,children:[{id:10,title:'x',hours:2,children:[]}]};
+  suspended.children[0].parent=suspended;
+  const root={id:1,title:'r',children:[
+    {id:2,title:'a',hours:2,children:[]},
+    {id:3,title:'b',hours:0,children:[]},                 /* 无工时：落日前必须有工时 */
+    {id:4,title:'c',hours:2,progress:1,children:[]},      /* 已完成：R127 */
+    {id:5,title:'p',kind:'probe',hours:2,children:[{id:6,title:'w',hours:0,children:[]}]},
+    {id:7,title:'d',hours:2,assignD:dk,children:[]},      /* 已在目标日：不重复收 */
+    {id:8,title:'e',hours:2,abandoned:true,children:[]},  /* 放弃：不算数 */
+    suspended
+  ]};
+  eq(collectDayLeaves([root],dk).map(x=>x.id),[2,5,6]);
+});
 /* ── 跨树落日（2026-12-04）：撤销快照按「被改的树」拍 ──
    周页画的是全部活树。此前快照一律拍当前树：别的树的卡被当时「只认当前树」的守卫拦下，
    没有树守卫的原语则撤销回退不到它、还会白拍一份当前树。现在快照拍被改的那棵树，回放时原树原地还原、不切树。
@@ -3238,6 +3254,46 @@ console.log('[attachments-store] 附件库存储层（含 #6 清单故障态）'
 await (await import('./suite-attachments.mjs')).run(T);
 console.log('[server] 服务端 HTTP 级（createApp · 乐观锁 · 鉴权 · agent API）');
 await (await import('./suite-server.mjs')).run(T);
+console.log('[paper-library] 文献库存储层 + HTTP（路线 A）');
+await (await import('./suite-paper-library.mjs')).run(T);
+console.log('[paper-links-ui] 文献库切片 2 关系前端（纯函数 + DOM 桩）');
+await (await import('./suite-paper-links-ui.mjs')).run(T);
+console.log('[paper-links-queue] 切片 2 待存连线队列（T-95 / T-96 / D-43 缺陷回归）');
+await (await import('./suite-paper-links-queue.mjs')).run(T);
+console.log('[pdf-reader-rotation] 旋转页文本层与选区坐标（K-42 / T-92）');
+await (await import('./suite-pdf-reader-rotation.mjs')).run(T);
+console.log('[paper-canvas] 文献库切片 2 画布（纯函数 + DOM 桩）');
+await (await import('./suite-paper-canvas.mjs')).run(T);
+console.log('[paper-editor] 文献库切片 2 编辑器（纯函数 + DOM 桩）');
+await (await import('./suite-paper-editor.mjs')).run(T);
+console.log('[paper-live-channel] 切片 5 实时通道与阅读器页控制器（纯逻辑 + DOM 桩）');
+await (await import('./suite-paper-live-channel.mjs')).run(T);
+console.log('[paper-dual-window] 切片 5 双窗口集成与画布 canvas-remote（DOM 桩 + 服务端）');
+await (await import('./suite-paper-dual-window.mjs')).run(T);
+console.log('[paper-migration] 切片 4 Zotero 迁移（T-185..T-192）');
+await (await import('./suite-paper-migration.mjs')).run(T);
+console.log('[paper-reanchor-backup] 切片 4 重锚 / 批量导入导出 / 备份恢复 / purge / schema 迁移（T-193..T-214）');
+await (await import('./suite-paper-reanchor-backup.mjs')).run(T);
+console.log('[paper-context-sse] 切片 6 上下文槽 / 问题槽 / 页文本 / SSE（T-127..T-133、T-141..T-148、T-155）');
+await (await import('./suite-paper-context-sse.mjs')).run(T);
+console.log('[paper-mcp] 切片 6 MCP 工具 / 命令模板 / 安装器（T-134..T-140、T-149..T-154、T-156）');
+await (await import('./suite-paper-mcp.mjs')).run(T);
+console.log('[paper-metadata] 切片 3 外部元数据抓取 T-157..T-166、T-179、T-180、T-182');
+await (await import('./suite-paper-metadata.mjs')).run(T);
+console.log('[paper-search-export] 切片 3 搜索索引 / 单篇导出 / 权限 T-167..T-177、T-181、T-184');
+await (await import('./suite-paper-search-export.mjs')).run(T);
+console.log('[paper-slice7] 切片 7 阅读入口独立缩放与联通高亮 T-215..T-230');
+await (await import('./suite-paper-slice7.mjs')).run(T);
+console.log('[paper-slice8] 切片 8 多区域锚点与笔记规范排版 T-231..T-254');
+await (await import('./suite-paper-slice8.mjs')).run(T);
+console.log('[slice9-reader-quota] 切片 9 阅读器窗口复用、订阅额度面板与全连通轮廓（T-255..T-274）');
+await (await import('./suite-slice9-reader-quota.mjs')).run(T);
+console.log('[slice10-quota-panel-2] 切片 10 额度面板二期：去 Qwen、OpenDesign 与匀速参考线（T-275..T-284）');
+await (await import('./suite-slice10-quota-panel-2.mjs')).run(T);
+console.log('[slice11-pdf-text] 切片 11 PDF 页文本真实提取与 422 纠偏（T-285..T-294）');
+await (await import('./suite-slice11-pdf-text.mjs')).run(T);
+console.log('[slice12-notes-reader] 切片 12 概念笔记、配色标记联动与公式划词（T-295..T-310）');
+await (await import('./suite-slice12-notes-reader.mjs')).run(T);
 console.log('[sync] 同步引擎（桩浏览器 + 假服务端 · 含 #8 推送重试与盲写）');
 await (await import('./suite-sync.mjs')).run(T);
 

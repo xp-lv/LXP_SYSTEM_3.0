@@ -1,0 +1,209 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "paper-note/1",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "paper",
+    "pdfId",
+    "type",
+    "createdAt",
+    "updatedAt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "paper-note/1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^pn_[A-Za-z0-9-]+$"
+    },
+    "paper": {
+      "type": "string",
+      "pattern": "^p_[A-Za-z0-9-]+$"
+    },
+    "pdfId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "type": {
+      "enum": [
+        "anchored",
+        "paper-summary",
+        "concept"
+      ]
+    },
+    "anchor": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "page"
+          ],
+          "properties": {
+            "page": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "pageLabel": {
+              "type": "string"
+            },
+            "rects": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            },
+            "quote": {
+              "type": "string",
+              "maxLength": 1000
+            },
+            "section": {
+              "type": "string"
+            },
+            "attachmentKey": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "extraAnchors": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "page"
+        ],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pageLabel": {
+            "type": "string"
+          },
+          "rects": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          },
+          "quote": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "section": {
+            "type": "string"
+          },
+          "attachmentKey": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 400
+    },
+    "color": {
+      "type": "string",
+      "pattern": "^#[0-9a-f]{6}$"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "contextTaskId": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "createdAt": {
+      "type": "string"
+    },
+    "updatedAt": {
+      "type": "string"
+    },
+    "deletedAt": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "stale": {
+      "type": "boolean"
+    },
+    "staleReason": {
+      "type": "string",
+      "maxLength": 200
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "anchored"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "anchor"
+        ],
+        "properties": {
+          "pdfId": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "anchor": {
+            "type": "object"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "pdfId": {
+            "type": "null"
+          },
+          "anchor": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ]
+}

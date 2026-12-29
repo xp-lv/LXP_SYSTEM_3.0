@@ -581,6 +581,7 @@ body.ocean-on #viewPlan .dc-node.dc-vzone{
 #plInspector .pi-ptitle,#plInspector .pi-file a{display:block;font-size:10.5px;line-height:1.4;
   color:var(--lx-text-1,#EDEFF7);text-decoration:none;overflow:hidden;text-overflow:ellipsis}
 #plInspector .pi-ptitle:hover,#plInspector .pi-file a:hover{color:var(--lx-accent);text-decoration:underline}
+#plInspector .pi-popen{display:inline-block;font-size:8.5px;line-height:1.35;color:var(--lx-text-3)}
 #plInspector .pi-pmeta{font-size:9px;line-height:1.45;color:var(--lx-text-3);
   overflow-wrap:anywhere}
 #plInspector .pi-pmeta a{color:var(--lx-accent)}
@@ -593,6 +594,49 @@ body.ocean-on #viewPlan .dc-node.dc-vzone{
 #plInspector .pi-link a{font-size:10.5px;color:var(--lx-accent);text-decoration:none;
   overflow:hidden;text-overflow:ellipsis;display:block}
 #plInspector .pi-link a:hover{text-decoration:underline}
+/* 任务笔记：固定路径 notes/<taskId>.md；路径可复制，内容可查看（查看器见 notes.js） */
+#plInspector .pi-note{margin-top:8px;border:1px solid var(--lx-line-1,rgba(255,255,255,.1));
+  border-radius:4px;background:rgba(255,255,255,.015)}
+#plInspector .pi-note-head{display:flex;gap:6px;align-items:center;padding:5px 7px;
+  font-size:9.5px;font-weight:650;color:var(--lx-text-2)}
+#plInspector .pi-note-label{flex:1;min-width:0;display:flex;gap:5px;align-items:center}
+#plInspector .pi-note-meta{font:8.5px/1.3 Consolas,monospace;color:var(--lx-text-4);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#plInspector .pi-note-path{padding:0 8px 6px;font:8.5px/1.45 Consolas,monospace;
+  color:var(--lx-text-3);overflow-wrap:anywhere;word-break:break-all}
+#plInspector .pi-note-det summary{cursor:pointer;list-style:none;padding:4px 8px;
+  font-size:9px;color:var(--lx-text-3);border-top:1px dotted var(--lx-line-1);
+  display:flex;gap:5px;align-items:center}
+#plInspector .pi-note-det summary::-webkit-details-marker{display:none}
+#plInspector .pi-note-det summary::before{content:'▸';color:var(--lx-text-4);font-size:8px}
+#plInspector .pi-note-det[open] summary::before{content:'▾'}
+#plInspector .pi-note-body{padding:2px 8px 8px;max-height:300px;overflow:auto;font-size:10px;line-height:1.6;
+  color:var(--lx-text-2);overflow-wrap:anywhere}
+#plInspector .pi-note-body h1,#plInspector .pi-note-body h2,#plInspector .pi-note-body h3,
+#plInspector .pi-note-body h4,#plInspector .pi-note-body h5,#plInspector .pi-note-body h6{
+  margin:8px 0 4px;font-size:11px;line-height:1.35;color:var(--lx-text-1)}
+#plInspector .pi-note-body h1{font-size:13px}
+#plInspector .pi-note-body h2{font-size:12px}
+#plInspector .pi-note-body p{margin:4px 0}
+#plInspector .pi-note-body ul,#plInspector .pi-note-body ol{margin:4px 0;padding-left:16px}
+#plInspector .pi-note-body li{margin:2px 0}
+#plInspector .pi-note-body code{font:9px/1.5 Consolas,monospace;background:rgba(255,255,255,.07);
+  padding:0 3px;border-radius:3px}
+#plInspector .pi-note-body pre{margin:5px 0;padding:6px 7px;border-radius:4px;overflow:auto;
+  background:rgba(0,0,0,.25)}
+#plInspector .pi-note-body pre code{background:none;padding:0}
+#plInspector .pi-note-body blockquote{margin:5px 0;padding-left:7px;border-left:2px solid var(--lx-line-2);
+  color:var(--lx-text-3)}
+#plInspector .pi-note-body hr{border:0;border-top:1px dotted var(--lx-line-2);margin:7px 0}
+#plInspector .pi-note-body a{color:var(--lx-accent);text-decoration:none}
+#plInspector .pi-note-body a:hover{text-decoration:underline}
+#plInspector .pi-note-new{display:flex;align-items:center;gap:7px;margin-top:8px}
+#plInspector .pi-note-btn{flex:none;padding:3px 8px;border-radius:4px;cursor:pointer;
+  border:1px solid var(--lx-line-2);background:rgba(139,150,248,.08);color:var(--lx-text-1);
+  font:9.5px/1.3 "Microsoft YaHei",sans-serif}
+#plInspector .pi-note-btn:hover{border-color:var(--lx-accent);color:var(--lx-accent)}
+#plInspector .pi-note-btn:disabled{opacity:.55;cursor:default}
+#plInspector .pi-note-new .pi-na{font-size:8.5px;color:var(--lx-text-4)}
 #viewPlan .dc-node .pl-attach-badge,#viewMonth .dc-node .pl-attach-badge,
 #viewWeek .dc-node .pl-attach-badge{color:var(--lx-ph-blossom,#E8A4C4);cursor:pointer;
   border-radius:4px;padding:0 2px}

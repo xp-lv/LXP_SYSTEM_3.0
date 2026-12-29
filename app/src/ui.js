@@ -2,7 +2,6 @@ import {state} from './state.js';
 import {byId,pathTo} from './data.js';
 import {today} from './calendar.js';
 import {trunc,escHtml} from './utils.js';
-import * as persist from './persistence.js';
 import {flyTo} from './camera.js';
 import {store} from './store.js';
 import {cardModel,cardPos} from './hud-model.js';
@@ -12,17 +11,28 @@ import {cardModel,cardPos} from './hud-model.js';
 /* ================= 面包屑 ================= */
 export function renderCrumb(){
   const el=document.getElementById('crumb');
+  if(!el)return;
   if(state.mode==='planet'){
-    el.innerHTML='星球模式：<b style="color:#EAF0FA">'+escHtml(trunc(state.planetRoot.title))+'</b><em>›</em><span id="exitPlanet" style="color:#FF9A9E">返回树模式</span>';
+    el.classList.remove('crumb-idle');
+    el.innerHTML='<span class="crumb-tag">◎ 星球</span><span class="crumb-planet">'+escHtml(trunc(state.planetRoot?state.planetRoot.title:''))+'</span>'+
+      '<button type="button" id="exitPlanet" title="退出星球回树（Esc）">返回树模式</button>';
     const x=document.getElementById('exitPlanet');
     if(x)x.onclick=function(){store.emit('planet:exitRequested')};
     return}
 
-  if(!state.focus){el.innerHTML='视角：<b style="color:#EAF0FA">全景</b>';return}
-  el.innerHTML='目标 '+pathTo(state.focus).map(function(n){
-    return'<em>›</em><span data-id="'+n.id+'">'+escHtml(trunc(n.title))+'</span>'}).join('');
-  el.querySelectorAll('span').forEach(function(s){s.onclick=function(){
-    setFocus(byId(+s.dataset.id));store.emit('tree:rebuildRequested');flyTo(state.focus)}});
+  if(!state.focus){
+    el.classList.add('crumb-idle');
+    el.innerHTML='';
+    return}
+  el.classList.remove('crumb-idle');
+  el.innerHTML='<span class="crumb-tag">聚焦</span>'+pathTo(state.focus).map(function(n){
+    return'<em>›</em><span data-id="'+n.id+'" title="'+escHtml(n.title)+'">'+escHtml(trunc(n.title))+'</span>'}).join('');
+  el.querySelectorAll('span[data-id]').forEach(function(s){s.onclick=function(){
+    const target=byId(+s.dataset.id);
+    if(!target)return;
+    store.emit('focus:set-node',target);
+    store.emit('tree:rebuildRequested');
+    if(state.focus)flyTo(state.focus)}});
 }
 
 /* ================= 悬停物候卡 =================
@@ -72,25 +82,4 @@ if(card)card.addEventListener('click',function(e){
   const nb=document.querySelector('#navSeg [data-nav="'+b.dataset.go+'"]');
   if(nb)nb.click()});
 
-/* ================= 帮助簇收纳（dock ？ 展开：操作提示 + 图例，pref 记忆 · W13c） ================= */
-(function(){
-  const pop=document.getElementById('helpPop');
-  const btn=document.getElementById('hintBtn');
-  if(!pop||!btn)return;
-  const open=function(on){
-    pop.style.display=on?'block':'none';
-    btn.classList.toggle('on',on);
-    persist.setPref('help_open',on?'1':'0')};
-  open(persist.getPref('help_open')==='1');       /* 默认收纳 */
-  btn.onclick=function(e){e.stopPropagation();
-    const on=pop.style.display!=='block';
-    open(on);
-    if(on)store.emit('tools:close')};             /* 帮助从工具菜单里点开：菜单收起，让位给帮助 */
-  /* 交互优化：点击外部关闭 */
-  document.addEventListener('pointerdown',function(e){
-    if(pop.style.display!=='block')return;
-    if(e.target&&e.target.closest&&e.target.closest('.lx-sb'))return; /* 自绘滚动条 */
-    if(pop.contains(e.target)||btn.contains(e.target))return;
-    open(false);
-  },true);
-})();
+/* 帮助与图例浮层（#helpPop / #hintBtn）由 shell-menus.js 统一接管：.show 开合 + 锚点定位 + 互斥 + Esc 捕获关闭 */

@@ -8,10 +8,12 @@
 let wrap=null;
 export function toast(msg,kind,ms){
   if(typeof document==='undefined')return;
-  if(!wrap||!wrap.isConnected){
+  const attached = wrap && wrap.isConnected &&
+    wrap.parentNode === document.body && wrap.ownerDocument === document;
+  if(!attached){
     wrap=document.createElement('div');
     wrap.className='toast-wrap';
-    wrap.style.cssText='position:fixed;bottom:22px;right:22px;z-index:130;display:flex;flex-direction:column;gap:8px;pointer-events:none';
+    wrap.style.cssText='position:fixed;bottom:22px;right:22px;z-index:220;display:flex;flex-direction:column;gap:8px;pointer-events:none';
     document.body.appendChild(wrap);
   }
   const t=document.createElement('div');

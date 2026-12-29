@@ -6,6 +6,16 @@
   background-image:radial-gradient(circle,rgba(255,255,255,.05) 1px,transparent 1.2px);
   background-size:24px 24px;cursor:var(--cur-pan,default);touch-action:none}
 .dc-scroll.panning{cursor:var(--cur-pan,default)}
+/* 屏幕外箭头：所有卡片都移出视口时贴在视口边缘，指向最近的一张卡 */
+.dc-offscreen-arrow{position:absolute;z-index:30;width:36px;height:36px;padding:0;
+  border-radius:50%;border:1px solid rgba(139,150,248,.55);
+  background:rgba(12,14,22,.92);color:#E9ECF4;display:flex;align-items:center;
+  justify-content:center;cursor:pointer;transform:translate(-50%,-50%);
+  box-shadow:0 0 0 3px rgba(139,150,248,.08),0 6px 18px rgba(0,0,0,.45);
+  outline-offset:2px}
+.dc-offscreen-arrow:hover{border-color:#8B96F8;background:rgba(139,150,248,.16)}
+.dc-offscreen-arrow .dc-arrow-ico{display:block;font:16px/1 Consolas,monospace;
+  transform:rotate(var(--ang,0deg));transition:transform .12s}
 .dc-canvas{position:relative}
 .dc-svg{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
 /* 连线件 .dc-rib（2026-12-04 锥形枝条）：干线 / 箭头 / 起点圆点都是实心形状，

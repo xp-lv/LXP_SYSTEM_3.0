@@ -90,3 +90,55 @@ export function paperStatus(p){
   if(s === 'skipped') return {label:'不读', cls:'skip'};
   return {label:'未读', cls:'unread'};
 }
+
+/** 附件统一打开目标（切片 7 / I-17 / D-63）：纯函数，不发请求。
+ *  paper/file/link 有合法 `/reader?paper=` 时优先 LXP 阅读器；否则回退 zoteroOpen / downloadUrl / url；
+ *  无可用链接返回 null（调用方渲染纯文本，不渲染死链）。 */
+export function attachmentOpenTarget(item, kind){
+  const it = item && typeof item === 'object' ? item : {};
+  const k = kind === 'file' ? 'file' : (kind === 'link' ? 'link' : 'paper');
+  const ru = typeof it.readerUrl === 'string' ? it.readerUrl.trim() : '';
+  const readerOk = ru.indexOf('/reader?paper=') === 0 &&
+    ru.length > '/reader?paper='.length && !/[\s"'<>]/.test(ru);
+  if(readerOk){
+    return {
+      href: ru,
+      label: '在 LXP 阅读器中打开',
+      title: '在 LXP 阅读器中打开',
+      isReader: true,
+      external: false,
+      kind: k,
+    };
+  }
+  const fbRaw = k === 'paper' ? it.zoteroOpen : (k === 'link' ? it.url : it.downloadUrl);
+  const fb = typeof fbRaw === 'string' ? fbRaw.trim() : '';
+  if(!fb) return null;
+  if(k === 'link'){
+    return {
+      href: fb,
+      label: '打开链接',
+      title: '打开链接',
+      isReader: false,
+      external: !/^\/[^\s]*$/.test(fb),
+      kind: k,
+    };
+  }
+  if(k === 'paper'){
+    return {
+      href: fb,
+      label: '在 Zotero 中打开',
+      title: '在 Zotero 中打开',
+      isReader: false,
+      external: !/^\/[^\s]*$/.test(fb),
+      kind: k,
+    };
+  }
+  return {
+    href: fb,
+    label: '下载',
+    title: '下载文件',
+    isReader: false,
+    external: !/^\/[^\s]*$/.test(fb),
+    kind: k,
+  };
+}

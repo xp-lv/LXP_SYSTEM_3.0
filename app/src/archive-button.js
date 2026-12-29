@@ -128,7 +128,7 @@ function openConfirm(tree) {
     _confirm = null;
   }
   function onKey(e) {
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape') { try { e.__lxpHandled = true; } catch (_) {} close(); }
   }
   document.addEventListener('keydown', onKey);
   root.addEventListener('pointerdown', function (e) {

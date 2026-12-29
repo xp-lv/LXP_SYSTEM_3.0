@@ -16,10 +16,14 @@ import {effTimeline,weekLabel,today,origTimeline} from './calendar.js';
 import {isProbe,probeUnsettled,branchMonths,effTypeOf,effZone,overdueLevels,overdueLabel} from './governance.js';
 import {govUnknownsDialog,govProbeDecisionDialog} from './gov-ui.js';
 import {nodeInWorld,treeColorOf,getTrees} from './world-api.js';
-import {attachmentsFor,formatSize,paperStatus,ensureSummary} from './attachments.js';
+import {attachmentsFor,formatSize,paperStatus,ensureSummary,attachmentOpenTarget} from './attachments.js';
+import {createNoteFlow,readNote,renderMarkdown,copyText,openNoteViewer} from './notes.js';
 import {numberOf} from './numbering.js';
 
 var railEl=null, openNode=null, currentOpts=null;
+/* 新建笔记后，附件清单刷新会触发整页重绘、检视栏重建；用一个小时间窗让重建后的
+   <details> 仍然自动展开，而不是刚打开就被重绘收起来。 */
+var noteAutoOpen=null;
 
 function realOf(v){return v&&v._real?v._real:v}
 function treeRootOf(n){for(var x=n;x;x=x.parent)if(!x.parent)return x;return n}
@@ -87,6 +91,41 @@ function ensureRail(host){
       if(t.closest&&t.closest('[data-pi-attach="refresh"]')&&openNode){
         ensureSummary(true);
         hydrateAttachments(openNode,railEl,currentOpts);
+        return;
+      }
+      var ncp=t.closest&&t.closest('[data-note-copy]');
+      if(ncp&&openNode){
+        var nwrap=ncp.closest('[data-note-for]');
+        var npath=(nwrap&&nwrap.__notePath)||'';
+        if(!npath)return;
+        copyText(npath).then(function(ok){
+          ncp.textContent=ok?'已复制':'复制失败';
+          setTimeout(function(){if(ncp.isConnected)ncp.textContent='复制路径'},1200);
+        });
+        return;
+      }
+      var nvw=t.closest&&t.closest('[data-note-view]');
+      if(nvw&&openNode){
+        openNoteViewer(openNode);
+        return;
+      }
+      var nb=t.closest&&t.closest('[data-note-new]');
+      if(nb&&openNode){
+        if(nb.disabled)return;
+        var node=openNode;
+        nb.disabled=true;
+        nb.textContent='创建中…';
+        noteAutoOpen={id:String(node.id),until:Date.now()+5000};
+        createNoteFlow(node,{
+          onDone:function(){
+            if(openNode!==node)return;
+            return hydrateAttachments(node,railEl,currentOpts);
+          },
+          onFail:function(){
+            if(openNode===node){nb.disabled=false;nb.textContent='＋ 新建笔记'}
+          },
+        });
+        return;
       }
     });
   }
@@ -418,22 +457,29 @@ function isExecWood(real){
   if(real.wlane==='exec')return true;
   try{return effZone(real)==='execute'}catch(e){return false}
 }
-function attachmentsHTML(real,d){
+export function attachmentsHTML(real,d){
   var papers=(d&&d.papers)||[],files=(d&&d.files)||[],links=(d&&d.links)||[];
+  var noteFile=null,deliverables=[];
+  files.forEach(function(f){if(f.isNote)noteFile=f;else deliverables.push(f)});
   var h='';
   if(!papers.length&&!files.length&&!links.length){
-    h+='<div class="pi-attach-empty">还没有附件。ZCODE 可以通过 LXP 附件 API 挂论文或交付物。</div>';
+    h+='<div class="pi-attach-empty">还没有附件。ZCODE 可以挂论文或交付物；笔记点下面新建。</div>';
   }else{
     if(papers.length){
       h+='<div class="pi-attach-sub">论文 '+papers.length+'</div>';
       h+=papers.map(function(p){
         var st=paperStatus(p);
         var meta=[p.authors,p.year,p.venue].filter(Boolean).map(escHtml).join(' · ');
+        var open=attachmentOpenTarget(p,'paper');
+        var titleText=escHtml(p.title||'(未命名论文)');
+        var titleHtml=open
+          ?'<a class="pi-ptitle" href="'+escHtml(open.href)+'" target="_blank" rel="noopener" title="'+escHtml(open.title)+'">'+titleText+'</a>'+
+            '<span class="pi-popen">'+escHtml(open.label)+'</span>'
+          :'<span class="pi-ptitle">'+titleText+'</span>';
         return '<div class="pi-paper">'+
           '<span class="pi-pst '+st.cls+'" title="'+st.label+'"></span>'+
           '<div class="pi-pbody">'+
-            '<a class="pi-ptitle" href="'+escHtml(p.zoteroOpen)+'" title="在 Zotero 中打开">'+
-              escHtml(p.title||'(未命名论文)')+'</a>'+
+            titleHtml+
             '<div class="pi-pmeta">'+meta+
               (p.doi?' · <a href="https://doi.org/'+escHtml(p.doi)+'" target="_blank" rel="noopener">DOI</a>':'')+
             '</div>'+
@@ -441,33 +487,79 @@ function attachmentsHTML(real,d){
           '</div></div>';
       }).join('');
     }
-    if(files.length||links.length){
-      h+='<div class="pi-attach-sub">交付物 '+(files.length+links.length)+'</div>';
-      h+=files.map(function(f){
+    if(deliverables.length||links.length){
+      h+='<div class="pi-attach-sub">交付物 '+(deliverables.length+links.length)+'</div>';
+      h+=deliverables.map(function(f){
         var meta=[];
         meta.push(f.isDir?'目录':formatSize(f.size));
         if(f.storage==='link')meta.push('链接');
+        var open=attachmentOpenTarget(f,'file');
+        var nameHtml=open
+          ?'<a href="'+escHtml(open.href)+'" target="_blank" rel="noopener" title="'+escHtml(open.title)+'">'+escHtml(f.name)+'</a>'+
+            '<span class="pi-popen">'+escHtml(open.label)+'</span>'
+          :'<span>'+escHtml(f.name)+'</span>';
         return '<div class="pi-file">'+
           '<span class="pi-fico">'+(f.isDir?'▣':'▤')+'</span>'+
           '<div class="pi-fbody">'+
-            (f.downloadUrl
-              ?'<a href="'+escHtml(f.downloadUrl)+'" target="_blank" rel="noopener">'+escHtml(f.name)+'</a>'
-              :'<span>'+escHtml(f.name)+'</span>')+
+            nameHtml+
             '<div class="pi-fmeta">'+meta.map(escHtml).join(' · ')+
               (f.note?' · '+escHtml(f.note):'')+'</div>'+
             (f.storage==='link'&&f.path?'<div class="pi-pmeta">'+escHtml(f.path)+'</div>':'')+
           '</div></div>';
       }).join('');
       h+=links.map(function(l){
-        return '<div class="pi-link"><a href="'+escHtml(l.url)+'" target="_blank" rel="noopener">'+
-          escHtml(l.title||l.url)+'</a>'+
+        var open=attachmentOpenTarget(l,'link');
+        return '<div class="pi-link">'+
+          (open?'<a href="'+escHtml(open.href)+'" target="_blank" rel="noopener" title="'+escHtml(open.title)+'">':'<span>')+
+          escHtml(l.title||l.url)+(open?'</a>':'</span>')+
           (l.note?'<div class="pi-pnote">'+escHtml(l.note)+'</div>':'')+'</div>';
       }).join('');
     }
   }
-  if(isExecWood(real)&&!files.length&&!links.length)
+  if(noteFile){
+    h+='<div class="pi-note" data-note-for="'+escHtml(real.id)+'">'+
+      '<div class="pi-note-head">'+
+        '<span class="pi-note-label">笔记 <span class="pi-note-meta">'+escHtml(noteFile.name||'')+'</span></span>'+
+        '<button class="pi-note-btn" type="button" data-note-copy="'+escHtml(real.id)+'" disabled>复制路径</button>'+
+        '<button class="pi-note-btn" type="button" data-note-view="'+escHtml(real.id)+'">查看</button>'+
+      '</div>'+
+      '<div class="pi-note-path" data-note-path>路径读取中…</div>'+
+      '<details class="pi-note-det"><summary>内容预览</summary>'+
+        '<div class="pi-note-body"><div class="pi-na">加载中…</div></div></details>'+
+      '</div>';
+  }else{
+    h+='<div class="pi-note-new">'+
+      '<button class="pi-note-btn" type="button" data-note-new="'+escHtml(real.id)+'">＋ 新建笔记</button>'+
+      '<span class="pi-na">固定路径 · 存到笔记库</span></div>';
+  }
+  if(isExecWood(real)&&!deliverables.length&&!links.length)
     h+='<div class="pi-attach-warn">未附交付物</div>';
   return h;
+}
+function hydrateNote(real,box){
+  var wrap=box.querySelector('.pi-note[data-note-for]');
+  if(!wrap)return;
+  var pathEl=wrap.querySelector('[data-note-path]');
+  var copyBtn=wrap.querySelector('[data-note-copy]');
+  var body=wrap.querySelector('.pi-note-body');
+  readNote(real.id).then(function(n){
+    if(!wrap.isConnected)return;
+    if(!n){
+      if(pathEl)pathEl.textContent='笔记文件不存在';
+      if(body)body.innerHTML='<div class="pi-na">笔记文件不存在</div>';
+      return;
+    }
+    wrap.__notePath=n.absPath||n.relPath||'';
+    if(pathEl){
+      pathEl.textContent=wrap.__notePath;
+      pathEl.title=wrap.__notePath;
+    }
+    if(copyBtn)copyBtn.disabled=!wrap.__notePath;
+    if(body)body.innerHTML=renderMarkdown(n.text)||'<div class="pi-na">（笔记为空）</div>';
+  }).catch(function(e){
+    if(pathEl)pathEl.textContent='读取失败';
+    if(body)body.innerHTML='<div class="pi-na">笔记读取失败：'+escHtml(e.message)+'</div>';
+  });
 }
 function hydrateAttachments(real,root,opts){
   if(!real||!root)return;
@@ -477,9 +569,17 @@ function hydrateAttachments(real,root,opts){
   var seq=(box.__seq||0)+1;
   box.__seq=seq;
   box.innerHTML='<div class="pi-na">加载中…</div>';
-  attachmentsFor(real.id).then(function(d){
+  return attachmentsFor(real.id).then(function(d){
     if(box.__seq!==seq)return;
     box.innerHTML=attachmentsHTML(real,d);
+    hydrateNote(real,box);
+    if(noteAutoOpen){
+      if(Date.now()>noteAutoOpen.until)noteAutoOpen=null;
+      else if(String(real.id)===noteAutoOpen.id){
+        var det=box.querySelector('.pi-note details');
+        if(det)det.open=true;
+      }
+    }
     if(count){
       var c=(d&&d.counts)||{};
       var p=+c.papers||0,f=(+c.files||0)+(+c.links||0);

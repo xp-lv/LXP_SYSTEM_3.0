@@ -2,7 +2,7 @@ import THREE from './three.js';
 import {renderer,camera,fixAspect} from './scene.js';
 import {state,pickMeshes,planetPick,berryPick} from './state.js';
 import {clamp} from './utils.js';
-import {sph,sphGoal,tgtGoal,cancelCamFly} from './camera.js';
+import {sph,sphGoal,tgtGoal,cancelCamFly,flyTo} from './camera.js';
 import {enterPlanet,exitPlanet,buildPlanet,snapPlanetCam} from './planet.js';
 import {activateTreeByRef,getTrees} from './world.js';
 import {setFocus,setHoverLock,escStep,clearAll} from './selection.js';
@@ -153,11 +153,22 @@ cv.addEventListener('dblclick',function(e){
   tgtGoal.set(cx,cy,cz);sphGoal.r=clamp(R*2.6,320,2400);sphGoal.p=.98;
 });
 
-/* Esc 逐层退出（G3；链本体在 selection.escStep） */
+/* 大纲行点击与世界搜索定位：聚焦该子树并飞镜头取景（与双击聚焦同一取景算法） */
+store.on('world:locateNode',function(n){
+  if(!n||state.mode==='planet'||state.view!=='world')return;
+  setFocus(n);
+  flyTo(n);
+});
+
+/* Esc 逐层退出（G3；链本体在 selection.escStep）。
+   菜单弹层由 shell-menus.js 在 window 捕获阶段先关闭并消费事件；
+   模态/文献库/归档框自身处理 Esc 后打 __lxpHandled 标记，这里都不重复触发镜头重置。 */
 addEventListener('keydown',function(e){
   if(state.view!=='world'&&state.view!=='today')return;
   if(e.key==='Escape'){
-    const dk=document.getElementById('dock');          /* 先收工具菜单，再走逐层退出 */
+    if(e.defaultPrevented||e.__lxpHandled)return;
+    if(document.querySelector('.plb-overlay,.plr-overlay,.gv-ov,.pt-np-ov,.lx-confirm-mask,#archiveConfirm'))return;
+    const dk=document.getElementById('dock');          /* 兜底：若工具菜单仍开着先收菜单 */
     if(dk&&dk.classList.contains('show')){store.emit('tools:close');return}
     if(state.view==='today'&&state.mode!=='planet'){   // 今日：回固定机位（T8，与进入同源 frameToday）
       import('./camera.js').then(function(c){c.frameToday()});

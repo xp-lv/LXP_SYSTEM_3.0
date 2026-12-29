@@ -51,6 +51,14 @@ console.log('[机制 C] 存储单拥有者：localStorage 只许 persistence.js 
   const bad=[];
   for(const[p,s]of Object.entries(src)){
     if(p.endsWith('persistence.js')||p.endsWith('sync.js'))continue;
+    /* 切片 2（D-41，2026-12-24）：`paper-local-recovery.js` 是本地恢复快照与编辑草稿的唯一拥有者，
+       按 D-41 给它具名豁免；内部全 try/catch 降级，其它前端模块仍不得直接读写 localStorage。 */
+    if(p.endsWith('paper-local-recovery.js'))continue;
+    /* 切片 5（D-52 / E-14 / T-99 / T-117 / X-20）：
+       - paper-live-channel.js：storage 兜底只读写 'lxp.plr.live.' 前缀临时键（写后即删）；
+       - reader-page.js：只读 'lxp_token' 令牌键（与 sync.js getToken 同键，用于远程 Bearer），不写 localStorage。 */
+    if(p.endsWith('paper-live-channel.js'))continue;
+    if(p.endsWith('reader-page.js'))continue;
     if(/localStorage/.test(code3(s)))bad.push(p.split(/[\\/]/).pop());
   }
   bad.length?fail('越权 localStorage: '+bad):ok('存储单拥有者');

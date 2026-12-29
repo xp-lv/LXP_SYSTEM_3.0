@@ -270,6 +270,9 @@ export function renderMonthPage(){
       '</div>';},
     options:{
     data:vroot,height:'100%',compact:true,
+    /* 2026-12-07（用户）：月度画布与顶层目标一样无边际可拖；所有任务卡都在屏幕外时
+       边缘出箭头，点击把最近的卡拉回屏幕中央。 */
+    infinite:true,offscreenArrow:true,
     helpOf:helpOf,
     afterRender:function(){requestAnimationFrame(bindMonthInspector)},
     hint:hist?'历史月 · 只读：原任务按原分配留在这里；改排在顶层页 / 当前月页或今日页做':

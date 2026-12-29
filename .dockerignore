@@ -7,6 +7,7 @@ deploy/data
 deploy/lxp-data-backup-*.tar.gz
 deploy;C
 papers
+paper-library
 app/start.bat
 app/start.local.bat
 _d*.json
