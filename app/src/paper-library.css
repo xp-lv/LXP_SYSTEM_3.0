@@ -12,7 +12,8 @@
 .plb-tag{width:110px;padding:5px 8px;border-radius:6px;border:1px solid var(--lx-line-2);
   background:rgba(255,255,255,.04);color:inherit;font:inherit}
 .plb-filter{padding:5px 6px;border-radius:6px;border:1px solid var(--lx-line-2);
-  background:rgba(255,255,255,.04);color:inherit;font:inherit}
+  background:rgba(255,255,255,.04);color:inherit;font:inherit;color-scheme:dark}
+.plb-filter option{background:var(--lx-bg-2,#0E1119);color:var(--lx-text-1,#EDEFF7)}
 .plb-btn{padding:5px 10px;border-radius:6px;border:1px solid var(--lx-line-2);background:transparent;
   color:var(--lx-text-1,#EDEFF7);font:inherit;cursor:pointer}
 .plb-btn:hover{border-color:var(--lx-accent,#8B96F8)}
@@ -440,7 +441,7 @@
 /* 切片 3（K-77）：文献库添加行 / 搜索结果片段 / 单篇导出入口（只追加，不改既有规则） */
 .plb-entry{display:flex;flex-direction:column;gap:2px}
 .plb-fetch-box{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.plb-fetch-input{min-width:180px;flex:1}
+.plb-fetch-input{min-width:180px;flex:1;padding:5px 8px;border-radius:6px;border:1px solid var(--lx-line-2);background:rgba(255,255,255,.04);color:inherit;font:inherit}
 .plb-fetch-pdf-label{font-size:10.5px;color:var(--lx-text-2);display:flex;align-items:center;gap:3px}
 .plb-snippets{display:flex;flex-direction:column;gap:2px;padding:2px 8px 6px}
 .plb-snippet{font-size:10.5px;color:var(--lx-text-2);cursor:pointer;overflow-wrap:anywhere}

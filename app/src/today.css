@@ -168,7 +168,7 @@
 @media (max-width:1240px){.tp-days{gap:8px}}
 @media (max-width:1120px){.tp-days{transform:translateX(-50%) scale(.88);transform-origin:50% 100%}}
 /* ===== 补点选择器（05.3：未来 14 天 / 满日灰显 / 今日高亮 / 可清除） ===== */
-.mkp-overlay{position:fixed;inset:0;z-index:60;background:rgba(3,4,8,.62);
+.mkp-overlay{position:fixed;inset:0;z-index:120;background:rgba(3,4,8,.62);
   backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center}
 .mkp-overlay.open{display:flex}
 .mkp{width:280px;background:var(--lx-bg-2,#0E1119);border:1px solid var(--lx-line-2);

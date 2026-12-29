@@ -466,6 +466,12 @@
   #crumb { height: 34px; min-height: 34px; max-width: calc(100vw - 16px); }
   #hintBar { left: 10px; right: auto; max-width: calc(100vw - 134px); bottom: 56px; font-size: 10.5px; padding: 4px 9px; }
 }
+@media (max-width: 460px) {
+  #brandCap { padding-left: 8px; padding-right: 4px; gap: 6px; }
+  #brandCap #navSeg { gap: 0; padding: 1px; }
+  #brandCap #navSeg button { padding: 0 3px; font-size: 11px; }
+  #brandCap #navSeg .nav-sep { margin: 0 2px; }
+}
 @media (max-width: 420px) {
   #helpPop .hp-gest, #helpPop .hp-keys { grid-template-columns: 1fr; }
   #helpPop .hp-legend { grid-template-columns: 1fr; }
