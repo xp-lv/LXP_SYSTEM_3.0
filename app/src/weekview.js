@@ -14,7 +14,7 @@ import {renderTreePage} from './tree-page.js';
 import {collectDayLeaves} from './day-assign.js';
 import {bindInspector,helpOf} from './inspector.js';
 import {attachBadge} from './attachments.js';
-import {govBadge, guardMut, govProbeAddMenu, govToast, odBadge, movedBadge} from './gov-ui.js';
+import {govBadge, guardMut, govProbeAddMenu, govToast, odBadge, movedBadge, bindModalEsc} from './gov-ui.js';
 import {depOrderWarn,isProbe,unschedTip,overdueLevels,overdueLabel} from './governance.js';
 import {DAY_ORDER} from './week-docks-pixel.js';
 import {setWeekDockLevels,dockHitAt,setDropHover} from './ascii-sea.js';
@@ -564,8 +564,9 @@ function tempDialog(){
   var days=weekDays(wk);
   var ov=document.createElement('div');
   ov.className='gv-ov';
-  ov.innerHTML='<div class="gv-card" style="width:min(430px,92vw)">'+
-    '<h4>新增临时任务 · '+escHtml(wkLabel(wk))+'</h4>'+
+  var ovTitle='新增临时任务 · '+wkLabel(wk);
+  ov.innerHTML='<div class="gv-card" role="dialog" aria-modal="true" aria-label="'+escHtml(ovTitle)+'" style="width:min(430px,92vw)">'+
+    '<h4>'+escHtml(ovTitle)+'</h4>'+
     '<div class="gv-sec">标题</div>'+
     '<input type="text" id="wkTmpT" placeholder="临时任务标题" autocomplete="off">'+
     '<div class="gv-sec">工时</div>'+
@@ -578,7 +579,13 @@ function tempDialog(){
     '<div class="gv-note">临时任务进本周「日程」组；选落日则直接进当天。之后可在周画布/今日页拖动、分解、删除。</div>'+
     '<div class="gv-btns"><button class="no">取消</button><button class="ok">添加</button></div></div>';
   document.body.appendChild(ov);
-  function close(){ov.remove()}
+  var closed=false;
+  var offEsc=bindModalEsc(ov,close);
+  function close(){
+    if(closed)return;closed=true;
+    try{offEsc()}catch(_){}
+    ov.remove();
+  }
   ov.querySelector('.no').onclick=close;
   ov.addEventListener('pointerdown',function(e){if(e.target===ov)close()});
   ov.querySelector('#wkTmpD').addEventListener('click',function(e){

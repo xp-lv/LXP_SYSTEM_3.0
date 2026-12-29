@@ -7,7 +7,7 @@ import {data} from './state.js';
 import {updateTask,updateTemp,addTemp,removeTemp,bulkMakeup,setCloseNote,completeOf,resolveExtWait,
         toggleChecklistItem,addChecklistItem,removeChecklistItem,renameChecklistItem,renameNode,
         setOrder,ensureOrder,setExec} from './mutations.js';
-import {govSettle,govBadge,bindGovBadges,govMenuAt} from './gov-ui.js';
+import {govSettle,govBadge,bindGovBadges,govMenuAt,bindModalEsc} from './gov-ui.js';
 import {createNoteFlow,openNoteViewer} from './notes.js';
 import {inlineEdit} from './inline-edit.js';
 import {completionBlockers,isDue,overdueLevels,overdueLabel} from './governance.js';
@@ -1501,6 +1501,7 @@ function completeWithRitual(ritualHost,nodeId){
   }});
 }
 var sortDrag=null;
+var sortDragEndAt=0;
 function bindToday(){
   var goW=document.getElementById('teGoWeek');       /* 空态行动按钮：跳周规划 */
   if(goW)goW.onclick=function(){
@@ -1583,6 +1584,7 @@ function bindToday(){
   el.querySelectorAll('.td-task').forEach(function(card){
     card.addEventListener('click',function(e){
       if(_histRO)return;
+      if(Date.now()-sortDragEndAt<350)return;   /* 刚拖动排序松手：浏览器补发的 click 不误触开始执行 */
       if(e.target.closest('[data-act],.sub-plus,.sub-ck,.sub-chip,.sub-dl,.sub-edit,.td-name-edit'))return;
       var n=nodeAnyById(+card.dataset.nid);
       if(!n||n.progress>=1)return;
@@ -1796,6 +1798,7 @@ function sortUp(e){
     if(c!==d.card){c.style.transform='';c.style.transition=''}});
   var ln=document.getElementById('dropLine');if(ln)ln.remove();
   if(!d.moved)return;
+  sortDragEndAt=Date.now();
   /* 找落点：插到哪个 .td-task 之前（优先用基准中点，与让位反馈一致） */
   var cards=d.cards||[...document.querySelectorAll('.td-task')];
   var target=null;
@@ -1846,22 +1849,34 @@ function tmpPrompt(title,done){
    o = {title, body, ok, cancel, input（占位文字，给了就带一个输入框）, onOk(输入框的值)} */
 function askConfirm(o){
   var ov=document.createElement('div');ov.className='pt-np-ov';
-  ov.innerHTML='<div class="pt-np ask"><div class="t">'+escHtml(o.title)+'</div>'+
+  ov.innerHTML='<div class="pt-np ask" role="dialog" aria-modal="true" aria-label="'+escHtml(o.title)+'"><div class="t">'+escHtml(o.title)+'</div>'+
     (o.body?'<div class="ask-body">'+escHtml(o.body).replace(/\n/g,'<br>')+'</div>':'')+
     (o.input?'<input class="a" type="text" placeholder="'+escHtml(o.input)+'">':'')+
     '<div class="btns"><button class="no">'+escHtml(o.cancel||'取消')+'</button><button class="ok">'+escHtml(o.ok||'确定')+'</button></div></div>';
   document.body.appendChild(ov);
-  var inp=ov.querySelector('input');if(inp)inp.focus();
+  var inp=ov.querySelector('input');
+  try{
+    if(inp)inp.focus();
+    else{var okBtn0=ov.querySelector('.ok');if(okBtn0&&typeof okBtn0.focus==='function')okBtn0.focus();}
+  }catch(_){}
   var closed=false;
-  function fin(v){if(closed)return;closed=true;ov.remove();
-    if(v)o.onOk(inp?inp.value.trim():undefined)}
+  var offEsc=bindModalEsc(ov,function(){fin(false)});
+  function fin(v){
+    if(closed)return;closed=true;
+    try{offEsc()}catch(_){}
+    ov.remove();
+    if(v)o.onOk(inp?inp.value.trim():undefined);
+  }
   ov.querySelector('.no').onclick=function(){fin(false)};
   ov.querySelector('.ok').onclick=function(){fin(true)};
   ov.addEventListener('pointerdown',function(e){if(e.target===ov)fin(false)});
   ov.addEventListener('keydown',function(e){
-    if(e.key==='Escape')fin(false);
-    if(e.key==='Enter'&&!e.isComposing)fin(true);
-    e.stopPropagation()});
+    if(e.key==='Enter'&&!e.isComposing){
+      if(e.target&&e.target.closest&&e.target.closest('.no')){e.stopPropagation();return}
+      fin(true);
+    }
+    e.stopPropagation();
+  });
 }
 /* 补点选择器 Esc 关闭（capture 阶段先于 interact 的相机复位） */
 document.addEventListener('keydown',function(e){

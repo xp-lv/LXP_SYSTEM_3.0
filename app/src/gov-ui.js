@@ -25,18 +25,67 @@ function injectCSS(){
 }
 
 /* ================= 基础件 ================= */
+/** 自绘模态的 Esc 出口：document 捕获阶段监听，仅当 ov 是最顶层 .gv-ov/.pt-np-ov 时响应；
+    关掉前打 __lxpHandled 并停冒泡，避免继续冒到 interact.js 触发 escStep/镜头复位。
+    返回幂等解绑函数，各弹窗 close() 调用。 */
+export function bindModalEsc(ov,close){
+  var doc=(typeof document!=='undefined')?document:null;
+  if(!doc||typeof doc.addEventListener!=='function'||!ov)return function(){};
+  var unbound=false;
+  function unbind(){
+    if(unbound)return;unbound=true;
+    try{doc.removeEventListener('keydown',onKey,true)}catch(_){}
+  }
+  function onKey(e){
+    if(!e||e.isComposing)return;
+    if(e.key!=='Escape'&&e.key!=='Esc')return;
+    if(ov.isConnected===false){unbind();return}
+    try{
+      if(typeof doc.querySelectorAll==='function'){
+        var list=doc.querySelectorAll('.gv-ov,.pt-np-ov');
+        if(list&&list.length&&list[list.length-1]!==ov)return;
+      }
+    }catch(_){}
+    try{e.__lxpHandled=true}catch(_){}
+    if(typeof e.preventDefault==='function')e.preventDefault();
+    if(typeof e.stopImmediatePropagation==='function')e.stopImmediatePropagation();
+    else if(typeof e.stopPropagation==='function')e.stopPropagation();
+    unbind();
+    try{close()}catch(_){}
+  }
+  try{doc.addEventListener('keydown',onKey,true)}catch(_){}
+  return unbind;
+}
 function overlay(title,bodyHTML,onOK,okLabel,closeLabel){
   injectCSS();
   var ov=document.createElement('div');ov.className='gv-ov';
-  ov.innerHTML='<div class="gv-card"><h4>'+escHtml(title)+'</h4>'+bodyHTML+
+  ov.innerHTML='<div class="gv-card" role="dialog" aria-modal="true" aria-label="'+escHtml(title)+'">'+
+    '<h4>'+escHtml(title)+'</h4>'+bodyHTML+
     '<div class="gv-btns"><button class="no">'+escHtml(closeLabel||'取消')+'</button>'+
     (onOK?'<button class="ok">'+escHtml(okLabel||'确定')+'</button>':'')+'</div></div>';
   document.body.appendChild(ov);
-  function close(){ov.remove()}
+  var closed=false;
+  var offEsc=bindModalEsc(ov,close);
+  function close(){
+    if(closed)return;closed=true;
+    try{offEsc()}catch(_){}
+    ov.remove();
+  }
   ov.querySelector('.no').onclick=close;
   ov.addEventListener('pointerdown',function(e){if(e.target===ov)close()});
   var okBtn=ov.querySelector('.ok');
   if(okBtn)okBtn.onclick=function(){if(onOK(ov)!==false)close()};
+  try{
+    var f=ov.querySelector('input[type="text"],textarea,select');
+    if(f&&typeof f.focus==='function')f.focus();
+    /* 首个输入框不存在/隐藏（focus 没落进弹窗）时退到确认钮，再退到取消钮 */
+    var landed=!!f&&(typeof document.activeElement==='undefined'||
+      (typeof ov.contains==='function'&&ov.contains(document.activeElement)));
+    if(!landed){
+      var fb=ov.querySelector('.ok')||ov.querySelector('.no');
+      if(fb&&typeof fb.focus==='function')fb.focus();
+    }
+  }catch(_){}
   return{ov:ov,close:close};
 }
 /* 消息按纯文本显示（实现见 toast.js）；此前这里把消息拼进 innerHTML，而消息里常带任务标题 */
@@ -44,10 +93,11 @@ export function govToast(msg){
   toast(msg,'warn');
 }
 /** 执行一次变更；被规则拒绝时把原因显示成提示（终态分支只读 R106、依赖未完成 R109 等）。
+    返回 true=成功 / false=已提示失败（调用方据此别继续弹成功提示或关弹窗）。
     名字沿用 guardMut（此前这里还有"封锁 → 解锁越过"的分支，随封锁机制一并删除）。 */
 export function guardMut(fn){
-  try{fn()}
-  catch(e){govToast((e&&e.message)||String(e))}
+  try{fn();return true}
+  catch(e){govToast((e&&e.message)||String(e));return false}
 }
 var TYPE_META={T1:{cls:'gv-t1',label:'T1'},T2:{cls:'gv-t2',label:'T2'},
                T3:{cls:'gv-t3',label:'T3'},T4:{cls:'gv-t4',label:'T4'}};
@@ -240,12 +290,12 @@ export function govAddIncrement(parent,after){
   overlay('建增量卡：'+parent.title,body,function(ov){
     const verify=ov.querySelector('#ivV').value;
     if(!verify.trim()){govToast('本轮验证点必填（R85）——这个增量交付后要验证什么假设');return false}
-    guardMut(function(){
+    if(!guardMut(function(){
       M.addIncrement(parent,{
         title:ov.querySelector('#ivT').value,
         verify:verify,
         hours:+ov.querySelector('#ivH').value||2});
-    });
+    }))return false;
     govToast('增量卡已建——完成时将提示回问出目标版本');
     if(after)after();
     return true;
@@ -292,14 +342,14 @@ export function govAddProbe(parent,after){
       if(dom)host=dom;
     }
     var made=null;
-    guardMut(function(){
+    if(!guardMut(function(){
       made=M.addProbe(host,{
         question:ov.querySelector('#pvQ').value,
         buy:bv,
         goCond:ov.querySelector('#pvGo').value,
         stopCond:ov.querySelector('#pvStop').value,
         cap:+ov.querySelector('#pvCap').value||2});
-    });
+    }))return false;
     govToast('探针卡已建（买'+(bv==='goal'?'目标':'方法')+'）——可拖入周/日作投入预留');
     if(after)after(made);   /* 回调带回新建探针（宿主可接着落月/落周，P2 用） */
     return true;
@@ -328,11 +378,11 @@ export function govSettle(node,after){
     '<textarea id="svN" rows="3" placeholder="例如：路线A在两组数据上稳定复现；放弃原因 / 取舍 / 后续动作"></textarea>';
   var ui=overlay('落定探针：'+node.title,body,function(ov){
     var v=ov.querySelector('#svOut span.on');
-    guardMut(function(){
+    if(!guardMut(function(){
       M.settleProbe(node,{outcome:v.dataset.v,
         conclusion:ov.querySelector('#svC').value,
         note:ov.querySelector('#svN').value});
-    });
+    }))return false;
     govToast(v.dataset.v==='continue'?'已落定（继续）':'已落定（放弃·合法出口）');
     if(after)after();
     return true;
@@ -393,9 +443,10 @@ export function govDeps(node,after){
     '<div class="gv-note">限同一棵树；成环会被拒绝（R69）；外部等待请在任务详情标 ⏳。</div>',
     function(ov){
       var ids=[].map.call(ov.querySelectorAll('.gv-item.on'),function(el){return +el.dataset.id});
-      guardMut(function(){M.setDeps(node,ids)});
+      if(!guardMut(function(){M.setDeps(node,ids)}))return false;
       govToast('依赖已更新');
       if(after)after();
+      return true;
     },'保存');
   ui.ov.querySelector('#dpS').addEventListener('input',function(e){
     var q=e.target.value.trim();
@@ -450,9 +501,10 @@ export function govGoalVersion(){
   var body='<input type="text" id="gvG2" placeholder="假设目标一句话（本轮版）">'+
     '<input type="text" id="gvV2" placeholder="下一轮验证点">';
   overlay('出目标版本（T3·R75）：'+data.root.title,body,function(ov){
-    guardMut(function(){M.addGoalVersion(data.root,{
-      goal:ov.querySelector('#gvG2').value,verify:ov.querySelector('#gvV2').value})});
+    if(!guardMut(function(){M.addGoalVersion(data.root,{
+      goal:ov.querySelector('#gvG2').value,verify:ov.querySelector('#gvV2').value})}))return false;
     govToast('目标版本已追加（v 单调递增）');
+    return true;
   },'追加');
 }
 /* freeze / override：已删除的封锁机制留下的历史事件类型——保留中文标签只为能读旧记录 */
@@ -540,7 +592,7 @@ export function govWoodDialog(parent,after,opts){
         M.addSubtask(parent,lf({title:t}));
         govToast(openN>=3?'动态刀：已建（未完成 '+(openN+1)+' 张——建议先做完本轮再切）':'动态刀：已建——做完看结果再切下一步');
       }
-    }catch(e){govToast(e.message)}
+    }catch(e){govToast(e.message);return false}
     if(after)after();
     return true;
   },'定刀建卡');
@@ -595,14 +647,15 @@ export function govGoalVersionDialog(br,refresh){
     var fromId=inherit&&fromEl?String(fromEl.dataset.id):null;
     if(inherit&&!fromId){govToast('请选择要继承的版本');return false}
     /* 写入全部在变更服务的 addTreeGoalVersion 里（一步撤销）；这里只负责表单与反馈 */
-    guardMut(function(){
+    if(!guardMut(function(){
       var out=M.addTreeGoalVersion(br,{goal:goal,verify:verify,inheritFrom:fromId});
       br._t3view=out.id;                   /* 新版本展开 */
       govToast('已出 v'+out.v+'（当前版本）'+
         (fromId?' · 继承复制 '+out.made+' 张':'')+
         (out.dropped?' · 旧版 '+out.dropped+' 张已排期任务标为 T3已放弃':''));
       refresh&&refresh();
-    });
+    }))return false;
+    return true;
   },'出下一版');
   var st=ui.ov.querySelector('#gvgStart');
   st.querySelectorAll('span').forEach(function(sp){
