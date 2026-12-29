@@ -2962,4 +2962,299 @@ export async function run(T) {
     }
     must(observers.every((o) => o.disconnected), 'destroy 后断开 MutationObserver 不泄漏');
   });
+
+  /* ===== 非 T 回归（2026-12-30 画布性能优化）：SSE 同内容回声不重建编号块 DOM，滚动/手势/视图变化每帧只画一次线 ===== */
+  await ta('画布性能回归：同内容 SSE 回声不重建编号块，滚动/手势/视图变化去重布线（非 T 回归）', async () => {
+    const libSrc = fs.readFileSync(new URL('../src/paper-library.js', import.meta.url), 'utf8');
+    const arnM = /function applyRemoteNotes\(notes, forceRender\) \{[\s\S]*?\n\}/.exec(libSrc);
+    must(!!arnM, '应能截取 applyRemoteNotes 函数体');
+    const iGuard = arnM[0].indexOf('if (sameNotes && !forceRender)');
+    const iRender = arnM[0].indexOf('renderBalls()');
+    must(iGuard > 0 && iRender > iGuard, 'applyRemoteNotes 同内容早退必须在 renderBalls 之前：' + iGuard + '/' + iRender);
+    must(arnM[0].includes('if (!stickyEditing()) return;'), '同内容早退只在非编辑态生效，编辑草稿分支保留');
+    const aceM = /function applyCanvasEventsData\(d, payload\) \{[\s\S]*?\n\}/.exec(libSrc);
+    must(!!aceM, '应能截取 applyCanvasEventsData 函数体');
+    const afterApply = aceM[0].split('applyRemoteNotes(notes, layoutNotesChanged);')[1] || '';
+    must(afterApply.length > 0 && afterApply.indexOf('updateBallsActive(') < 0,
+      'applyCanvasEventsData 不再在 applyRemoteNotes 之后重复调用 updateBallsActive');
+    must(libSrc.includes('function updateBallsActive(opts)') && libSrc.includes('skipBallLinks') &&
+      libSrc.includes('updateBallsActive({ skipBallLinks: true })'),
+      'updateBallsActive 支持 skipBallLinks，onViewChange 跳过同步球线重画');
+    const scrollFnM = /var onPdfNativeScroll = function \(\) \{[\s\S]*?\n      \};/.exec(libSrc);
+    must(!!scrollFnM && scrollFnM[0].indexOf("typeof requestAnimationFrame !== 'function'") > 0 &&
+      scrollFnM[0].includes('startWireFollowLoop(150)'), 'PDF 原生滚动仅续期跟随循环（无 rAF 环境才同步兜底）');
+
+    function fireEl(el, type, ev) {
+      const a = el && el._listeners && el._listeners.get(type);
+      must(!!a && a.length > 0, '缺少事件监听：' + type);
+      a.slice().forEach((fn) => fn(ev || {}));
+    }
+    function mkSummary(paperId, id, body) {
+      return {
+        schema: 'paper-note/1', id: id, paper: paperId, pdfId: null, type: 'paper-summary',
+        anchor: null, tags: [], contextTaskId: null,
+        createdAt: '2026-01-05T00:00:00.000Z', updatedAt: '2026-01-05T00:00:00.000Z', deletedAt: null,
+        body: body, contentHash: 'sha256:test-' + id,
+      };
+    }
+    function baseLayout(paperId, notes) {
+      return {
+        schema: 'paper-layout/1', paper: paperId, canvas: { x: 0, y: 0, zoom: 1 },
+        notes: notes || { pn_1: { x: 1, y: 1, w: 6, h: 5, z: 1, open: true } },
+        updatedAt: 'T0',
+      };
+    }
+    function makeRafQueue() {
+      let rafSeq = 0;
+      const q = new Map();
+      return {
+        requestAnimationFrame(fn) { const id = ++rafSeq; q.set(id, fn); return id; },
+        cancelAnimationFrame(id) { q.delete(id); },
+        pump() {
+          const entries = Array.from(q.entries());
+          q.clear();
+          let ran = 0;
+          for (const [, fn] of entries) { ran++; try { fn(); } catch (_) {} }
+          return ran;
+        },
+      };
+    }
+    let perfSeq = 0;
+    async function openPerfFixture(b, o) {
+      const paper = o.paper;
+      let curNotes = o.notes || [];
+      let curLayout = o.layout;
+      globalThis.fetch = function (url, init) {
+        url = String(url); init = init || {};
+        const method = String(init.method || 'GET').toUpperCase();
+        if (url === '/api/paper-library/papers/' + paper.id && method === 'GET') {
+          return Promise.resolve(mkRes({
+            paper: paper, notes: curNotes, layout: curLayout,
+            links: [], linksUpdatedAt: 'T_links', danglingLinkIds: [],
+            layoutCorrupt: false, linksCorrupt: false,
+          }));
+        }
+        if (/\/layout$/.test(url) && method === 'PUT') {
+          const body = JSON.parse(init.body || '{}');
+          curLayout = Object.assign({}, curLayout, {
+            canvas: body.canvas || curLayout.canvas,
+            notes: body.notes || curLayout.notes,
+            updatedAt: 'T_put' + (++perfSeq),
+          });
+          return Promise.resolve(mkRes({ layout: curLayout }));
+        }
+        if (/\/notes$/.test(url) && method === 'GET') return Promise.resolve(mkRes({ notes: curNotes }));
+        return Promise.resolve(mkRes({ error: 'not found' }, 404));
+      };
+      const mod = await import('../src/paper-library.js?slice12-perf=' + (++canvasImportSeq));
+      mod.openReader(paper.id, null, o.openOpts || {});
+      let el = null;
+      for (let i = 0; i < 200 && !el; i++) {
+        await tick();
+        el = (b.dom.body._children || []).find(c => c.className === 'plr-overlay');
+        if (el && el.querySelector('#plrTitle').textContent !== paper.title) el = null;
+      }
+      must(!!el, '性能回归画布浮层未加载');
+      await drain(8);
+      return { mod: mod, el: el, setNotes(n) { curNotes = n; }, setLayout(l) { curLayout = l; } };
+    }
+    function countBodyRenderCalls(el) {
+      const state = { calls: 0 };
+      const body = el.querySelector('#plrBody');
+      body.getBoundingClientRect = function () {
+        state.calls++;
+        return { left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800 };
+      };
+      return state;
+    }
+    function countBallWrites(el) {
+      const state = { writes: 0, rectCalls: 0 };
+      const box = el.querySelector('#plrBalls');
+      let html = box._html || '';
+      Object.defineProperty(box, 'innerHTML', {
+        configurable: true,
+        get() { return html; },
+        set(v) { state.writes++; html = String(v); },
+      });
+      box.getBoundingClientRect = function () {
+        state.rectCalls++;
+        return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+      };
+      return state;
+    }
+
+    /* ① SSE 同内容回声：不重建编号块 DOM、不触发跟随线重算；笔记内容或布局展开状态变化时仍重建 */
+    {
+      const raf = makeRafQueue();
+      await withFakeBrowser(async (b) => {
+        const instances = [];
+        function FakeES(url) {
+          this.url = url; this.listeners = Object.create(null); this.closed = false;
+          this.onopen = null; this.onerror = null; instances.push(this);
+        }
+        FakeES.prototype.addEventListener = function (type, fn) {
+          (this.listeners[type] || (this.listeners[type] = [])).push(fn);
+        };
+        FakeES.prototype.emit = function (type, ev) {
+          for (const fn of (this.listeners[type] || [])) fn(ev);
+        };
+        FakeES.prototype.close = function () { this.closed = true; };
+        const pendingT = [];
+        let tid = 0;
+        const paper = makePaper('p_perf', 'Perf Paper');
+        paper.pdfStatus = 'none'; paper.pdf = null;
+        const n1 = mkSummary('p_perf', 'pn_1', 'body one');
+        const n2 = mkSummary('p_perf', 'pn_2', 'body two');
+        const fx = await openPerfFixture(b, {
+          paper: paper, notes: [n1, n2],
+          layout: baseLayout('p_perf', { pn_1: { x: 1, y: 1, w: 6, h: 5, z: 1, open: true } }),
+          openOpts: {
+            EventSourceImpl: FakeES,
+            setTimeoutImpl(fn, ms) { const id = ++tid; pendingT.push({ id: id, fn: fn, ms: ms }); return id; },
+            clearTimeoutImpl(id) { const i = pendingT.findIndex(x => x.id === id); if (i >= 0) pendingT.splice(i, 1); },
+            now: () => 1000,
+            mergeMs: 150,
+          },
+        });
+        try {
+          eq(instances.length, 1, '画布按 paperId 建立一个 SSE 订阅');
+          const inst = instances[0];
+          /* 先排空打开时排队的初始 rAF（drawArrows），再开始计数 */
+          raf.pump();
+          const ballState = countBallWrites(fx.el);
+          const bodyCalls = countBodyRenderCalls(fx.el);
+          const flushMerge = () => {
+            const m = pendingT.find(x => x.ms === 150);
+            if (m) { pendingT.splice(pendingT.indexOf(m), 1); m.fn(); }
+          };
+          const rectBefore = ballState.rectCalls;
+          inst.emit('change', { data: JSON.stringify({ v: 1, seq: 1, type: 'layout-changed', paperId: 'p_perf', actor: 'user', at: 'T1' }) });
+          flushMerge();
+          await drain(12);
+          raf.pump();
+          eq(ballState.writes, 0, '同内容布局回声不得重建 #plrBalls DOM');
+          eq(ballState.rectCalls, rectBefore, '同内容布局回声不得触发 updateBallsActive/syncCanvasBallsLayout');
+          eq(bodyCalls.calls, 0, '同内容布局回声不得重算实时跟随线');
+          /* 笔记内容变化：正常重建编号块 */
+          fx.setNotes([n1, n2, mkSummary('p_perf', 'pn_3', 'body three')]);
+          inst.emit('change', { data: JSON.stringify({ v: 1, seq: 2, type: 'note-created', paperId: 'p_perf', noteId: 'pn_3', actor: 'zcode', at: 'T2' }) });
+          flushMerge();
+          await drain(12);
+          raf.pump();
+          must(ballState.writes >= 1, '笔记内容变化应重建编号块 DOM');
+          must(/pn_3/.test(fx.el.querySelector('#plrBalls').innerHTML), '新笔记应出现在重建后的编号块 HTML');
+          /* 布局展开状态变化（forceRender 路径）：笔记内容未变也重建 */
+          const writesBefore = ballState.writes;
+          fx.setLayout({
+            schema: 'paper-layout/1', paper: 'p_perf', canvas: { x: 0, y: 0, zoom: 1 },
+            notes: { pn_1: { x: 1, y: 1, w: 6, h: 5, z: 1, open: false } }, updatedAt: 'T9',
+          });
+          inst.emit('change', { data: JSON.stringify({ v: 1, seq: 3, type: 'layout-changed', paperId: 'p_perf', actor: 'user', at: 'T9' }) });
+          flushMerge();
+          await drain(12);
+          raf.pump();
+          eq(ballState.writes - writesBefore, 1, '布局 notes 展开状态变化（forceRender）仍重建编号块一次');
+        } finally {
+          try { await fx.mod.closeReader(); } catch (_) {}
+          await drain(4);
+        }
+      }, { requestAnimationFrame: raf.requestAnimationFrame, cancelAnimationFrame: raf.cancelAnimationFrame });
+    }
+
+    /* ② PDF 原生滚动：scroll 回调不再同步布线，只续期跟随 rAF；连续滚动共用同一帧，每帧只重算 1 次跟随线 */
+    {
+      const raf = makeRafQueue();
+      await withFakeBrowser(async (b) => {
+        const paper = makePaper('p_perf_scroll', 'Perf Scroll');
+        paper.pdfStatus = 'none'; paper.pdf = null;
+        const fx = await openPerfFixture(b, {
+          paper: paper, notes: [mkSummary('p_perf_scroll', 'pn_1', 'scroll body')],
+          layout: baseLayout('p_perf_scroll'),
+        });
+        try {
+          raf.pump();
+          const bodyCalls = countBodyRenderCalls(fx.el);
+          const pdfHost = fx.el.querySelector('#plrPdf');
+          fireEl(pdfHost, 'scroll', {});
+          eq(bodyCalls.calls, 0, 'scroll 事件回调不得同步重算跟随线');
+          raf.pump();
+          eq(bodyCalls.calls, 1, '跟随 rAF 首帧只重算 1 次跟随线');
+          const before2 = bodyCalls.calls;
+          fireEl(pdfHost, 'scroll', {});
+          fireEl(pdfHost, 'scroll', {});
+          eq(bodyCalls.calls - before2, 0, '连续 scroll 仍不同步重算');
+          raf.pump();
+          eq(bodyCalls.calls - before2, 1, '连续 scroll 共用一帧，只重算 1 次跟随线');
+        } finally {
+          try { await fx.mod.closeReader(); } catch (_) {}
+          await drain(4);
+        }
+      }, { requestAnimationFrame: raf.requestAnimationFrame, cancelAnimationFrame: raf.cancelAnimationFrame });
+    }
+
+    /* ③ 画布平移/缩放手势（gestureOnly）：wheel 不再同步布线，同一帧多次 wheel 合并为 1 次跟随线重算 */
+    {
+      const raf = makeRafQueue();
+      await withFakeBrowser(async (b) => {
+        const paper = makePaper('p_perf_gesture', 'Perf Gesture');
+        paper.pdfStatus = 'none'; paper.pdf = null;
+        const fx = await openPerfFixture(b, {
+          paper: paper, notes: [mkSummary('p_perf_gesture', 'pn_1', 'gesture body')],
+          layout: baseLayout('p_perf_gesture'),
+        });
+        try {
+          raf.pump();
+          const bodyCalls = countBodyRenderCalls(fx.el);
+          const canvasEl = fx.el.querySelector('#plrCanvas');
+          canvasEl.getBoundingClientRect = function () {
+            return { left: 0, top: 0, right: 640, bottom: 480, width: 640, height: 480 };
+          };
+          const wheel = (dx, dy) => fireEl(canvasEl, 'wheel', {
+            ctrlKey: false, metaKey: false, deltaX: dx, deltaY: dy,
+            clientX: 100, clientY: 100, target: canvasEl, preventDefault() {},
+          });
+          wheel(24, 48);
+          eq(bodyCalls.calls, 0, 'wheel 平移回调不得同步重算跟随线');
+          raf.pump();
+          eq(bodyCalls.calls, 1, 'wheel 平移下一帧只重算 1 次跟随线');
+          const before2 = bodyCalls.calls;
+          wheel(10, 10);
+          wheel(10, 10);
+          eq(bodyCalls.calls - before2, 0, '连续 wheel 均不同步重算');
+          raf.pump();
+          eq(bodyCalls.calls - before2, 1, '同一帧内多次 wheel 合并为 1 次跟随线重算');
+        } finally {
+          try { await fx.mod.closeReader(); } catch (_) {}
+          await drain(4);
+        }
+      }, { requestAnimationFrame: raf.requestAnimationFrame, cancelAnimationFrame: raf.cancelAnimationFrame });
+    }
+
+    /* ④ PDF 视图变化（onViewChange）：不再同步 updateBallsActive()+renderLiveFollowWires()，由跟随循环下一帧补画一次 */
+    {
+      const raf = makeRafQueue();
+      await withFakeBrowser(async (b) => {
+        const paper = makePaper('p_perf_view', 'Perf View');
+        paper.pdfStatus = 'ready';
+        paper.pdf = { id: 'sha256:' + 'a'.repeat(64), filename: 'demo.pdf', size: 1234, pages: 3 };
+        const fx = await openPerfFixture(b, {
+          paper: paper, notes: [mkSummary('p_perf_view', 'pn_1', 'view body')],
+          layout: baseLayout('p_perf_view'),
+        });
+        try {
+          const bodyCalls = countBodyRenderCalls(fx.el);
+          /* 初始队列含 openReader 的 scheduleDrawArrows 与 pdf-reader 降级 updateView（其 rAF 回调触发 onViewChange）：
+             修复后本轮只有 drawArrows 的 1 次跟随线重算，onViewChange 同步链 0 次 */
+          raf.pump();
+          eq(bodyCalls.calls, 1, 'onViewChange 本轮只保留初始 drawArrows 的 1 次跟随线重算（不同步重复布线）');
+          const before2 = bodyCalls.calls;
+          raf.pump();
+          eq(bodyCalls.calls - before2, 1, 'onViewChange 交给跟随循环下一帧重算 1 次');
+        } finally {
+          try { await fx.mod.closeReader(); } catch (_) {}
+          await drain(4);
+        }
+      }, { requestAnimationFrame: raf.requestAnimationFrame, cancelAnimationFrame: raf.cancelAnimationFrame });
+    }
+  });
 }

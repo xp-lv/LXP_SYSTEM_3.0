@@ -1958,13 +1958,16 @@ export function openReader(paperId, focusNoteId, opts) {
     arrowsSvg.addEventListener('click', guardedArrowClick);
     addCleanup(function () { arrowsSvg.removeEventListener('click', guardedArrowClick); });
   }
-  /* PDF 原生滚动同帧同步编号块与跟随线：捕获阶段监听内部 .plr-pdf-scroll 滚动，不等慢规划与节流 */
+  /* PDF 原生滚动跟随编号块与连线：捕获阶段监听内部 .plr-pdf-scroll 滚动，交由跟随 rAF 循环统一补画
+     （连续 scroll 事件只续期 followUntilTs，不在每个事件里同步重复规划布线；无 rAF 环境保留同步兜底） */
   try {
     var pdfHostEl = readerEl.querySelector('#plrPdf');
     if (pdfHostEl && typeof pdfHostEl.addEventListener === 'function') {
       var onPdfNativeScroll = function () {
         if (!isSessionCurrent()) return;
-        try { syncCanvasBallsLayout(); renderLiveFollowWires(); } catch (_) {}
+        if (typeof requestAnimationFrame !== 'function') {
+          try { syncCanvasBallsLayout(); renderLiveFollowWires(); } catch (_) {}
+        }
         startWireFollowLoop(150);
       };
       pdfHostEl.addEventListener('scroll', onPdfNativeScroll, true);
@@ -2395,7 +2398,17 @@ function renderPdf() {
         if (rejectMsg.indexOf('分次') < 0) rejectMsg += '；跨页笔记可分次划词加入同一笔记';
         toast(rejectMsg, 'warn', 3200);
       },
-      onViewChange: function () { if (seq === pdfReaderSeq) { updateBallsActive(); try { renderLiveFollowWires(); } catch (_) {} startWireFollowLoop(140); } },
+      onViewChange: function () {
+        if (seq !== pdfReaderSeq) return;
+        if (typeof requestAnimationFrame !== 'function') {
+          updateBallsActive();
+          try { renderLiveFollowWires(); } catch (_) {}
+          return;
+        }
+        /* 编号块状态与位置先同步对齐，连线与主箭头由跟随循环下一帧统一重画一次（不在此同步重复布线） */
+        updateBallsActive({ skipBallLinks: true });
+        startWireFollowLoop(140);
+      },
       onFallback: function () {
         if (seq !== pdfReaderSeq) return;
         toast('PDF.js 不可用，已降级为浏览器内置查看（仅页级锚点）', 'warn', 3200);
@@ -2996,8 +3009,9 @@ function renderBalls() {
   try { syncCanvasBallsLayout(); } catch (_) {}
   scheduleDrawArrows();
 }
-function updateBallsActive() {
+function updateBallsActive(opts) {
   if (!readerEl) return;
+  var skipBallLinks = !!(opts && opts.skipBallLinks);
   var visibleIds = [];
   if (canvasRemote) {
     visibleIds = (remoteSession && remoteSession.visibleNoteIds) || [];
@@ -3019,7 +3033,7 @@ function updateBallsActive() {
     b.classList.toggle('open', !!(st && st.open));
   });
   try { syncCanvasBallsLayout(); } catch (_) {}
-  try { drawBallLinks(); } catch (_) {}
+  if (!skipBallLinks) { try { drawBallLinks(); } catch (_) {} }
 }
 function onBallClick(noteId) {
   var n = findNote(noteId);
@@ -3990,9 +4004,13 @@ function applyCanvasTransform(opts) {
   if (pct) pct.textContent = Math.round(canvasState.zoom * 100) + '%';
   syncWorldWireTransforms();
   if (opts && opts.gestureOnly) {
-    /* 纯平移/缩放手势：世界坐标几何不变，关系线零重算随层变换；编号块连线当回合同步画（不滞后），主箭头走 rAF */
-    try { renderLiveFollowWires(true); } catch (_) {}
-    scheduleDrawArrows();
+    /* 纯平移/缩放手势：世界坐标几何不变，关系线零重算随层变换；编号块连线与主箭头统一走 scheduleDrawArrows 的 rAF
+       同帧补画（drawRaf 去重，不在此同步再画一遍；无 rAF 环境保留同步兜底） */
+    if (typeof requestAnimationFrame === 'function') {
+      scheduleDrawArrows();
+    } else {
+      try { renderLiveFollowWires(true); } catch (_) {}
+    }
     return;
   }
   if (linksUI && typeof linksUI.scheduleRender === 'function') linksUI.scheduleRender();
@@ -4992,6 +5010,11 @@ function applyRemoteNotes(notes, forceRender) {
   currentNotes.forEach(function (n) {
     if (n && n.id) knownNoteIds.add(n.id);
   });
+  if (sameNotes && !forceRender) {
+    /* 笔记内容与布局展开状态均未变化（典型为自身保存回声）：直接早退，绝不重建卡片/编号块/PDF 角标、不重复布线
+       （编辑中的草稿保留逻辑仍走下方 stickyEditing 分支） */
+    if (!stickyEditing()) return;
+  }
   renderBalls();
   updateBallsActive();
   if (stickyEditing()) {
@@ -5003,11 +5026,6 @@ function applyRemoteNotes(notes, forceRender) {
     updateAnchors();
     scheduleDrawArrows();
     if (linksUI && typeof linksUI.scheduleRender === 'function') linksUI.scheduleRender();
-    return;
-  }
-  if (sameNotes && !forceRender) {
-    /* 笔记内容与布局展开状态均未变化（典型为自身保存回声）：只做轻量状态刷新，绝不重建卡片/编号块/PDF 角标 */
-    updateBallsActive();
     return;
   }
   renderStickyNotes();
@@ -5131,7 +5149,6 @@ function applyCanvasEventsData(d, payload) {
     try { layoutNotesChanged = prevLayoutNotesJson !== JSON.stringify(currentLayout.notes || {}); } catch (_) { layoutNotesChanged = true; }
   }
   applyRemoteNotes(notes, layoutNotesChanged);
-  updateBallsActive();
   if (linksUI && typeof linksUI.scheduleRender === 'function') linksUI.scheduleRender();
   flushPendingExpansions();
 }
