@@ -282,8 +282,13 @@ export function createReaderPageController(opts) {
   var marginSyncTimer = null;
   var marginSyncScheduled = false;
   var marginListeners = [];
+  /* 悬停命中几何缓存：{ pdfEl, boxes:[{id,x1,y1,x2,y2}] }（相对 pdfEl 坐标，不存元素引用）；
+     滚动/缩放/换页/锚点重建等布局变化经 scheduleMarginSync 置空，下次 pointermove 同步重建 */
+  var hoverGeomCache = null;
   var MARKER_HEIGHT_PX = 30;
   var MARKER_GAP_PX = 4;
+  /* 为右下角常显的 .rdr-concepts-toggle 预留安全区（bottom:8px + 高约 23px + 约 9px 间距） */
+  var MARKER_BOTTOM_INSET_PX = 40;
   var followScrollEl = null;
   var toolbarPos = null;
   var panelPos = null;
@@ -417,17 +422,23 @@ export function createReaderPageController(opts) {
     var pdfRect = readRect(els.pdfEl);
     var ox = pdfRect ? pdfRect.left : 0;
     var oy = pdfRect ? pdfRect.top : 0;
-    var anchors = collectAnchorEls();
-    var boxes = [];
-    for (var i = 0; i < anchors.length; i++) {
-      var el = anchors[i];
-      var id = anchorElNoteId(el);
-      if (!id) continue;
-      var r = readRect(el);
-      if (!r || !(r.width > 0) || !(r.height > 0)) continue;
-      boxes.push({ id: id, x1: r.left - ox, y1: r.top - oy, x2: r.right - ox, y2: r.bottom - oy });
+    var cache = hoverGeomCache;
+    if (!cache || cache.pdfEl !== els.pdfEl) {
+      var anchors = collectAnchorEls();
+      var boxes = [];
+      for (var i = 0; i < anchors.length; i++) {
+        var el = anchors[i];
+        var id = anchorElNoteId(el);
+        if (!id) continue;
+        var r = readRect(el);
+        if (!r || !(r.width > 0) || !(r.height > 0)) continue;
+        boxes.push({ id: id, x1: r.left - ox, y1: r.top - oy, x2: r.right - ox, y2: r.bottom - oy });
+      }
+      /* 空结果也缓存为空数组，避免空锚点列表每次都重建 */
+      cache = { pdfEl: els.pdfEl, boxes: boxes };
+      hoverGeomCache = cache;
     }
-    var hit = computeHoverTargetAt(boxes, x - ox, y - oy);
+    var hit = computeHoverTargetAt(cache.boxes, x - ox, y - oy);
     setHoverNoteId(hit);
   }
   function onPdfPointerLeave() {
@@ -456,6 +467,7 @@ export function createReaderPageController(opts) {
     }
     marginListeners = [];
     marginSyncBound = false;
+    hoverGeomCache = null;
   }
   function onMarginScroll() {
     if (state.destroyed) return;
@@ -499,6 +511,8 @@ export function createReaderPageController(opts) {
     } catch (_) {}
   }
   function scheduleMarginSync() {
+    /* 先于早退清空悬停几何缓存：即使本轮同步已排队，布局变化后首次 pointermove 也会同步重建 */
+    hoverGeomCache = null;
     if (state.destroyed || marginSyncScheduled) return;
     marginSyncScheduled = true;
     var run = function () {
@@ -563,26 +577,28 @@ export function createReaderPageController(opts) {
     var normRatios = ratios.map(function (offY) { return offY / vp.height; });
     return { hasBadges: badgeEls.length > 0, ids: ids, ratios: normRatios, centerByNote: centerByNote };
   }
-  function syncMarginMarkers() {
+  function syncMarginMarkers(vbInfoArg) {
     if (state.destroyed || !els || !els.ballsEl || !els.pdfEl || !els.bodyEl) return null;
     var railEl = els.ballsEl;
     var railRect = readRect(railEl);
     var vpRect = pdfVisibleViewportRect();
     if (!railRect || !(railRect.height > 0) || !vpRect || !(vpRect.height > 0)) return null;
     var bodyRect = readRect(els.bodyEl) || { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
-    var byNote = new Map();
-    var anchorEls = collectAnchorEls();
-    for (var i = 0; i < anchorEls.length; i++) {
-      var el = anchorEls[i];
-      var nid = anchorElNoteId(el);
-      if (!nid) continue;
-      var arr = byNote.get(nid);
-      if (!arr) { arr = []; byNote.set(nid, arr); }
-      arr.push(el);
-    }
     /* 0A D-77：编号块数量与分布严格对齐当前 PDF 视口内出现的编号角标（与 view-state 同源） */
-    var vbInfo = collectPdfVisibleBadges();
+    var vbInfo = vbInfoArg || collectPdfVisibleBadges();
     var hasBadgeDom = vbInfo.hasBadges;
+    var byNote = new Map();
+    if (!hasBadgeDom) {
+      var anchorEls = collectAnchorEls();
+      for (var i = 0; i < anchorEls.length; i++) {
+        var el = anchorEls[i];
+        var nid = anchorElNoteId(el);
+        if (!nid) continue;
+        var arr = byNote.get(nid);
+        if (!arr) { arr = []; byNote.set(nid, arr); }
+        arr.push(el);
+      }
+    }
     var badgeCenterByNote = new Map();
     for (var ri = 0; ri < vbInfo.ids.length; ri++) {
       badgeCenterByNote.set(vbInfo.ids[ri], (vbInfo.ratios[ri] || 0) * railRect.height);
@@ -617,7 +633,8 @@ export function createReaderPageController(opts) {
       items.push({ id: noteId, centerYPx: cy, visible: vis });
     }
     var layout = computeMarginMarkerLayout(items, {
-      railHeightPx: railRect.height,
+      /* 为右下角常显的 .rdr-concepts-toggle 预留安全区，避免最底编号块被按钮遮挡 */
+      railHeightPx: Math.max(0, railRect.height - MARKER_BOTTOM_INSET_PX),
       markerHeightPx: MARKER_HEIGHT_PX,
       gapPx: MARKER_GAP_PX,
     });
@@ -627,10 +644,14 @@ export function createReaderPageController(opts) {
       els.ballRefs.forEach(function (ref, id) {
         var mk = markerById.get(id);
         if (!mk || !ref || !ref.btn) return;
-        if (ref.btn.style) {
-          try { ref.btn.style.top = mk.topPx + 'px'; } catch (_) {}
+        if (mk.visible && ref.btn.style) {
+          var wantTop = mk.topPx + 'px';
+          if (ref.btn.style.top !== wantTop) {
+            try { ref.btn.style.top = wantTop; } catch (_) {}
+          }
         }
-        ref.btn.hidden = !mk.visible;
+        var wantHidden = !mk.visible;
+        if (ref.btn.hidden !== wantHidden) ref.btn.hidden = wantHidden;
       });
     }
     return layout;
@@ -1251,6 +1272,7 @@ export function createReaderPageController(opts) {
     els = null;
     unbindToolbarFollow();
     unbindMarginListeners();
+    hoverGeomCache = null;
     cancelMarginSync();
     toolbarPos = null;
     panelPos = null;
@@ -1485,7 +1507,7 @@ export function createReaderPageController(opts) {
         vsPayload.markerYs = filteredRatios;
       }
       sendMessage('view-state', state.boundCanvasId || null, vsPayload);
-      try { syncMarginMarkers(); } catch (_) {}
+      try { syncMarginMarkers(vb); } catch (_) {}
     }, LIVE_VIEW_STATE_THROTTLE_MS);
   }
 
@@ -2278,6 +2300,7 @@ export function createReaderPageController(opts) {
     unbindZoomKeys();
     unbindToolbarFollow();
     unbindMarginListeners();
+    hoverGeomCache = null;
     cancelMarginSync();
     toolbarPos = null;
     panelPos = null;
