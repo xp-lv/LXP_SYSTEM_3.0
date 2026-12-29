@@ -1104,12 +1104,13 @@ export function openLibrary() {
   libraryEl.querySelector('#plbClose').onclick = closeLibrary;
   libraryEl.querySelector('#plbNew').onclick = function () { renderCreateForm(); };
   var search = libraryEl.querySelector('#plbSearch');
-  search.oninput = function () {
+  var scheduleListRefresh = function () {
     if (searchDebounceTimer) { clearTimeout(searchDebounceTimer); searchDebounceTimer = 0; }
     searchDebounceTimer = setTimeout(function () { searchDebounceTimer = 0; refreshList(); }, 250);
   };
+  search.oninput = scheduleListRefresh;
   libraryEl.querySelector('#plbStatus').onchange = function () { refreshList(); };
-  libraryEl.querySelector('#plbTag').oninput = function () { refreshList(); };
+  libraryEl.querySelector('#plbTag').oninput = scheduleListRefresh;
   libraryEl.querySelector('#plbFetchBtn').onclick = startFetchAdd;
   libraryEl.addEventListener('pointerdown', function (e) { if (e.target === libraryEl) closeLibrary(); });
   document.addEventListener('keydown', onLibraryKey, true);
@@ -5092,8 +5093,9 @@ function isPureLayoutOrLinksPayload(payload) {
 }
 function refreshCanvasEventsData(full, payload) {
   if (!readerEl || !currentPaper || !currentLayout) return;
+  var pure = isPureLayoutOrLinksPayload(payload);
   /* 自身拖动/缩放/未保存期间收到纯布局或关系线变更（多为本端保存 SSE 回声）：不拉全量、不覆盖本地交互状态 */
-  if (isPureLayoutOrLinksPayload(payload) && (canvasDragging || layoutDirty || gestureEndTimer)) return;
+  if (pure && (canvasDragging || layoutDirty || gestureEndTimer)) return;
   if (canvasEventsRefreshInFlight) {
     canvasEventsRefreshAgain = true;
     return;
@@ -5107,9 +5109,13 @@ function refreshCanvasEventsData(full, payload) {
       refreshCanvasEventsData(true);
     }
   }
-  api('/api/paper-library/papers/' + encodeURIComponent(paperId)).then(function (d) {
+  var url = pure
+    ? '/api/paper-library/papers/' + encodeURIComponent(paperId) + '/layout'
+    : '/api/paper-library/papers/' + encodeURIComponent(paperId);
+  api(url).then(function (d) {
     canvasEventsRefreshInFlight = false;
     if (!readerIsCurrent(token, paperId)) return;
+    if (pure) d = { paper: currentPaper, notes: currentNotes || [], layout: d && d.layout };
     applyCanvasEventsData(d, payload);
     finish();
   }, function () {

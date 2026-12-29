@@ -283,6 +283,7 @@ export function createApp(opts) {
     quickFingerprintOf: function (paperId) {
       return searchFsWatcher ? fingerprintQuick(paperId) : null;
     },
+    isDirtyAuthoritative: function () { return !!searchFsWatcher; },
   });
   app.locals.paperSearchIndex = searchIndex;
 

@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CFG = { root: null };
+const PAPER_META_CACHE = new Map(); /* 列表元数据缓存：name -> { mtimeMs, size, paper }（stat 校验 + 写路径显式失效） */
 let SAFE_STATE = null;       /* X-18 通用安全状态：未枚举异常后停止写入，等待人工确认复位 */
 const PAPER_STATUS = new Set(['unread', 'reading', 'read', 'skipped']);
 const PDF_STATUS = new Set(['none', 'pending', 'ready', 'failed']);
@@ -118,12 +119,28 @@ function assertNotSafe() {
   if (SAFE_STATE)
     throw err(503, '文献库处于通用安全状态（safe）：已停止写入，请人工确认复位', { code: 'safe_state' });
 }
+const PAPER_META_CACHE_CLEAR_ACTIONS = new Set(['writeImportedPaperBundle', 'applySchemaMigrationFiles']);
+const PAPER_META_CACHE_ID_ACTIONS = new Set([
+  'createPaper', 'updatePaper', 'deletePaper', 'restorePaper',
+  'uploadPdf', 'removePdf', 'applyPdfReanchorTransaction',
+]);
+function invalidatePaperMetaCache(action, result) {
+  if (PAPER_META_CACHE_CLEAR_ACTIONS.has(action)) { PAPER_META_CACHE.clear(); return; }
+  if (!PAPER_META_CACHE_ID_ACTIONS.has(action)) return;
+  const id = result && typeof result === 'object'
+    ? (result.paperId || result.id || (result.paper && result.paper.id) || null)
+    : null;
+  if (id) PAPER_META_CACHE.delete(String(id));
+  else PAPER_META_CACHE.clear();
+}
 function safeWrite(action, fn) {
   assertNotSafe();
   /* 写前再扫一次崩溃残留：上次进程被杀留下的 .tmp-* 先归位/清理，再开始新写入。 */
   try { sweepTmpArtifacts(); } catch (_) {}
   try {
-    return fn();
+    const result = fn();
+    invalidatePaperMetaCache(action, result);
+    return result;
   } catch (e) {
     if (e && e.status) throw e;
     enterSafeState(e, { action: action });
@@ -348,6 +365,7 @@ function cleanupTmpFiles(dir, depth, protectedPaths) {
 }
 export function configure(opts) {
   const o = opts || {};
+  PAPER_META_CACHE.clear();
   CFG.root = path.resolve(o.root || process.env.PAPER_LIBRARY_ROOT ||
     path.join(__dirname, '..', 'paper-library'));
   SAFE_STATE = null;
@@ -490,6 +508,8 @@ function publicPaper(p) {
   const out = Object.assign({}, p);
   delete out.deletedAt;
   out.deleted = !!p.deletedAt;
+  if (Array.isArray(out.tags)) out.tags = out.tags.slice();
+  if (Array.isArray(out.authors)) out.authors = out.authors.slice();
   return out;
 }
 
@@ -513,11 +533,21 @@ function listMatched(query) {
     .map(function (s) { return s.trim(); }).filter(Boolean);
   let names;
   try { names = fs.readdirSync(dir); } catch (e) { throw fsErr(e, '文献库读取'); }
+  const nameSet = new Set(names);
   for (const name of names) {
     const file = path.join(dir, name, 'paper.json');
-    if (!fs.existsSync(file)) continue;
+    let st;
+    try { st = fs.statSync(file); } catch (_) { PAPER_META_CACHE.delete(name); continue; }
+    if (!st.isFile()) { PAPER_META_CACHE.delete(name); continue; }
     let p;
-    try { p = normalizePaper(readJson(file)); } catch (e) { continue; }
+    const hit = PAPER_META_CACHE.get(name);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+      p = hit.paper;
+    } else {
+      try { p = normalizePaper(readJson(file)); }
+      catch (e) { PAPER_META_CACHE.delete(name); continue; }
+      PAPER_META_CACHE.set(name, { mtimeMs: st.mtimeMs, size: st.size, paper: p });
+    }
     if (p.deletedAt) continue;
     if (q.q && !paperText(p).includes(String(q.q).trim().toLowerCase())) continue;
     if (q.status && p.status !== q.status) continue;
@@ -526,6 +556,9 @@ function listMatched(query) {
     out.push(publicPaper(p));
   }
   out.sort(cmpPaper);
+  for (const key of [...PAPER_META_CACHE.keys()]) {
+    if (!nameSet.has(key)) PAPER_META_CACHE.delete(key);
+  }
   return out;
 }
 

@@ -138,12 +138,14 @@ export function createSearchIndex(opts = {}) {
     let updated = 0;
     let removed = 0;
     const errors = [];
+    const trustDirty = typeof o.isDirtyAuthoritative === 'function' ? !!o.isDirtyAuthoritative() : false;
     for (const key of [...entries.keys()]) {
       if (!idSet.has(key)) { entries.delete(key); removed++; }
     }
     for (const id of ids) {
       const existing = entries.get(id);
       const forced = !builtOnce || dirtyAll || dirty.has(id) || !existing;
+      if (!forced && trustDirty) continue;
       if (!forced && typeof o.quickFingerprintOf === 'function') {
         const q = safeQuick(id);
         if (q != null && existing.quickFingerprint === q) continue;

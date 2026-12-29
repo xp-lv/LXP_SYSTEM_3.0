@@ -3024,15 +3024,21 @@ export async function run(T) {
       const paper = o.paper;
       let curNotes = o.notes || [];
       let curLayout = o.layout;
+      const fetchCalls = { paperGet: 0, layoutGet: 0 };
       globalThis.fetch = function (url, init) {
         url = String(url); init = init || {};
         const method = String(init.method || 'GET').toUpperCase();
         if (url === '/api/paper-library/papers/' + paper.id && method === 'GET') {
+          fetchCalls.paperGet++;
           return Promise.resolve(mkRes({
             paper: paper, notes: curNotes, layout: curLayout,
             links: [], linksUpdatedAt: 'T_links', danglingLinkIds: [],
             layoutCorrupt: false, linksCorrupt: false,
           }));
+        }
+        if (url === '/api/paper-library/papers/' + paper.id + '/layout' && method === 'GET') {
+          fetchCalls.layoutGet++;
+          return Promise.resolve(mkRes({ layout: curLayout, corrupt: false }));
         }
         if (/\/layout$/.test(url) && method === 'PUT') {
           const body = JSON.parse(init.body || '{}');
@@ -3056,7 +3062,7 @@ export async function run(T) {
       }
       must(!!el, '性能回归画布浮层未加载');
       await drain(8);
-      return { mod: mod, el: el, setNotes(n) { curNotes = n; }, setLayout(l) { curLayout = l; } };
+      return { mod: mod, el: el, fetchCalls: fetchCalls, setNotes(n) { curNotes = n; }, setLayout(l) { curLayout = l; } };
     }
     function countBodyRenderCalls(el) {
       const state = { calls: 0 };
@@ -3128,23 +3134,33 @@ export async function run(T) {
             if (m) { pendingT.splice(pendingT.indexOf(m), 1); m.fn(); }
           };
           const rectBefore = ballState.rectCalls;
+          const paperGetsBefore = fx.fetchCalls.paperGet;
+          const layoutGetsBefore = fx.fetchCalls.layoutGet;
           inst.emit('change', { data: JSON.stringify({ v: 1, seq: 1, type: 'layout-changed', paperId: 'p_perf', actor: 'user', at: 'T1' }) });
           flushMerge();
           await drain(12);
           raf.pump();
+          eq(fx.fetchCalls.layoutGet - layoutGetsBefore, 1, '纯布局回声改拉轻量 GET /papers/:id/layout');
+          eq(fx.fetchCalls.paperGet - paperGetsBefore, 0, '纯布局回声不得再拉全量 GET /papers/:id');
           eq(ballState.writes, 0, '同内容布局回声不得重建 #plrBalls DOM');
           eq(ballState.rectCalls, rectBefore, '同内容布局回声不得触发 updateBallsActive/syncCanvasBallsLayout');
           eq(bodyCalls.calls, 0, '同内容布局回声不得重算实时跟随线');
-          /* 笔记内容变化：正常重建编号块 */
+          /* 笔记内容变化（非纯布局事件）：仍走全量 GET 并正常重建编号块 */
           fx.setNotes([n1, n2, mkSummary('p_perf', 'pn_3', 'body three')]);
+          const paperGetsBeforeNote = fx.fetchCalls.paperGet;
+          const layoutGetsBeforeNote = fx.fetchCalls.layoutGet;
           inst.emit('change', { data: JSON.stringify({ v: 1, seq: 2, type: 'note-created', paperId: 'p_perf', noteId: 'pn_3', actor: 'zcode', at: 'T2' }) });
           flushMerge();
           await drain(12);
           raf.pump();
+          eq(fx.fetchCalls.paperGet - paperGetsBeforeNote, 1, '非纯事件仍走全量 GET /papers/:id');
+          eq(fx.fetchCalls.layoutGet - layoutGetsBeforeNote, 0, '非纯事件不得改走 /layout');
           must(ballState.writes >= 1, '笔记内容变化应重建编号块 DOM');
           must(/pn_3/.test(fx.el.querySelector('#plrBalls').innerHTML), '新笔记应出现在重建后的编号块 HTML');
           /* 布局展开状态变化（forceRender 路径）：笔记内容未变也重建 */
           const writesBefore = ballState.writes;
+          const paperGetsBeforeLayout = fx.fetchCalls.paperGet;
+          const layoutGetsBeforeLayout = fx.fetchCalls.layoutGet;
           fx.setLayout({
             schema: 'paper-layout/1', paper: 'p_perf', canvas: { x: 0, y: 0, zoom: 1 },
             notes: { pn_1: { x: 1, y: 1, w: 6, h: 5, z: 1, open: false } }, updatedAt: 'T9',
@@ -3153,7 +3169,15 @@ export async function run(T) {
           flushMerge();
           await drain(12);
           raf.pump();
+          eq(fx.fetchCalls.layoutGet - layoutGetsBeforeLayout, 1, '远端布局变化仍走 /layout 轻量端点');
+          eq(fx.fetchCalls.paperGet - paperGetsBeforeLayout, 0, '远端布局变化不得拉全量论文');
           eq(ballState.writes - writesBefore, 1, '布局 notes 展开状态变化（forceRender）仍重建编号块一次');
+          /* resync 仍走全量 GET /papers/:id */
+          const paperGetsBeforeResync = fx.fetchCalls.paperGet;
+          inst.emit('resync', { data: '' });
+          await drain(12);
+          raf.pump();
+          eq(fx.fetchCalls.paperGet - paperGetsBeforeResync, 1, 'resync 仍走全量 GET /papers/:id');
         } finally {
           try { await fx.mod.closeReader(); } catch (_) {}
           await drain(4);
@@ -3256,5 +3280,71 @@ export async function run(T) {
         }
       }, { requestAnimationFrame: raf.requestAnimationFrame, cancelAnimationFrame: raf.cancelAnimationFrame });
     }
+  });
+
+  /* ===== 非 T 回归（2026-12-30 搜索索引性能优化）：watcher 标脏权威时 warm 查询跳过逐篇指纹 stat ===== */
+  await ta('搜索索引回归：watcher 标脏权威时 warm 查询零指纹调用、markDirty 单篇只重建该篇、无 watcher 仍走快速指纹兜底（非 T 回归）', async () => {
+    const { createSearchIndex } = await import('../paper-search-index.js');
+    const papers = [
+      { id: 'p_sidx-1', title: 'Index Alpha', authors: ['Ann'], year: 2020, venue: '', doi: '', abstract: '', tags: ['a'], updatedAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'p_sidx-2', title: 'Index Beta', authors: ['Bob'], year: 2021, venue: '', doi: '', abstract: '', tags: ['b'], updatedAt: '2026-01-02T00:00:00.000Z' },
+    ];
+    const paperById = new Map(papers.map((p) => [p.id, p]));
+    const notesById = new Map([
+      ['p_sidx-1', [{ id: 'pn_si1', body: 'ColdTokenOne' }]],
+      ['p_sidx-2', [{ id: 'pn_si2', body: 'ColdTokenTwo' }]],
+    ]);
+    const quickByPaper = new Map(papers.map((p) => [p.id, 'q1']));
+    const fullByPaper = new Map(papers.map((p) => [p.id, 'f1']));
+    const calls = { quick: 0, full: 0, read: 0 };
+    let dirtyAuthoritative = true;
+    const idx = createSearchIndex({
+      listActivePaperIds: () => [...paperById.keys()],
+      readPaperEntry: (id) => {
+        calls.read++;
+        return { paper: paperById.get(id), notes: (notesById.get(id) || []).slice(), errors: [] };
+      },
+      quickFingerprintOf: (id) => { calls.quick++; return quickByPaper.get(id); },
+      fingerprintOf: (id) => { calls.full++; return fullByPaper.get(id); },
+      isDirtyAuthoritative: () => dirtyAuthoritative,
+    });
+    const hitIds = (q) => [...idx.match(q, 'all').keys()].sort();
+    eqj(hitIds('ColdTokenOne'), ['p_sidx-1'], '冷建后应命中 p_sidx-1');
+    eq(calls.read, 2, '冷建读取 2 篇');
+    /* watcher 权威且无脏标记：warm 查询不调用 quick/full 指纹、不读盘 */
+    let q0 = calls.quick, f0 = calls.full, r0 = calls.read;
+    eqj(hitIds('ColdTokenTwo'), ['p_sidx-2'], 'warm 查询应命中 p_sidx-2');
+    eq(calls.quick - q0, 0, 'warm 查询 quickFingerprintOf 调用 0 次');
+    eq(calls.full - f0, 0, 'warm 查询 fingerprintOf 调用 0 次');
+    eq(calls.read - r0, 0, 'warm 查询不重读论文');
+    /* markDirty 单篇：只重建该篇（updated=1、完整指纹 1 次） */
+    notesById.set('p_sidx-1', [{ id: 'pn_si1', body: 'RebuiltTokenOne' }]);
+    fullByPaper.set('p_sidx-1', 'f2');
+    quickByPaper.set('p_sidx-1', 'q2');
+    idx.markDirty('p_sidx-1');
+    q0 = calls.quick; f0 = calls.full; r0 = calls.read;
+    const syncRes = idx.sync();
+    eq(syncRes.updated, 1, 'markDirty 单篇后只重建 1 篇');
+    eq(syncRes.removed, 0, '不得移除其它论文');
+    eq(calls.full - f0, 1, 'forced 单篇只调用 1 次完整指纹');
+    eq(calls.read - r0, 1, 'forced 单篇只读取 1 篇');
+    eqj(hitIds('RebuiltTokenOne'), ['p_sidx-1'], '重建正文后应命中新词');
+    eqj(hitIds('ColdTokenOne'), [], '重建后旧词不应命中');
+    /* watcher 不可用（isDirtyAuthoritative=false）：仍走原 quick 指纹路径，零变化时跳过重建 */
+    dirtyAuthoritative = false;
+    q0 = calls.quick; f0 = calls.full; r0 = calls.read;
+    eqj(hitIds('ColdTokenTwo'), ['p_sidx-2'], '无 watcher 时 quick 命中仍返回原索引');
+    eq(calls.quick - q0, 2, '无 watcher 时每篇各调用 1 次 quickFingerprintOf');
+    eq(calls.full - f0, 0, 'quick 指纹未变时不调用完整指纹');
+    eq(calls.read - r0, 0, 'quick 指纹未变时不重读论文');
+    /* 无 watcher 时外部改写：quick 与 full 指纹都变化 → 自动重建该篇 */
+    notesById.set('p_sidx-2', [{ id: 'pn_si2', body: 'ExternalTokenTwo' }]);
+    quickByPaper.set('p_sidx-2', 'q2x');
+    fullByPaper.set('p_sidx-2', 'f2x');
+    q0 = calls.quick; f0 = calls.full; r0 = calls.read;
+    eqj(hitIds('ExternalTokenTwo'), ['p_sidx-2'], '无 watcher 时外部改写应经完整指纹发现并重建');
+    eq(calls.full - f0, 1, '仅被改写论文调用 1 次完整指纹');
+    eq(calls.read - r0, 1, '仅被改写论文重读 1 次');
+    eqj(hitIds('ColdTokenTwo'), [], '外部改写后旧词不应命中');
   });
 }
