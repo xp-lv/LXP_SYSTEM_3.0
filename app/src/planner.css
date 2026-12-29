@@ -455,8 +455,8 @@ body.ocean-on #viewPlan .dc-node.dc-vzone{
    卡片右上角「?」打开；高度随内容、底部渐隐、点栏外收起。
    B 档案纸：细横线纸面 / 点线分隔 / 01·02 编号 / 顶标签「属性档案 · DOSSIER」。 */
 #plInspector{
-  position:absolute;z-index:12;top:8px;right:8px;bottom:auto;width:300px;
-  height:auto;max-height:calc(100% - 16px);
+  position:absolute;z-index:12;top:58px;right:8px;bottom:auto;width:300px;
+  height:auto;max-height:calc(100% - 66px);
   display:flex;flex-direction:column;overflow:hidden;
   --pi-c:var(--lx-accent,#8B96F8);
   --pi-fade:46px;
@@ -541,7 +541,7 @@ body.ocean-on #viewPlan .dc-node.dc-vzone{
 #plInspector .pi-foot{margin-top:12px;padding-top:8px;
   border-top:1px dotted var(--lx-line-1);font-size:8.5px;color:var(--lx-text-4)}
 @media(max-width:900px){
-  #plInspector{width:min(300px,calc(100% - 16px));max-height:calc(100% - 16px)}
+  #plInspector{width:min(300px,calc(100% - 16px));max-height:calc(100% - 66px)}
 }
 /* 任务↔论文桥：卡片 meta 里的 📄 N，点击打开论文列表 */
 .dc-node .pl-papers{color:var(--lx-accent,#8B96F8);cursor:pointer;border-radius:4px;

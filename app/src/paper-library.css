@@ -530,3 +530,16 @@
 .plr-arrows{display:none}
 /* D-77 跟随 PDF 编号角标上下平滑移动（与跨窗 view-state 节流周期匹配的线性过渡，仅过渡 top） */
 .plr-ball{transition:top 95ms linear, box-shadow 120ms ease}
+
+/* 窄屏（竖屏）文献库重排：关闭钮钉右上、头部控件收缩，列表与详情上下分区（2026-12-30） */
+@media(max-width:640px){
+  .plb-head{position:relative;gap:6px;padding:8px 46px 8px 10px}
+  .plb-head b{margin-right:0}
+  .plb-head .plb-close{position:absolute;top:8px;right:8px}
+  .plb-search,.plb-tag{width:auto;min-width:0;flex:1 1 70px}
+  .plb-fetch-box{flex:2 1 200px}
+  .plb-fetch-input{min-width:0;flex:1 1 110px}
+  .plb-body{flex-direction:column}
+  .plb-list{width:auto;flex:0 0 auto;max-height:34vh;border-right:0;border-bottom:1px solid var(--lx-line-1)}
+  .plb-side{flex:1 1 auto;min-height:0;padding:12px}
+}

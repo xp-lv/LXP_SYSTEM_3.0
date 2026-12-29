@@ -104,6 +104,31 @@
   padding: 1px 5px;
 }
 
+/* 默认 144×120 小卡头部防挤压：标题单行省略，固定项压缩给标题与正文让出高度（2026-12-30） */
+.plr-overlay .plr-sticky .plr-sticky-head {
+  gap: 4px;
+  padding: 7px 8px 5px;
+}
+.plr-overlay .plr-sticky .plr-sticky-head > span:not([class]) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plr-overlay .plr-sticky .plr-sticky-tools {
+  flex: none;
+  gap: 1px;
+}
+.plr-overlay .plr-sticky .plr-sticky-tools button {
+  padding: 2px 3px !important;
+  font-size: 11px !important;
+}
+.plr-overlay .plr-sticky .plr-sticky-concept-badge {
+  font-size: 10px;
+  padding: 0 4px;
+}
+
 /* 主题标题（17px 衬线，替代与卡片头重复的 H1） */
 .plr-overlay .plr-sticky .plr-sticky-title {
   font-family: "Cambria", "Georgia", "Times New Roman", "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "SimSun", "STSong", serif;
