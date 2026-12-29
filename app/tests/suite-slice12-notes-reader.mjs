@@ -3347,4 +3347,327 @@ export async function run(T) {
     eq(calls.read - r0, 1, '仅被改写论文重读 1 次');
     eqj(hitIds('ColdTokenTwo'), [], '外部改写后旧词不应命中');
   });
+
+  /* ===== 非 T 回归（2026-12-30 UX 修复）：月度页拖卡守卫 ===== */
+  await ta('月度页拖卡守卫回归：过期周先提示 R129 不写不弹成功、空叶提示、guardMut 失败不弹「已落周」（非 T 回归）', async () => {
+    const mpSrc = fs.readFileSync(new URL('../src/monthpage.js', import.meta.url), 'utf8');
+    const govImport = (mpSrc.match(/import\s*\{[^}]*\}\s*from\s*'\.\/governance\.js'/) || [''])[0];
+    must(/\bperiodOpen\b/.test(govImport), 'monthpage 应从 governance 引入 periodOpen');
+    const extractHandlerText = (prop) => {
+      const at = mpSrc.indexOf(prop + ':function(');
+      if (at < 0) return null;
+      const fStart = at + prop.length + 1;
+      const b = mpSrc.indexOf('{', fStart);
+      let depth = 0;
+      for (let j = b; j < mpSrc.length; j++) {
+        const ch = mpSrc[j];
+        if (ch === '{') depth++;
+        else if (ch === '}') { depth--; if (depth === 0) return mpSrc.slice(fStart, j + 1); }
+      }
+      return null;
+    };
+    const dropFnText = extractHandlerText('onDrop');
+    const listFnText = extractHandlerText('onDropList');
+    must(!!dropFnText && !!listFnText, '未能从 monthpage.js 提取 onDrop / onDropList');
+    function makeDropEnv(kind, o) {
+      const log = { toasts: [], collect: 0, guard: 0, reassign: [], renders: 0 };
+      const todayWeek = o.todayWeek || '2026-12-30';
+      const periodOpenStub = (level, wk) => level === 'w' && String(wk) >= todayWeek;
+      const govToast = (m) => { log.toasts.push(String(m == null ? '' : m)); };
+      const collectWeekLeaves = () => { log.collect++; return (o.leaves || []).map(x => ({ id: x })); };
+      const guardMut = (fn) => {
+        log.guard++;
+        if (o.guardOk === false) { log.toasts.push('ERR:guard'); return false; }
+        fn();
+        return true;
+      };
+      const reassignList = (list, level, wk) => {
+        log.reassign.push({ list: list.slice(), level: level, wk: wk });
+        return { moved: o.moved == null ? list.length : o.moved };
+      };
+      const weekLabel = (_mk, wk) => '周' + String(wk).slice(5);
+      const renderMonthPage = () => { log.renders++; };
+      const text = kind === 'list' ? listFnText : dropFnText;
+      const fn = new Function('periodOpen', 'govToast', 'collectWeekLeaves', 'guardMut', 'reassignList',
+        'weekLabel', 'renderMonthPage', 'mk', 'return (' + text + ');')(
+        periodOpenStub, govToast, collectWeekLeaves, guardMut, reassignList, weekLabel, renderMonthPage, '2026-12');
+      return { fn: fn, log: log };
+    }
+    /* 单卡：过期周先于空叶检查被拦截，零写、零重渲染、只弹 1 条 R129 警告 */
+    const s1 = makeDropEnv('single', { leaves: [1] });
+    s1.fn({ title: '卡A' }, { dataset: { wk: '2026-12-23' } });
+    eq(s1.log.collect, 0, '过期周应在 collectWeekLeaves 之前拦截');
+    eq(s1.log.guard, 0, '过期周不得调用 guardMut/reassignList');
+    eq(s1.log.reassign.length, 0, '过期周零写');
+    eq(s1.log.renders, 0, '过期周不重渲染月页');
+    eq(s1.log.toasts.length, 1, '过期周只弹 1 条提示');
+    must(/过期/.test(s1.log.toasts[0]) && /R129/.test(s1.log.toasts[0]), '过期周提示应含过期与 R129：' + s1.log.toasts[0]);
+    must(!/已落周/.test(s1.log.toasts.join('|')), '过期周不得弹「已落周」：' + JSON.stringify(s1.log.toasts));
+    /* 单卡：有效周但无可带排期叶 → 空叶提示、不弹成功 */
+    const s2 = makeDropEnv('single', { leaves: [] });
+    s2.fn({ title: '卡B' }, { dataset: { wk: '2026-12-30' } });
+    eq(s2.log.collect, 1, '有效周应收集排期叶');
+    eq(s2.log.guard, 0, '空叶不得调用 guardMut');
+    eq(s2.log.renders, 0, '空叶不重渲染月页');
+    eq(s2.log.toasts.length, 1, '空叶只弹 1 条提示');
+    must(/没有可改到该周的排期叶/.test(s2.log.toasts[0]), '空叶提示文案不符：' + s2.log.toasts[0]);
+    must(!/已落周/.test(s2.log.toasts.join('|')), '空叶不得弹「已落周」：' + JSON.stringify(s2.log.toasts));
+    /* 单卡：规则拒绝（guardMut 返回 false）→ 不弹成功提示、不重渲染 */
+    const s3 = makeDropEnv('single', { leaves: [1], guardOk: false });
+    s3.fn({ title: '卡C' }, { dataset: { wk: '2026-12-30' } });
+    eq(s3.log.guard, 1, '应调用 guardMut 1 次');
+    eq(s3.log.reassign.length, 0, 'guardMut 拒绝时不执行 reassignList');
+    eq(s3.log.renders, 0, 'guardMut 拒绝不重渲染月页');
+    must(!s3.log.toasts.some(m => /已落周/.test(m)), 'guardMut 失败不得弹「已落周」：' + JSON.stringify(s3.log.toasts));
+    /* 单卡：正常落周 → 仍弹带 moved 数的成功提示并重渲染 */
+    const s4 = makeDropEnv('single', { leaves: [1, 2], moved: 2 });
+    s4.fn({ title: '卡D' }, { dataset: { wk: '2026-12-30' } });
+    eq(s4.log.reassign.length, 1, '正常落周应调 reassignList 1 次');
+    eq(s4.log.reassign[0].level, 'w', 'reassignList 目标级别为周');
+    eq(s4.log.reassign[0].wk, '2026-12-30', 'reassignList 目标周');
+    eq(s4.log.renders, 1, '正常落周后重渲染月页');
+    must(s4.log.toasts.some(m => /已落周/.test(m) && /共带动 2 项/.test(m)), '成功提示应含已落周与 moved 数：' + JSON.stringify(s4.log.toasts));
+    /* 缺 wk 静默返回 */
+    const s5 = makeDropEnv('single', { leaves: [1] });
+    s5.fn({ title: '卡E' }, { dataset: {} });
+    eq(s5.log.toasts.length, 0, '缺 wk 静默返回');
+    eq(s5.log.guard, 0, '缺 wk 不调 guardMut');
+    /* 批量 onDropList 同口径 */
+    const l1 = makeDropEnv('list', { leaves: [1] });
+    l1.fn([{}], { dataset: { wk: '2026-12-23' } });
+    eq(l1.log.collect, 0, '批量过期周应在收集前拦截');
+    eq(l1.log.guard, 0, '批量过期周不得调用 guardMut');
+    must(l1.log.toasts.length === 1 && /R129/.test(l1.log.toasts[0]), '批量过期周提示 R129：' + JSON.stringify(l1.log.toasts));
+    const l2 = makeDropEnv('list', { leaves: [] });
+    l2.fn([{}, {}], { dataset: { wk: '2026-12-30' } });
+    must(l2.log.toasts.length === 1 && /选中的卡没有需要改到这一周的排期叶/.test(l2.log.toasts[0]), '批量空叶保留既有文案：' + JSON.stringify(l2.log.toasts));
+    const l3 = makeDropEnv('list', { leaves: [1], guardOk: false });
+    l3.fn([{}], { dataset: { wk: '2026-12-30' } });
+    eq(l3.log.guard, 1, '批量应调用 guardMut 1 次');
+    eq(l3.log.renders, 0, '批量守卫拒绝不重渲染');
+    must(!l3.log.toasts.some(m => /已落周/.test(m)), '批量 guardMut 失败不得弹「已落周」：' + JSON.stringify(l3.log.toasts));
+    const l4 = makeDropEnv('list', { leaves: [1], moved: 1 });
+    l4.fn([{}, {}], { dataset: { wk: '2026-12-30' } });
+    eq(l4.log.reassign.length, 1, '批量正常落周应调 reassignList 1 次');
+    eq(l4.log.renders, 1, '批量正常落周后重渲染');
+    must(l4.log.toasts.some(m => /已落周/.test(m) && /2 张卡带动 1 项/.test(m)), '批量成功提示含卡数与 moved 数：' + JSON.stringify(l4.log.toasts));
+  });
+
+  /* ===== 非 T 回归（2026-12-30 UX 修复）：放大编辑 Esc 层级 ===== */
+  await ta('放大编辑 Esc 层级回归：第一次 Esc 只关放大层保留草稿与编辑态，第二次 Esc 才进入丢弃确认（非 T 回归）', async () => {
+    await withFakeBrowser(async (b) => {
+      const { createEditorController } = await import('../src/paper-editor.js');
+      let confirmCalls = 0;
+      const recovery = { scheduleDraft() {}, writeDraft() {}, clearDraft() {} };
+      const note = makeAnchoredNote('p_edesc', 'pn_edesc', 'original body', { page: 1, rects: [[0.1, 0.1, 0.4, 0.2]], quote: 'q' });
+      const editor = createEditorController({
+        api: async () => { throw new Error('unexpected api'); },
+        recovery: recovery,
+        getPaperId: () => 'p_edesc', getSessionToken: () => 1, isCurrent: () => true,
+        findNote: () => note, getNotes: () => [note], hasPdf: () => true,
+        confirmDiscard: () => { confirmCalls++; return true; },
+        onNoteUpdated: () => {}, onNoteCreated: () => {},
+        onReanchorRequest: () => {}, onReanchorCancel: () => {}, onToast: () => {},
+      });
+      const keyEvent = (key) => ({
+        key: key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; }, stopPropagation() {},
+      });
+      const card = b.doc.createElement('div');
+      card.className = 'plr-sticky';
+      const maskEl = () => b.dom.body._children.find(c => c.className === 'plr-editor-mask');
+      try {
+        editor.beginEdit('pn_edesc', card);
+        const bodyEl = card.querySelector('.plr-sticky-body');
+        const editorEl = bodyEl._children[0];
+        const editTa = editorEl._children[0];
+        must(editor.isEditing(), '应进入编辑态');
+        editor.openExpanded();
+        const mask = maskEl();
+        must(!!mask, '放大模态未创建');
+        const modal = mask._children[0];
+        const expTa = modal._children.find(c => c.className === 'plr-editor-expanded-input');
+        must(!!expTa, '放大模态缺 textarea');
+        expTa.value = 'expanded draft body';
+        const inputListeners = expTa._listeners.get('input') || [];
+        must(inputListeners.length > 0, '放大 textarea 缺 input 监听');
+        inputListeners.forEach(fn => fn({ target: expTa }));
+        eq(editor.getDraft().body, 'expanded draft body', '输入后草稿同步');
+        /* 第一次 Esc（经放大框 keydown 监听）：只关放大层，保留草稿与编辑态，不调 confirm */
+        const kdListeners = expTa._listeners.get('keydown') || [];
+        must(kdListeners.length > 0, '放大 textarea 缺 keydown 监听');
+        const ev1 = keyEvent('Escape');
+        kdListeners.forEach(fn => fn(ev1));
+        eq(ev1.defaultPrevented, true, '第一次 Esc 应 preventDefault');
+        eq(maskEl(), undefined, '第一次 Esc 应移除 .plr-editor-mask');
+        eq(editor.isEditing(), true, '第一次 Esc 后仍保持编辑态');
+        eq(editor.getDraft().body, 'expanded draft body', '第一次 Esc 后草稿保留');
+        eq(editTa.value, 'expanded draft body', '第一次 Esc 后卡片 textarea 同步保留新正文');
+        eq(confirmCalls, 0, '第一次 Esc 不得调用 confirmDiscard');
+        /* 第二次 Esc：放大层已关，按既有「脏则确认丢弃」流程走 */
+        const ev2 = keyEvent('Escape');
+        eq(editor.onKeyDown(ev2), true, '第二次 Esc 应被消费');
+        eq(confirmCalls, 1, '第二次 Esc 才进入 confirmDiscard');
+        eq(editor.isEditing(), false, '确认丢弃后关闭编辑器');
+        eq(maskEl(), undefined, '关闭后无残留放大层');
+      } finally {
+        editor.destroy();
+      }
+    });
+  });
+
+  /* ===== 非 T 回归（2026-12-30 架构修复）：/reader 论文元数据刷新与换 PDF 重挂 ===== */
+  await ta('阅读器元数据刷新回归：pdf-changed/paper-changed 重拉 /papers/:id 并按新 PDF 重挂，note-created 不拉、resync 拉一次（非 T 回归）', async () => {
+    await withFakeBrowser(async (b) => {
+      const clock = makeControlledClock(1000);
+      const root = b.doc.createElement('div');
+      b.body.appendChild(root);
+      const pdfA = { id: 'sha256:' + 'a'.repeat(64), filename: 'a.pdf', size: 1234, pages: 3 };
+      const pdfB = { id: 'sha256:' + 'b'.repeat(64), filename: 'b.pdf', size: 2345, pages: 4 };
+      let paper = makePaper('p_meta1', 'Reader Meta One');
+      paper.pdfStatus = 'ready';
+      paper.pdf = pdfA;
+      const notes = [makeAnchoredNote('p_meta1', 'pn_m1', 'body m1', { page: 1, rects: [[0.1, 0.1, 0.3, 0.2]], quote: 'q m1' })];
+      const calls = [];
+      const counts = { paper: 0, notes: 0 };
+      const posted = [];
+      const postErrors = [];
+      const fetchImpl = function (url, init) {
+        const u = String(url);
+        const method = String((init && init.method) || 'GET').toUpperCase();
+        calls.push({ url: u, method: method });
+        if (method === 'GET' && u === '/api/paper-library/papers/p_meta1') {
+          counts.paper++;
+          return Promise.resolve(mkRes({ paper: paper }));
+        }
+        if (method === 'GET' && /\/papers\/p_meta1\/notes$/.test(u)) {
+          counts.notes++;
+          return Promise.resolve(mkRes({ notes: notes }));
+        }
+        if (u === '/api/paper-library/context/selection') {
+          let body = {};
+          try { body = JSON.parse(init.body || '{}'); } catch (_) {}
+          posted.push(body);
+          const expectPdf = paper.pdf ? paper.pdf.id : null;
+          if (body.pdfId !== expectPdf) {
+            postErrors.push(body.pdfId);
+            return Promise.resolve(mkRes({ error: 'pdf_mismatch', code: 'pdf_mismatch', message: 'PDF 已更换' }, 422));
+          }
+          return Promise.resolve(mkRes({ ok: true }));
+        }
+        if (u === '/api/paper-library/context/page') return Promise.resolve(mkRes({ ok: true }));
+        return Promise.resolve(mkRes({ error: 'not found' }, 404));
+      };
+      const esInstances = [];
+      function FakeES(url) {
+        this.url = url;
+        this.listeners = Object.create(null);
+        this.closed = false;
+        this.onopen = null;
+        this.onerror = null;
+        esInstances.push(this);
+      }
+      FakeES.prototype.addEventListener = function (type, fn) {
+        (this.listeners[type] || (this.listeners[type] = [])).push(fn);
+      };
+      FakeES.prototype.emit = function (type, ev) {
+        for (const fn of (this.listeners[type] || [])) fn(ev);
+      };
+      FakeES.prototype.close = function () { this.closed = true; };
+      const pdfInstances = [];
+      function pdfFactory(config) {
+        const inst = { config: config, destroyed: 0 };
+        pdfInstances.push(inst);
+        return {
+          setAnchors() {},
+          goToAnchor() { return true; },
+          goToPage() {},
+          getVisibleAnchors() { return []; },
+          clearSelection() {},
+          destroy() { inst.destroyed++; },
+        };
+      }
+      const ch = makeFakeChannel();
+      const toasts = [];
+      const ctl = readerPage.createReaderPageController({
+        root: root, search: '?paper=p_meta1', win: b.win, doc: b.doc,
+        fetchImpl: fetchImpl, channel: ch, pdfFactory: pdfFactory,
+        EventSourceImpl: FakeES,
+        toastFn: function (m, k) { toasts.push({ m: m, k: k }); },
+        now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+      });
+      try {
+        await ctl.start();
+        await drain(10);
+        eq(ctl.getState().pageState, 'reading', '初始进入 reading');
+        eq(pdfInstances.length, 1, '初始创建 1 个 pdfReader');
+        eq(pdfInstances[0].config.url, '/api/paper-library/pdfs/' + encodeURIComponent(pdfA.id), '初始 pdfReader 指向 PDF A');
+        eq(esInstances.length, 1, '建立 1 个 SSE 订阅');
+        eq(findByClass(root, 'rdr-title')[0].textContent, 'Reader Meta One', '初始标题');
+        const es = esInstances[0];
+        /* 初始选区上报（pdfId=A） */
+        pdfInstances[0].config.onSelection({ page: 1, rects: [[0.1, 0.1, 0.3, 0.2]], quote: 'sel A' });
+        clock.advance(80);
+        await drain(10);
+        eq(posted.length, 1, '初始选区应上报 1 次');
+        eq(posted[0].pdfId, pdfA.id, '初始选区快照 pdfId=A');
+        eq(postErrors.length, 0, '初始上报无 422');
+        /* 主窗口重锚：pdf-changed 推新论文元数据（PDF B + 新标题） */
+        paper = Object.assign({}, paper, { title: 'Reader Meta Two', pdf: pdfB });
+        const paperGetsBeforeChange = counts.paper;
+        es.emit('change', { data: JSON.stringify({ v: 1, seq: 2, type: 'pdf-changed', paperId: 'p_meta1', actor: 'user', at: 'T2' }) });
+        clock.advance(150);
+        await drain(12);
+        eq(counts.paper - paperGetsBeforeChange, 1, 'pdf-changed 应重拉 1 次 /papers/:id');
+        eq(findByClass(root, 'rdr-title')[0].textContent, 'Reader Meta Two', '标题随论文元数据刷新');
+        eq(pdfInstances.length, 2, '换 PDF 后应重建 pdfReader');
+        eq(pdfInstances[0].destroyed, 1, '旧 pdfReader 应被 destroy');
+        eq(pdfInstances[1].config.url, '/api/paper-library/pdfs/' + encodeURIComponent(pdfB.id), '新 pdfReader 指向 PDF B');
+        eq(pdfInstances[1].destroyed, 0, '新 pdfReader 未被销毁');
+        /* 换 PDF 后选区上报改用新 pdfId=B，不再 422 */
+        pdfInstances[1].config.onSelection({ page: 1, rects: [[0.2, 0.2, 0.4, 0.3]], quote: 'sel B' });
+        clock.advance(80);
+        await drain(10);
+        eq(posted.length, 2, '换 PDF 后选区应再上报 1 次');
+        eq(posted[1].pdfId, pdfB.id, '换 PDF 后选区快照 pdfId=B');
+        eq(postErrors.length, 0, '换 PDF 后选区上报不得再 422 pdf_mismatch');
+        const askStatus = findByClass(root, 'rdr-ask-status')[0];
+        must(askStatus && !/上下文未同步/.test(String(askStatus.textContent || '')), '换 PDF 后不应出现「上下文未同步」');
+        /* note-created 只重拉笔记、不拉 /papers/:id、不重挂 pdfReader */
+        const paperGetsBeforeNote = counts.paper;
+        const pdfBeforeNote = pdfInstances.length;
+        es.emit('change', { data: JSON.stringify({ v: 1, seq: 3, type: 'note-created', paperId: 'p_meta1', noteId: 'pn_new', actor: 'zcode', at: 'T3' }) });
+        clock.advance(150);
+        await drain(12);
+        eq(counts.paper - paperGetsBeforeNote, 0, 'note-created 不得拉 /papers/:id');
+        eq(pdfInstances.length, pdfBeforeNote, 'note-created 不得重挂 pdfReader');
+        /* 旧形状无 events 的 paper-changed（仅标题变，同一 PDF）：拉元数据、更新标题、不重挂 */
+        paper = Object.assign({}, paper, { title: 'Reader Meta Three' });
+        const paperGetsBeforeOld = counts.paper;
+        es.emit('change', { data: JSON.stringify({ v: 1, seq: 4, type: 'paper-changed', paperId: 'p_meta1', actor: 'user', at: 'T4' }) });
+        clock.advance(150);
+        await drain(12);
+        eq(counts.paper - paperGetsBeforeOld, 1, '旧形状 paper-changed 应重拉 1 次 /papers/:id');
+        eq(findByClass(root, 'rdr-title')[0].textContent, 'Reader Meta Three', '标题更新为 Reader Meta Three');
+        eq(pdfInstances.length, pdfBeforeNote, '同一 PDF 的 paper-changed 不重挂 pdfReader');
+        eq(pdfInstances[1].destroyed, 0, '同一 PDF 时新 pdfReader 保持存活');
+        /* resync 并行重拉论文元数据与笔记（各 1 次） */
+        const paperGetsBeforeResync = counts.paper;
+        const notesGetsBeforeResync = counts.notes;
+        es.emit('resync', { data: '' });
+        await drain(12);
+        eq(counts.paper - paperGetsBeforeResync, 1, 'resync 应重拉 1 次 /papers/:id');
+        eq(counts.notes - notesGetsBeforeResync, 1, 'resync 应重拉 1 次 /notes');
+        eq(pdfInstances.length, pdfBeforeNote, 'resync 同 PDF 不重挂 pdfReader');
+        must(calls.every(c => c.method === 'GET' || c.url === '/api/paper-library/context/selection'),
+          '阅读器非 GET 仅限 /context/selection：' + JSON.stringify(calls.filter(c => c.method !== 'GET' && c.url !== '/api/paper-library/context/selection')));
+        /* 精选断言：重锚后没有重复拉 /papers/:id（只有 pdf-changed、旧形状 paper-changed、resync 三次） */
+        eq(counts.paper, 4, '/papers/:id 总拉取次数应为 初始1 + pdf-changed1 + 旧形状1 + resync1');
+      } finally {
+        ctl.destroy();
+        await drain(4);
+      }
+    });
+  });
 }

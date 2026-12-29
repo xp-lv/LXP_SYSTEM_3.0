@@ -1418,6 +1418,7 @@ export function createEditorController(deps) {
     if (action === 'escape') {
       markHandled(e); safePrevent(e);
       if (st.reanchorPending) { cancelReanchor(); return true; }
+      if (st.expanded) { closeExpanded(); return true; }
       if (isDirtyState(st)) {
         var ok = false;
         try { ok = !!confirmDiscard(); } catch (_) { ok = false; }

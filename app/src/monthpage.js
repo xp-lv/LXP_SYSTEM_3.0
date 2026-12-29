@@ -8,7 +8,7 @@ import {markRendered as viewsMark,showView} from './router.js';
 import {addSubtask,updateTask,removeNode,renameNode,assignPeriod,assignProbePackage,reassignList} from './mutations.js';
 import {weekLabel,today,effTimeline,origTimeline} from './calendar.js';
 import * as q from './queries.js';
-import {isBranch,isSched,isProbe,completionBlockers,underT4,isSchedCard,isActive,unschedTip,overdueLevels,overdueLabel} from './governance.js';
+import {isBranch,isSched,isProbe,periodOpen,completionBlockers,underT4,isSchedCard,isActive,unschedTip,overdueLevels,overdueLabel} from './governance.js';
 import {renderTreePage} from './tree-page.js';
 import {bindInspector,helpOf} from './inspector.js';
 import {attachBadge} from './attachments.js';
@@ -508,21 +508,24 @@ export function renderMonthPage(){
       onDrop:function(n,el){
         var wk=el.dataset.wk;
         if(!wk)return;
+        if(!periodOpen('w',wk)){govToast('该周已过期，不能排入（R129）——改排到未过期的周');return}
         /* 只带走画布上这棵虚拟子树里的未完成排期叶（别的月的卡不在画布上，不动）。
            周分配以月未超时为前提、已完成不可改排、原分配冻结、下级重置——都在原语里（R127–R130）。 */
         var list=collectWeekLeaves([n],wk);
+        if(!list.length){govToast('没有可改到该周的排期叶（已在该周 / 已完成 / 无工时）');return}
         var res={moved:0};
-        guardMut(function(){res=reassignList(list,'w',wk)});
+        if(!guardMut(function(){res=reassignList(list,'w',wk)}))return;
         govToast('已落周 '+weekLabel(mk,wk)+' · 共带动 '+res.moved+' 项（未完成的跟随并重置）');
         renderMonthPage();
       },
       onDropList:function(nodes,el){
         var wk=el.dataset.wk;
         if(!wk)return;
+        if(!periodOpen('w',wk)){govToast('该周已过期，不能排入（R129）——改排到未过期的周');return}
         var list=collectWeekLeaves(nodes,wk);
         if(!list.length){govToast('选中的卡没有需要改到这一周的排期叶（已在这一周 / 已完成）');return}
         var res={moved:0};
-        guardMut(function(){res=reassignList(list,'w',wk)});
+        if(!guardMut(function(){res=reassignList(list,'w',wk)}))return;
         govToast('已落周 '+weekLabel(mk,wk)+' · '+nodes.length+' 张卡带动 '+res.moved+' 项（未完成的跟随并重置）');
         renderMonthPage();
       }

@@ -251,6 +251,7 @@ export function createReaderPageController(opts) {
     launchedLxp: false,
     timeoutToasted: false,
     notesReload: { inFlight: false, rerun: false, pendingBroadcast: false, retries: 0, lastNoteId: null },
+    paperMetaReload: { inFlight: false, rerun: false },
     selectionReporter: null,
     eventsClient: null,
     lastSelectionInfo: null,
@@ -1948,6 +1949,76 @@ export function createReaderPageController(opts) {
     state.notesReload.inFlight = true;
     runNotesReload();
   }
+  /* 论文元数据刷新（重锚换 PDF / 改标题等）：只 GET /papers/:id，不重启阅读器、不动画布绑定。
+     in-flight 与 rerun 合并，失败静默忽略不阻断笔记刷新 */
+  function runPaperMetaReload() {
+    if (state.destroyed) { state.paperMetaReload.inFlight = false; return; }
+    var pid = state.paperId;
+    apiGet('/api/paper-library/papers/' + encodeURIComponent(pid)).then(function (d) {
+      if (state.destroyed) { state.paperMetaReload.inFlight = false; return; }
+      state.paperMetaReload.inFlight = false;
+      if (state.paperId === pid) {
+        var paper = (d && d.paper) ? d.paper : d;
+        if (paper && typeof paper === 'object' && paper.id === state.paperId) applyRefreshedPaperMeta(paper);
+      }
+      if (state.paperMetaReload.rerun) {
+        state.paperMetaReload.rerun = false;
+        refreshPaperMeta();
+      }
+    }).catch(function () {
+      if (state.destroyed) { state.paperMetaReload.inFlight = false; return; }
+      state.paperMetaReload.inFlight = false;
+      if (state.paperMetaReload.rerun) {
+        state.paperMetaReload.rerun = false;
+        refreshPaperMeta();
+      }
+    });
+  }
+  function refreshPaperMeta() {
+    if (state.destroyed || !state.paperId) return;
+    if (state.paperMetaReload.inFlight) {
+      state.paperMetaReload.rerun = true;
+      return;
+    }
+    state.paperMetaReload.inFlight = true;
+    runPaperMetaReload();
+  }
+  function applyRefreshedPaperMeta(paper) {
+    var oldPdfId = (state.paper && state.paper.pdf) ? state.paper.pdf.id : null;
+    var newPdfId = paper.pdf ? paper.pdf.id : null;
+    state.paper = paper;
+    if (els && els.titleEl) {
+      var nextTitle = paper.title == null ? '' : String(paper.title);
+      if (els.titleEl.textContent !== nextTitle) els.titleEl.textContent = nextTitle;
+    }
+    if (newPdfId === oldPdfId) return;
+    /* 重锚已换 PDF：清掉旧 PDF 的选区/提问快照，销毁旧阅读器并按新 PDF 重挂（不走 doStart，保画布绑定） */
+    state.pendingSelection = null;
+    state.lastSelectionInfo = null;
+    state.lastDraftSnapshot = null;
+    clearSelectionDebounce();
+    hideToolbar();
+    closeAskPanel();
+    if (state.pdfReader && typeof state.pdfReader.destroy === 'function') {
+      try { state.pdfReader.destroy(); } catch (_) {}
+    }
+    state.pdfReader = null;
+    if (paper.pdfStatus !== 'ready' || !paper.pdf) {
+      state.pageState = 'unavailable';
+      renderUnavailableView('这篇论文没有 PDF', { title: paper.title || 'LXP 阅读器', showBack: true });
+      return;
+    }
+    if (!els) ensureShell();
+    if (!els) return;
+    state.pageState = 'reading';
+    if (els.titleEl) els.titleEl.textContent = paper.title == null ? '' : String(paper.title);
+    if (els.pageInput) els.pageInput.value = '1';
+    state.currentPage = 1;
+    mountPdfReader(paper);
+    updateBallClasses();
+    applyAnchors();
+    scheduleMarginSync();
+  }
   function retryInitialNotes() {
     if (state.destroyed) return;
     hideNotice();
@@ -2091,6 +2162,30 @@ export function createReaderPageController(opts) {
     destroy();
   }
 
+  function mountPdfReader(paper) {
+    var pdfHeaders = {};
+    try { pdfHeaders = cfg.headersFn() || {}; } catch (_) { pdfHeaders = {}; }
+    try {
+      state.pdfReader = cfg.pdfFactory({
+        container: els.pdfEl,
+        url: '/api/paper-library/pdfs/' + encodeURIComponent(paper.pdf.id),
+        headers: pdfHeaders,
+        fitOnResize: true,
+        onPageChange: onPageChange,
+        onSelection: onSelection,
+        onSelectionReject: onSelectionReject,
+        onViewChange: onViewChange,
+        onReady: function () { if (!state.destroyed) scheduleMarginSync(); },
+        onFallback: onFallback,
+        onAnchorClick: onAnchorClick,
+      });
+    } catch (_) {
+      state.pdfReader = null;
+      showNotice('PDF 无法加载', null);
+    }
+    updateZoomUi();
+  }
+
   async function doStart() {
     var params = parseSearch(cfg.search);
     var paperId = params.paper;
@@ -2115,6 +2210,8 @@ export function createReaderPageController(opts) {
     state.pendingSelection = null;
     state.canvasLink = 'idle';
     state.boundCanvasId = null;
+    state.paperMetaReload.inFlight = false;
+    state.paperMetaReload.rerun = false;
     clearSelectionDebounce();
     if (state.eventsClient) {
       try { state.eventsClient.close(); } catch (_) {}
@@ -2190,27 +2287,7 @@ export function createReaderPageController(opts) {
       clearTimeoutImpl: cfg.clearT,
       throttlePageMs: 1000,
     });
-    var pdfHeaders = {};
-    try { pdfHeaders = cfg.headersFn() || {}; } catch (_) { pdfHeaders = {}; }
-    try {
-      state.pdfReader = cfg.pdfFactory({
-        container: els.pdfEl,
-        url: '/api/paper-library/pdfs/' + encodeURIComponent(paper.pdf.id),
-        headers: pdfHeaders,
-        fitOnResize: true,
-        onPageChange: onPageChange,
-        onSelection: onSelection,
-        onSelectionReject: onSelectionReject,
-        onViewChange: onViewChange,
-        onReady: function () { if (!state.destroyed) scheduleMarginSync(); },
-        onFallback: onFallback,
-        onAnchorClick: onAnchorClick,
-      });
-    } catch (_) {
-      state.pdfReader = null;
-      showNotice('PDF 无法加载', null);
-    }
-    updateZoomUi();
+    mountPdfReader(paper);
     var notesData = null;
     var notesErr = null;
     try {
@@ -2263,10 +2340,23 @@ export function createReaderPageController(opts) {
           } else if (payload && (payload.type === 'layout-changed' || payload.type === 'links-changed')) {
             return;
           }
+          /* 重锚换 PDF / 论文元数据变更并行刷新 state.paper；笔记事件与空轮询帧只重拉笔记 */
+          var metaChanged = false;
+          if (evs && evs.length) {
+            for (var mi = 0; mi < evs.length; mi++) {
+              var mtp = evs[mi] && evs[mi].type;
+              if (mtp === 'pdf-changed' || mtp === 'paper-changed') { metaChanged = true; break; }
+            }
+          } else if (payload && (payload.type === 'pdf-changed' || payload.type === 'paper-changed')) {
+            metaChanged = true;
+          }
+          if (metaChanged) refreshPaperMeta();
           refreshNotesFromServer({ broadcast: false });
         },
         onResync: function () {
-          if (!state.destroyed) refreshNotesFromServer({ broadcast: false });
+          if (state.destroyed) return;
+          refreshPaperMeta();
+          refreshNotesFromServer({ broadcast: false });
         },
       });
     }
