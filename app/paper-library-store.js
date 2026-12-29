@@ -19,7 +19,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CFG = { root: null };
+const CFG = { root: null, realRoot: null }; /* realRoot：configure 时缓存的 root() realpath，避免每次路径校验重复 realpathSync */
 const PAPER_META_CACHE = new Map(); /* 列表元数据缓存：name -> { mtimeMs, size, paper }（stat 校验 + 写路径显式失效） */
 let SAFE_STATE = null;       /* X-18 通用安全状态：未枚举异常后停止写入，等待人工确认复位 */
 const PAPER_STATUS = new Set(['unread', 'reading', 'read', 'skipped']);
@@ -133,10 +133,16 @@ function invalidatePaperMetaCache(action, result) {
   if (id) PAPER_META_CACHE.delete(String(id));
   else PAPER_META_CACHE.clear();
 }
+/* 高频写（画布布局/笔记/关系）只恢复根目录崩溃残留并清理根目录级 .tmp-*，
+   不递归扫 papers/<id>/notes 整库；结构型写、未知 action 与 configure 仍全量递归。 */
+const HOT_SWEEP_ACTIONS = new Set([
+  'updatePaper', 'createNote', 'updateNote', 'deleteNote', 'restoreNote',
+  'saveLayout', 'resetLayout', 'createLink', 'updateLink', 'deleteLink', 'resetLinks',
+]);
 function safeWrite(action, fn) {
   assertNotSafe();
   /* 写前再扫一次崩溃残留：上次进程被杀留下的 .tmp-* 先归位/清理，再开始新写入。 */
-  try { sweepTmpArtifacts(); } catch (_) {}
+  try { sweepTmpArtifacts({ recursive: !HOT_SWEEP_ACTIONS.has(action) }); } catch (_) {}
   try {
     const result = fn();
     invalidatePaperMetaCache(action, result);
@@ -339,14 +345,16 @@ function recoverTmpDirs(protectedPaths) {
     }
   }
 }
-function sweepTmpArtifacts() {
+function sweepTmpArtifacts(opts) {
   if (!CFG.root) return;
+  const maxDepth = (opts && opts.recursive === false) ? 0 : 4;
   const protectedPaths = new Set();
   try { recoverTmpDirs(protectedPaths); } catch (_) {}
-  try { cleanupTmpFiles(CFG.root, 0, protectedPaths); } catch (_) {}
+  try { cleanupTmpFiles(CFG.root, 0, protectedPaths, maxDepth); } catch (_) {}
 }
-function cleanupTmpFiles(dir, depth, protectedPaths) {
-  if ((depth || 0) > 4) return;
+function cleanupTmpFiles(dir, depth, protectedPaths, maxDepth) {
+  const limit = maxDepth == null ? 4 : maxDepth;
+  if ((depth || 0) > limit) return;
   let entries;
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
   for (const ent of entries) {
@@ -357,7 +365,7 @@ function cleanupTmpFiles(dir, depth, protectedPaths) {
         /* 归位/隔离失败的 _trash/dead 备份不能当普通临时目录删掉（会静默丢数据） */
         if (protectedPaths && protectedPaths.has(path.resolve(p))) continue;
         try { fs.rmSync(p, { recursive: true, force: true }); } catch (_) {}
-      } else cleanupTmpFiles(p, (depth || 0) + 1, protectedPaths);
+      } else cleanupTmpFiles(p, (depth || 0) + 1, protectedPaths, limit);
       continue;
     }
     if (ent.name.includes('.tmp-')) { try { fs.unlinkSync(p); } catch (e) {} }
@@ -368,8 +376,11 @@ export function configure(opts) {
   PAPER_META_CACHE.clear();
   CFG.root = path.resolve(o.root || process.env.PAPER_LIBRARY_ROOT ||
     path.join(__dirname, '..', 'paper-library'));
+  CFG.realRoot = null;
   SAFE_STATE = null;
   for (const d of ['papers', 'pdfs', '_trash', '_quarantine', '_audit']) ensureDir(path.join(CFG.root, d));
+  try { CFG.realRoot = fs.realpathSync(CFG.root); }
+  catch (e) { throw fsErr(e, '路径校验'); }
   sweepTmpArtifacts();
   return { root: CFG.root, version: 1 };
 }
@@ -395,7 +406,7 @@ function safeId(id) {
 }
 function assertInside(target) {
   let r;
-  try { r = fs.realpathSync(root()); }
+  try { r = CFG.realRoot || fs.realpathSync(root()); }
   catch (e) { throw fsErr(e, '路径校验'); }
   let cur = path.resolve(target);
   while (!fs.existsSync(cur)) {
@@ -2918,8 +2929,7 @@ function noteView(paper, front, body) {
 }
 
 /* ================= 笔记 CRUD ================= */
-export function listNotes(paperId, opts) {
-  const p = loadPaper(paperId);
+function listNotesOf(p, opts) {
   const includeDeleted = !!(opts && opts.includeDeleted);
   const out = [];
   function scan(dir, isTrash) {
@@ -2950,6 +2960,9 @@ export function listNotes(paperId, opts) {
     return String(a.updatedAt).localeCompare(String(b.updatedAt));
   });
   return out;
+}
+export function listNotes(paperId, opts) {
+  return listNotesOf(loadPaper(paperId), opts);
 }
 
 export function createNote(paperId, data) {
@@ -3200,8 +3213,7 @@ function normalizeLayout(l, paperId) {
     throw err(422, 'layout.updatedAt 非法');
   return l;
 }
-export function readLayout(paperId) {
-  const p = loadPaper(paperId);
+function readLayoutOf(p) {
   const file = layoutFile(p.id);
   let exists = false;
   try { exists = fs.existsSync(file); }
@@ -3213,6 +3225,9 @@ export function readLayout(paperId) {
     /* X-06：布局损坏时回退默认布局，不覆盖原文件 */
     return { layout: defaultLayout(p.id), corrupt: true };
   }
+}
+export function readLayout(paperId) {
+  return readLayoutOf(loadPaper(paperId));
 }
 export function getLayout(paperId) { return readLayout(paperId).layout; }
 export function saveLayout(paperId, layout, base, opts) {
@@ -3416,8 +3431,7 @@ export function normalizeLinks(raw, paperId) {
   return { schema: 'paper-links/1', paper: paperId, links, updatedAt: raw.updatedAt };
 }
 
-export function getLinks(paperId) {
-  const p = loadPaper(paperId);
+function getLinksOf(p) {
   const missing = function () {
     return { links: [], updatedAt: DEFAULT_LINKS_UPDATED_AT, dangling: [], corrupt: true };
   };
@@ -3438,9 +3452,57 @@ export function getLinks(paperId) {
     return missing();
   }
 }
+export function getLinks(paperId) {
+  return getLinksOf(loadPaper(paperId));
+}
+/* GET /papers/:id 一次 bundle 只 loadPaper 一次（原来是 getPaper+listNotes+readLayout+getLinks 各一次） */
+export function getPaperBundle(paperId) {
+  const p = loadPaper(paperId);
+  const notes = listNotesOf(p);
+  const layoutState = readLayoutOf(p);
+  const linksState = getLinksOf(p);
+  return {
+    paper: publicPaper(p),
+    notes,
+    layout: layoutState.layout,
+    layoutCorrupt: layoutState.corrupt,
+    links: linksState.links,
+    linksUpdatedAt: linksState.updatedAt,
+    linksCorrupt: linksState.corrupt,
+    danglingLinkIds: linksState.dangling,
+  };
+}
 
-function resolveLink(linkId) {
+function resolveLink(linkId, paperId) {
   safeId(linkId);
+  if (paperId != null && paperId !== '') {
+    /* 快路径：客户端已知所属论文时只校验该篇；任何损坏/失败零写入并按原口径报错 */
+    safeId(paperId);
+    const pdir = paperDir(paperId);
+    const file = linksFile(paperId);
+    if (!fs.existsSync(file)) throw err(404, 'link not found: ' + linkId);
+    let p = null;
+    let doc = null;
+    let reason = '';
+    try {
+      if (!fs.existsSync(path.join(pdir, 'paper.json'))) throw err(422, 'paper.json 缺失');
+      p = loadPaper(paperId);
+      let raw;
+      try { raw = fs.readFileSync(file, 'utf8'); }
+      catch (e) { throw err(422, 'links.json 读取失败'); }
+      doc = normalizeLinks(JSON.parse(raw), p.id);
+      const sets = noteIdSets(p.id);
+      const badEndpoint = unknownLinkEndpoint(doc, sets);
+      if (badEndpoint) throw err(422, 'links.json 端点不存在：' + badEndpoint);
+    } catch (e) {
+      doc = null;
+      reason = (e && e.message) || String(e);
+    }
+    if (!doc) throw err(422, 'links.json 已损坏；不覆盖原文件：' + reason, { code: 'links_corrupt' });
+    const index = doc.links.findIndex(function (l) { return l.id === linkId; });
+    if (index >= 0) return { paper: p, paperId: p.id, file, doc, index, link: doc.links[index] };
+    throw err(404, 'link not found: ' + linkId);
+  }
   const dir = papersDir();
   if (!fs.existsSync(dir)) throw err(404, 'link not found: ' + linkId);
   let names;
@@ -3577,7 +3639,7 @@ export function createLink(paperId, input, opts) {
 
 export function updateLink(linkId, patch, base, opts) {
   return safeWrite('updateLink', function () {
-    const hit = resolveLink(linkId);
+    const hit = resolveLink(linkId, opts && opts.paperId);
     const doc = hit.doc;
     const index = hit.index;
     const link = hit.link;
@@ -3646,7 +3708,7 @@ export function updateLink(linkId, patch, base, opts) {
 
 export function deleteLink(linkId, base, opts) {
   return safeWrite('deleteLink', function () {
-    const hit = resolveLink(linkId);
+    const hit = resolveLink(linkId, opts && opts.paperId);
     const doc = hit.doc;
     const index = hit.index;
     assertBase({ updatedAt: doc.updatedAt }, base, '关系', 'updatedAt');

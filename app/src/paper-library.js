@@ -2213,13 +2213,17 @@ function loadReader(paperId, focusNoteId, token) {
         }, LINK_WRITE_TIMEOUT_MS);
       },
       updateLink: function (linkId, payload) {
+        var hdrs = { 'Content-Type': 'application/json' };
+        if (typeof paperId === 'string' && paperId) hdrs['X-LXP-Paper-Id'] = paperId;
         return api('/api/paper-library/links/' + encodeURIComponent(linkId), {
-          method: 'PATCH', body: JSON.stringify(payload),
+          method: 'PATCH', headers: safeAuthHeaders(hdrs), body: JSON.stringify(payload),
         }, LINK_WRITE_TIMEOUT_MS);
       },
       deleteLink: function (linkId, payload) {
+        var hdrs = { 'Content-Type': 'application/json' };
+        if (typeof paperId === 'string' && paperId) hdrs['X-LXP-Paper-Id'] = paperId;
         return api('/api/paper-library/links/' + encodeURIComponent(linkId), {
-          method: 'DELETE', body: JSON.stringify(payload),
+          method: 'DELETE', headers: safeAuthHeaders(hdrs), body: JSON.stringify(payload),
         }, LINK_WRITE_TIMEOUT_MS);
       },
       fetchLinks: function (pid) {

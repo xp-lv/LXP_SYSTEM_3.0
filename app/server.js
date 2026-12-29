@@ -1210,20 +1210,7 @@ export function createApp(opts) {
 
     app.get(prefix + '/papers/:id', auth, apiWrap(async function (req, res) {
       res.set('Cache-Control', 'no-store');
-      const paper = paperLibrary.getPaper(req.params.id);
-      const notes = paperLibrary.listNotes(req.params.id);
-      const layoutState = paperLibrary.readLayout(req.params.id);
-      const linksState = paperLibrary.getLinks(req.params.id);
-      res.json({
-        paper,
-        notes,
-        layout: layoutState.layout,
-        layoutCorrupt: layoutState.corrupt,
-        links: linksState.links,
-        linksUpdatedAt: linksState.updatedAt,
-        linksCorrupt: linksState.corrupt,
-        danglingLinkIds: linksState.dangling,
-      });
+      res.json(paperLibrary.getPaperBundle(req.params.id));
     }));
 
     /* 切片 6：按页读取已登记 PDF 的文本（只认 paper.pdf.id，不接受任意路径/pdfId） */
@@ -1425,13 +1412,17 @@ export function createApp(opts) {
     }));
 
     app.patch(prefix + '/links/:id', auth, apiWrap(async function (req, res) {
-      const out = paperLibrary.updateLink(req.params.id, req.body || {}, req.body || {}, { actor });
+      const rawPaperId = req.headers['x-lxp-paper-id'];
+      const paperId = typeof rawPaperId === 'string' && rawPaperId.trim() ? rawPaperId.trim() : undefined;
+      const out = paperLibrary.updateLink(req.params.id, req.body || {}, req.body || {}, { actor, paperId });
       if (out && out.paperId) publishPaperEvent('links-changed', { paperId: out.paperId, actor });
       res.json(out);
     }));
 
     app.delete(prefix + '/links/:id', auth, apiWrap(async function (req, res) {
-      const out = paperLibrary.deleteLink(req.params.id, req.body || {}, { actor });
+      const rawPaperId = req.headers['x-lxp-paper-id'];
+      const paperId = typeof rawPaperId === 'string' && rawPaperId.trim() ? rawPaperId.trim() : undefined;
+      const out = paperLibrary.deleteLink(req.params.id, req.body || {}, { actor, paperId });
       if (out && out.paperId) publishPaperEvent('links-changed', { paperId: out.paperId, actor });
       res.json(out);
     }));
