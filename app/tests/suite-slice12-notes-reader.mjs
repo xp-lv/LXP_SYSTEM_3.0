@@ -3670,4 +3670,296 @@ export async function run(T) {
       }
     });
   });
+
+  /* ===== 非 T 回归（2026-12-30 画布 SSE links-changed 刷新）：纯 links-changed 只刷关系镜像（/links 1 次、/layout 0、/papers 0），新关系出现在 SVG；同批含 layout-changed 时两边各拉一次 ===== */
+  await ta('画布 SSE links-changed 回归：只拉 /links 刷新关系镜像并使新关系出现在 SVG（非 T 回归）', async () => {
+    function makeRafQueue() {
+      let rafSeq = 0;
+      const q = new Map();
+      return {
+        requestAnimationFrame(fn) { const id = ++rafSeq; q.set(id, fn); return id; },
+        cancelAnimationFrame(id) { q.delete(id); },
+        pump() {
+          const entries = Array.from(q.entries());
+          q.clear();
+          let ran = 0;
+          for (const [, fn] of entries) { ran++; try { fn(); } catch (_) {} }
+          return ran;
+        },
+      };
+    }
+    function mkSummary(paperId, id, body) {
+      return {
+        schema: 'paper-note/1', id: id, paper: paperId, pdfId: null, type: 'paper-summary',
+        anchor: null, tags: [], contextTaskId: null,
+        createdAt: '2026-01-05T00:00:00.000Z', updatedAt: '2026-01-05T00:00:00.000Z', deletedAt: null,
+        body: body, contentHash: 'sha256:test-' + id,
+      };
+    }
+    function baseLayout(paperId, notes) {
+      return {
+        schema: 'paper-layout/1', paper: paperId, canvas: { x: 0, y: 0, zoom: 1 },
+        notes: notes || { pn_1: { x: 1, y: 1, w: 6, h: 5, z: 1, open: true } },
+        updatedAt: 'T0',
+      };
+    }
+    async function openLinksFixture(b, o) {
+      const paper = o.paper;
+      let curNotes = o.notes || [];
+      let curLayout = o.layout;
+      let curLinks = o.links || [];
+      const fetchCalls = { paperGet: 0, layoutGet: 0, linksGet: 0, notesGet: 0 };
+      globalThis.fetch = function (url, init) {
+        url = String(url); init = init || {};
+        const method = String(init.method || 'GET').toUpperCase();
+        if (url === '/api/paper-library/papers/' + paper.id && method === 'GET') {
+          fetchCalls.paperGet++;
+          return Promise.resolve(mkRes({
+            paper: paper, notes: curNotes, layout: curLayout,
+            links: curLinks, linksUpdatedAt: 'T_links', danglingLinkIds: [],
+            layoutCorrupt: false, linksCorrupt: false,
+          }));
+        }
+        if (url === '/api/paper-library/papers/' + paper.id + '/layout' && method === 'GET') {
+          fetchCalls.layoutGet++;
+          return Promise.resolve(mkRes({ layout: curLayout, corrupt: false }));
+        }
+        if (url === '/api/paper-library/papers/' + paper.id + '/links' && method === 'GET') {
+          fetchCalls.linksGet++;
+          return Promise.resolve(mkRes({ links: curLinks, updatedAt: 'T_links', dangling: [] }));
+        }
+        if (/\/notes$/.test(url) && method === 'GET') {
+          fetchCalls.notesGet++;
+          return Promise.resolve(mkRes({ notes: curNotes }));
+        }
+        return Promise.resolve(mkRes({ error: 'not found' }, 404));
+      };
+      const mod = await import('../src/paper-library.js?slice12-links=' + (++canvasImportSeq));
+      mod.openReader(paper.id, null, o.openOpts || {});
+      let el = null;
+      for (let i = 0; i < 200 && !el; i++) {
+        await tick();
+        el = (b.dom.body._children || []).find(c => c.className === 'plr-overlay');
+        if (el && el.querySelector('#plrTitle').textContent !== paper.title) el = null;
+      }
+      must(!!el, 'links 刷新回归画布浮层未加载');
+      await drain(8);
+      return { mod: mod, el: el, fetchCalls: fetchCalls, setLinks(l) { curLinks = l; }, setLayout(l) { curLayout = l; } };
+    }
+    const raf = makeRafQueue();
+    await withFakeBrowser(async (b) => {
+      const instances = [];
+      function FakeES(url) {
+        this.url = url; this.listeners = Object.create(null); this.closed = false;
+        this.onopen = null; this.onerror = null; instances.push(this);
+      }
+      FakeES.prototype.addEventListener = function (type, fn) {
+        (this.listeners[type] || (this.listeners[type] = [])).push(fn);
+      };
+      FakeES.prototype.emit = function (type, ev) {
+        for (const fn of (this.listeners[type] || [])) fn(ev);
+      };
+      FakeES.prototype.close = function () { this.closed = true; };
+      const pendingT = [];
+      let tid = 0;
+      const paper = makePaper('p_links', 'Links SSE Paper');
+      paper.pdfStatus = 'none'; paper.pdf = null;
+      const n1 = mkSummary('p_links', 'pn_1', 'body one');
+      const n2 = mkSummary('p_links', 'pn_2', 'body two');
+      const fx = await openLinksFixture(b, {
+        paper: paper, notes: [n1, n2], links: [],
+        layout: baseLayout('p_links', {
+          pn_1: { x: 1, y: 1, w: 6, h: 5, z: 1, open: true },
+          pn_2: { x: 9, y: 1, w: 6, h: 5, z: 2, open: true },
+        }),
+        openOpts: {
+          EventSourceImpl: FakeES,
+          setTimeoutImpl(fn, ms) { const id = ++tid; pendingT.push({ id: id, fn: fn, ms: ms }); return id; },
+          clearTimeoutImpl(id) { const i = pendingT.findIndex(x => x.id === id); if (i >= 0) pendingT.splice(i, 1); },
+          now: () => 1000,
+          mergeMs: 150,
+        },
+      });
+      try {
+        eq(instances.length, 1, '画布按 paperId 建立一个 SSE 订阅');
+        const inst = instances[0];
+        raf.pump();
+        const linksSvg = fx.el.querySelector('#plrLinks');
+        must(!/data-link-id="lnk_new"/.test(String(linksSvg.innerHTML || '')), '初始 SVG 不应含新关系');
+        const flushMerge = () => {
+          const m = pendingT.find(x => x.ms === 150);
+          if (m) { pendingT.splice(pendingT.indexOf(m), 1); m.fn(); }
+        };
+        /* 纯 links-changed：GET /links 1 次，GET /layout 0 次、GET /papers/:id 0 次 */
+        fx.setLinks([{ id: 'lnk_new', from: 'pn_1', to: 'pn_2', type: 'supports', label: '新关系', createdAt: 'T1', updatedAt: 'T1' }]);
+        const before = { links: fx.fetchCalls.linksGet, layout: fx.fetchCalls.layoutGet, paper: fx.fetchCalls.paperGet };
+        inst.emit('change', { data: JSON.stringify({ v: 1, seq: 1, type: 'links-changed', paperId: 'p_links', actor: 'user', at: 'T1' }) });
+        flushMerge();
+        await drain(14);
+        eq(fx.fetchCalls.linksGet - before.links, 1, 'links-changed 应拉 1 次 GET /papers/:id/links');
+        eq(fx.fetchCalls.layoutGet - before.layout, 0, '纯 links-changed 不得拉 GET /layout');
+        eq(fx.fetchCalls.paperGet - before.paper, 0, '纯 links-changed 不得拉全量 GET /papers/:id');
+        raf.pump();
+        must(/data-link-id="lnk_new"/.test(String(linksSvg.innerHTML || '')), '新关系应出现在 #plrLinks SVG（不重开即见）：' + String(linksSvg.innerHTML || '').slice(0, 400));
+        /* 同批含 layout-changed + links-changed（SSE 合并信封 events[]）：走 /layout 并附刷 /links，不拉全量 */
+        fx.setLinks([
+          { id: 'lnk_new', from: 'pn_1', to: 'pn_2', type: 'supports', label: '新关系', createdAt: 'T1', updatedAt: 'T1' },
+          { id: 'lnk_two', from: 'pn_2', to: 'pn_1', type: 'cites', label: '第二条', createdAt: 'T2', updatedAt: 'T2' },
+        ]);
+        fx.setLayout({
+          schema: 'paper-layout/1', paper: 'p_links', canvas: { x: 0, y: 0, zoom: 1 },
+          notes: {
+            pn_1: { x: 1, y: 1, w: 6, h: 5, z: 1, open: true },
+            pn_2: { x: 10, y: 2, w: 6, h: 5, z: 2, open: true },
+          },
+          updatedAt: 'T9',
+        });
+        const before2 = { links: fx.fetchCalls.linksGet, layout: fx.fetchCalls.layoutGet, paper: fx.fetchCalls.paperGet };
+        inst.emit('change', { data: JSON.stringify({ v: 1, seq: 2, type: 'layout-changed', paperId: 'p_links', actor: 'user', at: 'T2' }) });
+        inst.emit('change', { data: JSON.stringify({ v: 1, seq: 3, type: 'links-changed', paperId: 'p_links', actor: 'user', at: 'T3' }) });
+        flushMerge();
+        await drain(16);
+        eq(fx.fetchCalls.layoutGet - before2.layout, 1, '同批含 layout-changed 仍走 /layout 1 次');
+        eq(fx.fetchCalls.linksGet - before2.links, 1, '同批含 links-changed 应附刷 /links 1 次');
+        eq(fx.fetchCalls.paperGet - before2.paper, 0, '同批纯布局+关系仍不得拉全量 /papers/:id');
+        raf.pump();
+        must(/data-link-id="lnk_two"/.test(String(linksSvg.innerHTML || '')), '同批刷新后第二条关系也出现在 SVG');
+      } finally {
+        try { await fx.mod.closeReader(); } catch (_) {}
+        await drain(4);
+      }
+    }, { requestAnimationFrame: raf.requestAnimationFrame, cancelAnimationFrame: raf.cancelAnimationFrame });
+  });
+
+  /* ===== 非 T 回归（2026-12-30 编号块连线路由缓存）：输入不变跳过 routeMetroBallLinks 与 #plrBallLinks 重建，仍每帧读 #plrBody，几何变化才重算 ===== */
+  await ta('编号块连线输入签名缓存回归：输入不变不重建 #plrBallLinks 且仍读 #plrBody，几何变化才重算（非 T 回归）', async () => {
+    function makeRafQueue() {
+      let rafSeq = 0;
+      const q = new Map();
+      return {
+        requestAnimationFrame(fn) { const id = ++rafSeq; q.set(id, fn); return id; },
+        cancelAnimationFrame(id) { q.delete(id); },
+        pump() {
+          const entries = Array.from(q.entries());
+          q.clear();
+          let ran = 0;
+          for (const [, fn] of entries) { ran++; try { fn(); } catch (_) {} }
+          return ran;
+        },
+      };
+    }
+    function fireEl(el, type, ev) {
+      const a = el && el._listeners && el._listeners.get(type);
+      must(!!a && a.length > 0, '缺少事件监听：' + type);
+      a.slice().forEach((fn) => fn(ev || {}));
+    }
+    function mkSummary(paperId, id, body) {
+      return {
+        schema: 'paper-note/1', id: id, paper: paperId, pdfId: null, type: 'paper-summary',
+        anchor: null, tags: [], contextTaskId: null,
+        createdAt: '2026-01-05T00:00:00.000Z', updatedAt: '2026-01-05T00:00:00.000Z', deletedAt: null,
+        body: body, contentHash: 'sha256:test-' + id,
+      };
+    }
+    const raf = makeRafQueue();
+    await withFakeBrowser(async (b) => {
+      const paper = makePaper('p_ballcache', 'Ball Cache Paper');
+      paper.pdfStatus = 'none'; paper.pdf = null;
+      const note = mkSummary('p_ballcache', 'pn_1', 'cache body');
+      const layout = {
+        schema: 'paper-layout/1', paper: 'p_ballcache', canvas: { x: 0, y: 0, zoom: 1 },
+        notes: { pn_1: { x: 1, y: 1, w: 6, h: 5, z: 1, open: true } },
+        updatedAt: 'T0',
+      };
+      globalThis.fetch = function (url, init) {
+        url = String(url); init = init || {};
+        const method = String(init.method || 'GET').toUpperCase();
+        if (url === '/api/paper-library/papers/p_ballcache' && method === 'GET') {
+          return Promise.resolve(mkRes({
+            paper: paper, notes: [note], layout: layout,
+            links: [], linksUpdatedAt: 'T_links', danglingLinkIds: [],
+            layoutCorrupt: false, linksCorrupt: false,
+          }));
+        }
+        if (url === '/api/paper-library/papers/p_ballcache/layout' && method === 'GET') {
+          return Promise.resolve(mkRes({ layout: layout, corrupt: false }));
+        }
+        if (/\/layout$/.test(url) && method === 'PUT') {
+          return Promise.resolve(mkRes({ layout: layout }));
+        }
+        if (/\/notes$/.test(url) && method === 'GET') return Promise.resolve(mkRes({ notes: [note] }));
+        return Promise.resolve(mkRes({ error: 'not found' }, 404));
+      };
+      const mod = await import('../src/paper-library.js?slice12-ballcache=' + (++canvasImportSeq));
+      mod.openReader(paper.id, null, {});
+      let el = null;
+      for (let i = 0; i < 200 && !el; i++) {
+        await tick();
+        el = (b.dom.body._children || []).find(c => c.className === 'plr-overlay');
+        if (el && el.querySelector('#plrTitle').textContent !== paper.title) el = null;
+      }
+      must(!!el, '球线缓存回归画布浮层未加载');
+      await drain(8);
+      try {
+        raf.pump();
+        const bodyCalls = { calls: 0 };
+        const bodyEl = el.querySelector('#plrBody');
+        bodyEl.getBoundingClientRect = function () {
+          bodyCalls.calls++;
+          return { left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800 };
+        };
+        const canvasEl = el.querySelector('#plrCanvas');
+        canvasEl.getBoundingClientRect = function () {
+          return { left: 0, top: 0, right: 640, bottom: 480, width: 640, height: 480 };
+        };
+        const ballSvg = el.querySelector('#plrBallLinks');
+        let ballWrites = 0, ballHtml = '';
+        Object.defineProperty(ballSvg, 'innerHTML', {
+          configurable: true,
+          get() { return ballHtml; },
+          set(v) { ballWrites++; ballHtml = String(v); },
+        });
+        const cardBox = { left: 320, top: 120, right: 440, bottom: 240, width: 120, height: 120 };
+        const cardEl = { dataset: { note: 'pn_1' }, getBoundingClientRect: function () { return cardBox; } };
+        const ballBox = { left: 20, top: 150, right: 48, bottom: 176, width: 28, height: 26 };
+        const ballEl = { hidden: false, dataset: { note: 'pn_1' }, getBoundingClientRect: function () { return ballBox; } };
+        el.querySelectorAll = function (sel) {
+          if (sel === '.plr-sticky') return [cardEl];
+          if (sel === '.plr-ball') return [ballEl];
+          return [];
+        };
+        const pdfHost = el.querySelector('#plrPdf');
+        const step = () => { fireEl(pdfHost, 'scroll', {}); raf.pump(); };
+        /* 首次：几何输入 → 调 routeMetroBallLinks 并写 #plrBallLinks 一次 */
+        step();
+        eq(bodyCalls.calls, 1, '渲染一帧读 1 次 #plrBody 尺寸');
+        eq(ballWrites, 1, '首次渲染应写入 #plrBallLinks 一次');
+        must(/data-note-id="pn_1"/.test(ballHtml) && /plr-ball-link-start-dot/.test(ballHtml),
+          '首次渲染应生成编号块连线 DOM：' + ballHtml.slice(0, 300));
+        const firstHtml = ballHtml;
+        /* 输入未变：缓存命中，跳过路由与 innerHTML 重建，但仍读 #plrBody */
+        step();
+        eq(bodyCalls.calls, 2, '缓存命中仍每帧读 #plrBody 尺寸（守住 countBodyRenderCalls 契约）');
+        eq(ballWrites, 1, '输入未变不得重建 #plrBallLinks innerHTML');
+        eq(ballHtml, firstHtml, '输入未变缓存输出保持同一份 HTML');
+        /* 几何变化（卡片与编号块移动）：签名变化触发重算并重建 */
+        cardBox.left += 20; cardBox.right += 20; cardBox.top += 30; cardBox.bottom += 30;
+        ballBox.top += 40; ballBox.bottom += 40;
+        step();
+        eq(ballWrites, 2, '几何变化应重新路由并重建 #plrBallLinks');
+        must(ballHtml !== firstHtml, '几何变化后连线路径应更新');
+        /* 再次静止：重新进入缓存命中 */
+        step();
+        eq(ballWrites, 2, '静止后再次命中缓存不重建');
+        eq(bodyCalls.calls, 4, '缓存命中每帧仍读 #plrBody');
+        /* 源码契约：缓存命中仍把缓存路线段填回 drawnSegs 供主箭头避让 */
+        const libSrc = fs.readFileSync(new URL('../src/paper-library.js', import.meta.url), 'utf8');
+        must(libSrc.includes('liveBallLinksCache') && libSrc.includes('drawnSegs.push(cachedSegs[csI])'),
+          '缓存命中应把缓存路线段填回 drawnSegs 供主箭头避让');
+      } finally {
+        try { await mod.closeReader(); } catch (_) {}
+        await drain(4);
+      }
+    }, { requestAnimationFrame: raf.requestAnimationFrame, cancelAnimationFrame: raf.cancelAnimationFrame });
+  });
 }

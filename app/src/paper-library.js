@@ -125,6 +125,9 @@ var pendingExpandIds = [];
 var autoExpandBusy = false;
 var canvasEventsRefreshInFlight = false;
 var canvasEventsRefreshAgain = false;
+/* 切片 12 后续：links-changed 独立刷新关系镜像的单飞/补拉标志（不依赖布局刷新在飞状态） */
+var canvasLinksRefreshInFlight = false;
+var canvasLinksRefreshAgain = false;
 var noteDialogOpen = false;
 var canvasDragging = false;
 var autoExpandedIds = new Set();
@@ -2175,6 +2178,9 @@ function loadReader(paperId, focusNoteId, token) {
     pendingExpandIds = [];
     canvasEventsRefreshInFlight = false;
     canvasEventsRefreshAgain = false;
+    canvasLinksRefreshInFlight = false;
+    canvasLinksRefreshAgain = false;
+    resetLiveBallLinksCache();
     autoExpandBusy = false;
     autoExpandedIds = new Set();
     currentLayout = normalizeLayoutClient(d.layout);
@@ -4210,6 +4216,18 @@ function cardInnerBox(b, inset) {
   return [b[0] + ins, b[1] + ins, b[2] - ins, b[3] - ins];
 }
 
+/* 编号块连线输入签名缓存：可见球（id/颜色/0.5px 量化 ballBox+cardBox）、全体卡片量化盒、视图变换与
+   画布矩形都未变时，跳过 routeMetroBallLinks 与 #plrBallLinks DOM 重建，仍把缓存路线 points 填进 drawnSegs
+   供主箭头避让；#plrBody.getBoundingClientRect() 每帧照读以保留原有渲染/测试契约 */
+var liveBallLinksCache = { sig: '', svg: null, routes: [], html: '', segs: [] };
+function resetLiveBallLinksCache() {
+  liveBallLinksCache.sig = '';
+  liveBallLinksCache.svg = null;
+  liveBallLinksCache.routes = [];
+  liveBallLinksCache.html = '';
+  liveBallLinksCache.segs = [];
+}
+
 /* 实时跟随线渲染器（主箭头 + 编号块连线）：
    - 每帧读 DOM 实时位置（含 CSS 过渡插值）快速绘制，跟手不延迟；
    - 经 routeOneWireFast 避障路由：绝不横穿其它便利贴卡片、线之间不交叉、拐角少且带圆角；
@@ -4278,31 +4296,71 @@ function renderLiveFollowWires(skipMainArrows) {
       return [(b[0] - originX) / zoomB, (b[1] - originY) / zoomB, (b[2] - originX) / zoomB, (b[3] - originY) / zoomB];
     });
 
+    /* 输入签名（0.5px 量化卡片/球盒与画布视口，zoom 精确保留）：签名与上次相同且 DOM 节点未换时
+       整段路由与 #plrBallLinks.innerHTML 重建都可跳过，每帧读 #plrBody 与可见球/卡片位置的开销保留 */
+    var sigParts = [];
+    for (var siq = 0; siq < ballItems.length; siq++) {
+      var biQ = ballItems[siq];
+      var bq = biQ.ballBox, cq = biQ.cardBox;
+      sigParts.push(biQ.noteId + ':' + biQ.color + ':' +
+        Math.round(bq[0] * 2) + ',' + Math.round(bq[1] * 2) + ',' + Math.round(bq[2] * 2) + ',' + Math.round(bq[3] * 2) + '>' +
+        Math.round(cq[0] * 2) + ',' + Math.round(cq[1] * 2) + ',' + Math.round(cq[2] * 2) + ',' + Math.round(cq[3] * 2));
+    }
+    sigParts.push('|C');
+    for (var cqI = 0; cqI < allCardBoxes.length; cqI++) {
+      var cqB = allCardBoxes[cqI];
+      sigParts.push(Math.round(cqB[0] * 2) + ',' + Math.round(cqB[1] * 2) + ',' + Math.round(cqB[2] * 2) + ',' + Math.round(cqB[3] * 2));
+    }
+    sigParts.push('|V' + Math.round(originX * 2) + ',' + Math.round(originY * 2) + ',' + zoomB);
+    sigParts.push('|R' + (canvasRectB ? canvasRectB.map(function (v) { return Math.round(v * 2); }).join(',') : '-'));
+    var ballSig = sigParts.join(';');
+    var ballCacheHit = liveBallLinksCache.svg === svgB && liveBallLinksCache.sig === ballSig;
     var metroRoutes = [];
-    try {
-      metroRoutes = routeMetroBallLinks(ballItems, cardBoxesWorldB, { originX: originX, originY: originY, zoom: zoomB }, { radius: 8, hopR: 5.8, bendPenalty: 64, minSep: 5.5, canvasRect: canvasRectB });
-    } catch (_) { metroRoutes = []; }
+    if (ballCacheHit) {
+      metroRoutes = liveBallLinksCache.routes;
+      var cachedSegs = liveBallLinksCache.segs;
+      for (var csI = 0; csI < cachedSegs.length; csI++) drawnSegs.push(cachedSegs[csI]);
+    } else {
+      try {
+        metroRoutes = routeMetroBallLinks(ballItems, cardBoxesWorldB, { originX: originX, originY: originY, zoom: zoomB }, { radius: 8, hopR: 5.8, bendPenalty: 64, minSep: 5.5, canvasRect: canvasRectB });
+      } catch (_) { metroRoutes = []; }
+    }
     var seenIds = Object.create(null);
     var bCaseParts = [], bCoreParts = [], bRingParts = [];
-    for (var ri = 0; ri < metroRoutes.length; ri++) {
-      var mr = metroRoutes[ri];
-      if (!mr || !mr.d) continue;
-      seenIds[mr.noteId] = 1;
-      var col = /^#[0-9a-f]{6}$/i.test(mr.color || '') ? mr.color : '#e8a4c4';
-      var idAttr = escHtml(mr.noteId);
-      bCaseParts.push('<path class="plr-ball-link-casing" data-note-id="' + idAttr + '" d="' + mr.d + '" fill="none" stroke="#161B24" stroke-opacity="0.88" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>');
-      bCoreParts.push('<path class="plr-ball-link" data-note-id="' + idAttr + '" d="' + mr.d + '" fill="none" stroke="' + hexToRgba(col, 0.92) + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>');
-      bRingParts.push('<circle class="plr-ball-link-start-dot" data-note-id="' + idAttr + '" cx="' + mr.fromPt.x.toFixed(1) + '" cy="' + mr.fromPt.y.toFixed(1) + '" r="4.1" fill="#F7F4EC" stroke="' + col + '" stroke-width="2" pointer-events="none"/>');
-      bRingParts.push('<circle class="plr-ball-link-dot" data-note-id="' + idAttr + '" cx="' + mr.toPt.x.toFixed(1) + '" cy="' + mr.toPt.y.toFixed(1) + '" r="4.3" fill="' + col + '" stroke="#F7F4EC" stroke-width="1.7" pointer-events="none"/>');
-      if (Array.isArray(mr.points)) {
-        for (var si = 0; si < mr.points.length - 1; si++) drawnSegs.push([mr.points[si][0], mr.points[si][1], mr.points[si + 1][0], mr.points[si + 1][1]]);
+    var builtSegs = [];
+    if (!ballCacheHit) {
+      for (var ri = 0; ri < metroRoutes.length; ri++) {
+        var mr = metroRoutes[ri];
+        if (!mr || !mr.d) continue;
+        seenIds[mr.noteId] = 1;
+        var col = /^#[0-9a-f]{6}$/i.test(mr.color || '') ? mr.color : '#e8a4c4';
+        var idAttr = escHtml(mr.noteId);
+        bCaseParts.push('<path class="plr-ball-link-casing" data-note-id="' + idAttr + '" d="' + mr.d + '" fill="none" stroke="#161B24" stroke-opacity="0.88" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>');
+        bCoreParts.push('<path class="plr-ball-link" data-note-id="' + idAttr + '" d="' + mr.d + '" fill="none" stroke="' + hexToRgba(col, 0.92) + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>');
+        bRingParts.push('<circle class="plr-ball-link-start-dot" data-note-id="' + idAttr + '" cx="' + mr.fromPt.x.toFixed(1) + '" cy="' + mr.fromPt.y.toFixed(1) + '" r="4.1" fill="#F7F4EC" stroke="' + col + '" stroke-width="2" pointer-events="none"/>');
+        bRingParts.push('<circle class="plr-ball-link-dot" data-note-id="' + idAttr + '" cx="' + mr.toPt.x.toFixed(1) + '" cy="' + mr.toPt.y.toFixed(1) + '" r="4.3" fill="' + col + '" stroke="#F7F4EC" stroke-width="1.7" pointer-events="none"/>');
+        if (Array.isArray(mr.points)) {
+          for (var si = 0; si < mr.points.length - 1; si++) {
+            var segQ = [mr.points[si][0], mr.points[si][1], mr.points[si + 1][0], mr.points[si + 1][1]];
+            builtSegs.push(segQ);
+            drawnSegs.push(segQ);
+          }
+        }
       }
     }
     /* 不再有任何未校验的直线/折线兜底：routeMetroBallLinks 找不到不穿卡路径时宁可不画，也绝不横穿便利贴 */
     svgB.setAttribute('width', String(Math.round(br.width)));
     svgB.setAttribute('height', String(Math.round(br.height)));
     svgB.setAttribute('viewBox', '0 0 ' + br.width + ' ' + br.height);
-    svgB.innerHTML = bCaseParts.join('') + bCoreParts.join('') + bRingParts.join('');
+    if (!ballCacheHit) {
+      var ballLinksHtml = bCaseParts.join('') + bCoreParts.join('') + bRingParts.join('');
+      svgB.innerHTML = ballLinksHtml;
+      liveBallLinksCache.sig = ballSig;
+      liveBallLinksCache.svg = svgB;
+      liveBallLinksCache.routes = metroRoutes;
+      liveBallLinksCache.html = ballLinksHtml;
+      liveBallLinksCache.segs = builtSegs;
+    }
   }
 
   /* 2) 主箭头连线（避开所有非归属卡片，并避让已画的编号块线）；skipMainArrows 供降级隔帧与同步球线路径复用 */
@@ -4848,6 +4906,7 @@ function closeReaderInternal(refreshLibrarySide, closeReason) {
   cleanupFns.forEach(function (fn) { try { fn(); } catch (e) {} });
   cleanupFns = [];
   if (readerEl) { readerEl.remove(); readerEl = null; }
+  resetLiveBallLinksCache();
   layoutCtx = null;
   currentPaper = null;
   currentNotes = [];
@@ -5074,6 +5133,8 @@ function stopCanvasEvents() {
   }
   canvasEventsRefreshInFlight = false;
   canvasEventsRefreshAgain = false;
+  canvasLinksRefreshInFlight = false;
+  canvasLinksRefreshAgain = false;
   pendingExpandIds = [];
   autoExpandBusy = false;
   knownNoteIds = new Set();
@@ -5095,11 +5156,58 @@ function isPureLayoutOrLinksPayload(payload) {
   }
   return payload.type === 'layout-changed' || payload.type === 'links-changed';
 }
+/* 同时兼容 SSE 合并信封 payload.events[] 与裸事件 payload.type */
+function payloadHasEventType(payload, type) {
+  if (!payload || typeof payload !== 'object') return false;
+  if (payload.type === type) return true;
+  var evs = Array.isArray(payload.events) ? payload.events : null;
+  if (evs) {
+    for (var i = 0; i < evs.length; i++) if (evs[i] && evs[i].type === type) return true;
+  }
+  return false;
+}
+/* links-changed 只刷关系镜像：独立单飞 + 完成补拉一次。只调 linkSaver.refreshLinks()
+   （performRead 仅替换 server 镜像并经 buildLocalView 叠加本地待存队列，viewEpoch/readIssueSeq 防旧读覆盖）；
+   绝不调 linkSaver.load()（那个会清空待存队列并把未完成 op 以 expired 结束） */
+function refreshCanvasLinks(paperId, token) {
+  if (!readerEl || !currentPaper || currentPaper.id !== paperId || !readerIsCurrent(token, paperId)) return;
+  if (!linkSaver || typeof linkSaver.refreshLinks !== 'function') return;
+  if (typeof linkSaver.getPaperId === 'function' && linkSaver.getPaperId() !== paperId) return;
+  if (canvasLinksRefreshInFlight) {
+    canvasLinksRefreshAgain = true;
+    return;
+  }
+  canvasLinksRefreshInFlight = true;
+  var p;
+  try { p = linkSaver.refreshLinks(); } catch (_) { p = Promise.resolve({ ok: false }); }
+  Promise.resolve(p).then(function () {
+    canvasLinksRefreshInFlight = false;
+    if (!readerIsCurrent(token, paperId)) { canvasLinksRefreshAgain = false; return; }
+    if (canvasLinksRefreshAgain) {
+      canvasLinksRefreshAgain = false;
+      refreshCanvasLinks(paperId, token);
+    }
+  }, function () {
+    canvasLinksRefreshInFlight = false;
+    if (!readerIsCurrent(token, paperId)) { canvasLinksRefreshAgain = false; return; }
+    if (canvasLinksRefreshAgain) {
+      canvasLinksRefreshAgain = false;
+      refreshCanvasLinks(paperId, token);
+    }
+  });
+}
 function refreshCanvasEventsData(full, payload) {
   if (!readerEl || !currentPaper || !currentLayout) return;
   var pure = isPureLayoutOrLinksPayload(payload);
+  var hasLinks = payloadHasEventType(payload, 'links-changed');
+  var onlyLinks = pure && hasLinks && !payloadHasEventType(payload, 'layout-changed');
   /* 自身拖动/缩放/未保存期间收到纯布局或关系线变更（多为本端保存 SSE 回声）：不拉全量、不覆盖本地交互状态 */
   if (pure && (canvasDragging || layoutDirty || gestureEndTimer)) return;
+  if (onlyLinks) {
+    /* 纯 links-changed 不发无关的 GET /layout，只刷关系镜像 */
+    refreshCanvasLinks(currentPaper.id, readerToken);
+    return;
+  }
   if (canvasEventsRefreshInFlight) {
     canvasEventsRefreshAgain = true;
     return;
@@ -5121,6 +5229,8 @@ function refreshCanvasEventsData(full, payload) {
     if (!readerIsCurrent(token, paperId)) return;
     if (pure) d = { paper: currentPaper, notes: currentNotes || [], layout: d && d.layout };
     applyCanvasEventsData(d, payload);
+    /* 同批含 links-changed、或全量/重连/溢出 refresh（full 无 payload，finish 补拉也为 full）后一并刷关系 */
+    if (hasLinks || full) refreshCanvasLinks(paperId, token);
     finish();
   }, function () {
     canvasEventsRefreshInFlight = false;

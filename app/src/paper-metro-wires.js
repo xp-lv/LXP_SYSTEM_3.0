@@ -37,23 +37,32 @@ function boxObj(b) {
   return { left: b[0], top: b[1], right: b[2], bottom: b[3] };
 }
 
-/* Liang-Barsky：线段是否进入矩形内部（贴边不算进入） */
+/* Liang-Barsky：线段是否进入矩形内部（贴边不算进入）；零分配版，b 允许未归一化 */
 function segEntersRect(x1, y1, x2, y2, b, eps) {
   var e = typeof eps === 'number' ? eps : 0.06;
-  b = normBox(b);
-  var bx0 = b[0] + e, by0 = b[1] + e, bx1 = b[2] - e, by1 = b[3] - e;
+  var bx0 = b[0], by0 = b[1], bx1 = b[2], by1 = b[3];
+  if (bx0 > bx1) { var bt = bx0; bx0 = bx1; bx1 = bt; }
+  if (by0 > by1) { var bt2 = by0; by0 = by1; by1 = bt2; }
+  bx0 += e; by0 += e; bx1 -= e; by1 -= e;
   if (bx1 <= bx0 || by1 <= by0) return false;
-  var dx = x2 - x1, dy = y2 - y1, t0 = 0, t1 = 1;
-  var p = [-dx, dx, -dy, dy];
-  var q = [x1 - bx0, bx1 - x1, y1 - by0, by1 - y1];
-  for (var i = 0; i < 4; i++) {
-    if (Math.abs(p[i]) < 1e-12) { if (q[i] < 0) return false; }
-    else {
-      var r = q[i] / p[i];
-      if (p[i] < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
-      else { if (r < t0) return false; if (r < t1) t1 = r; }
-    }
-  }
+  /* 快速包围盒排除：线段整体在收缩后矩形某一侧外时必不相交（与原 Liang-Barsky 同判定） */
+  if ((x1 < bx0 && x2 < bx0) || (x1 > bx1 && x2 > bx1) ||
+      (y1 < by0 && y2 < by0) || (y1 > by1 && y2 > by1)) return false;
+  var dx = x2 - x1, dy = y2 - y1, t0 = 0, t1 = 1, r;
+  if (dx !== 0) {
+    var r1 = (bx0 - x1) / dx, r2 = (bx1 - x1) / dx;
+    if (r1 > r2) { r = r1; r1 = r2; r2 = r; }
+    if (r2 < t0 || r1 > t1) return false;
+    if (r1 > t0) t0 = r1;
+    if (r2 < t1) t1 = r2;
+  } else if (x1 < bx0 || x1 > bx1) return false;
+  if (dy !== 0) {
+    var s1 = (by0 - y1) / dy, s2 = (by1 - y1) / dy;
+    if (s1 > s2) { var s = s1; s1 = s2; s2 = s; }
+    if (s2 < t0 || s1 > t1) return false;
+    if (s1 > t0) t0 = s1;
+    if (s2 < t1) t1 = s2;
+  } else if (y1 < by0 || y1 > by1) return false;
   return t0 <= t1;
 }
 /* 热路径零分配版：b 必须已归一化为 [x1,y1,x2,y2] */
@@ -74,6 +83,29 @@ function segEntersNorm(x1, y1, x2, y2, b) {
     if (s1 > t0) t0 = s1;
     if (s2 < t1) t1 = s2;
   } else if (y1 <= by0 || y1 >= by1) return false;
+  return t0 <= t1;
+}
+/* 热路径零分配版（eps=0，与 segEntersRect(..., 0) 同判定）：b 必须已归一化 */
+function segEntersNorm0(x1, y1, x2, y2, b) {
+  var bx0 = b[0], by0 = b[1], bx1 = b[2], by1 = b[3];
+  if (bx1 <= bx0 || by1 <= by0) return false;
+  if ((x1 < bx0 && x2 < bx0) || (x1 > bx1 && x2 > bx1) ||
+      (y1 < by0 && y2 < by0) || (y1 > by1 && y2 > by1)) return false;
+  var dx = x2 - x1, dy = y2 - y1, t0 = 0, t1 = 1;
+  if (dx !== 0) {
+    var r1 = (bx0 - x1) / dx, r2 = (bx1 - x1) / dx;
+    if (r1 > r2) { var tr = r1; r1 = r2; r2 = tr; }
+    if (r2 < t0 || r1 > t1) return false;
+    if (r1 > t0) t0 = r1;
+    if (r2 < t1) t1 = r2;
+  } else if (x1 < bx0 || x1 > bx1) return false;
+  if (dy !== 0) {
+    var s1 = (by0 - y1) / dy, s2 = (by1 - y1) / dy;
+    if (s1 > s2) { var ts = s1; s1 = s2; s2 = ts; }
+    if (s2 < t0 || s1 > t1) return false;
+    if (s1 > t0) t0 = s1;
+    if (s2 < t1) t1 = s2;
+  } else if (y1 < by0 || y1 > by1) return false;
   return t0 <= t1;
 }
 function segStrictIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
@@ -179,8 +211,13 @@ function buildMetroD(pts, radius, prevPolys, hopR, innerBoxes) {
       ptsArc.push(p2);
       ok = true;
       for (var si = 0; si < ptsArc.length - 1 && ok; si++) {
+        var pax = ptsArc[si][0], pay = ptsArc[si][1], pbx = ptsArc[si + 1][0], pby = ptsArc[si + 1][1];
+        var plox = pax < pbx ? pax : pbx, phix = pax > pbx ? pax : pbx;
+        var ploy = pay < pby ? pay : pby, phiy = pay > pby ? pay : pby;
         for (var bi = 0; bi < innerBoxes.length; bi++) {
-          if (segEntersNorm(ptsArc[si][0], ptsArc[si][1], ptsArc[si + 1][0], ptsArc[si + 1][1], innerBoxes[bi])) { ok = false; break; }
+          var ib0 = innerBoxes[bi];
+          if (ib0[0] <= ib0[2] && ib0[1] <= ib0[3] && (phix < ib0[0] || plox > ib0[2] || phiy < ib0[1] || ploy > ib0[3])) continue;
+          if (segEntersNorm(pax, pay, pbx, pby, ib0)) { ok = false; break; }
         }
       }
       if (!ok) rr *= 0.6;
@@ -193,6 +230,7 @@ function buildMetroD(pts, radius, prevPolys, hopR, innerBoxes) {
   var dense = [[s[0][0], s[0][1]]];
   var hops = 0;
   var hr = hopR || 5.8;
+  var hopTries = [[hr, 1], [hr, -1], [hr * 0.78, 1], [hr * 0.78, -1], [3.2, 1], [3.2, -1]];
   for (var i = 0; i < s.length - 1; i++) {
     var a = fillets[i] ? fillets[i].p2 : s[i];
     var b = fillets[i + 1] ? fillets[i + 1].p1 : s[i + 1];
@@ -221,21 +259,13 @@ function buildMetroD(pts, radius, prevPolys, hopR, innerBoxes) {
       dists.sort(function (p, q) { return p - q; });
     }
     var ux = L > 1e-6 ? dx / L : 0, uy = L > 1e-6 ? dy / L : 0;
-    var pointInInner = function (x, y) {
-      for (var qi = 0; qi < innerBoxes.length; qi++) {
-        var qb = innerBoxes[qi];
-        if (x > qb[0] && x < qb[2] && y > qb[1] && y < qb[3]) return true;
-      }
-      return false;
-    };
     // 法向两侧方向（side=+1 对应 sweep=1 向左上拱；side=-1 对应 sweep=0 向右下拱）
     for (var di = 0; di < dists.length; di++) {
       var dc = dists[di];
       var cx0 = a[0] + ux * dc, cy0 = a[1] + uy * dc;
       var chosenHop = null;
-      var tries = [[hr, 1], [hr, -1], [hr * 0.78, 1], [hr * 0.78, -1], [3.2, 1], [3.2, -1]];
-      for (var ti = 0; ti < tries.length; ti++) {
-        var tr = tries[ti][0], sweep = tries[ti][1];
+      for (var ti = 0; ti < hopTries.length; ti++) {
+        var tr = hopTries[ti][0], sweep = hopTries[ti][1];
         if (dc - tr <= 1.5 || L - (dc + tr) <= 1.5) continue;
         var sx0 = a[0] + ux * (dc - tr), sy0 = a[1] + uy * (dc - tr);
         var sx1 = a[0] + ux * (dc + tr), sy1 = a[1] + uy * (dc + tr);
@@ -251,8 +281,13 @@ function buildMetroD(pts, radius, prevPolys, hopR, innerBoxes) {
         samples.push([sx1, sy1]);
         var okHop = true;
         for (var cs = 0; cs < samples.length - 1 && okHop; cs++) {
+          var hsx = samples[cs][0], hsy = samples[cs][1], hex = samples[cs + 1][0], hey = samples[cs + 1][1];
+          var hlox = hsx < hex ? hsx : hex, hhix = hsx > hex ? hsx : hex;
+          var hloy = hsy < hey ? hsy : hey, hhiy = hsy > hey ? hsy : hey;
           for (var qb = 0; qb < innerBoxes.length; qb++) {
-            if (segEntersNorm(samples[cs][0], samples[cs][1], samples[cs + 1][0], samples[cs + 1][1], innerBoxes[qb])) { okHop = false; break; }
+            var hb = innerBoxes[qb];
+            if (hb[0] <= hb[2] && hb[1] <= hb[3] && (hhix < hb[0] || hlox > hb[2] || hhiy < hb[1] || hloy > hb[3])) continue;
+            if (segEntersNorm(hsx, hsy, hex, hey, hb)) { okHop = false; break; }
           }
         }
         if (okHop) { chosenHop = { tr: tr, sweep: sweep, x0: sx0, y0: sy0, x1: sx1, y1: sy1, samples: samples }; break; }
@@ -410,11 +445,13 @@ function searchMetroMulti(g, sCands, tCands, opts) {
   var portCrowd = Array.isArray(opts.portCrowd) ? opts.portCrowd : null;
   var extraInners = Array.isArray(opts.extraInners) ? opts.extraInners : [];
 
+  var extraInnersNorm = extraInners.map(normBox);
+  var haloNorm = haloBoxes.map(normBox);
   function hardClear(x1, y1, x2, y2) {
-    if (Math.hypot(x2 - x1, y2 - y1) < 1e-4) return !ptInBoxes(x1, y1, g.cardInners) && !ptInBoxes(x1, y1, extraInners);
+    if (Math.hypot(x2 - x1, y2 - y1) < 1e-4) return !ptInBoxes(x1, y1, g.cardInners) && !ptInBoxes(x1, y1, extraInnersNorm);
     var i;
     for (i = 0; i < g.cardInners.length; i++) if (segEntersRect(x1, y1, x2, y2, g.cardInners[i])) return false;
-    for (i = 0; i < extraInners.length; i++) if (segEntersRect(x1, y1, x2, y2, extraInners[i])) return false;
+    for (i = 0; i < extraInnersNorm.length; i++) if (segEntersRect(x1, y1, x2, y2, extraInnersNorm[i])) return false;
     return true;
   }
   function crowdAt(p) {
@@ -428,25 +465,29 @@ function searchMetroMulti(g, sCands, tCands, opts) {
   }
 
   var xs = g.xs, ys = g.ys, nx = g.nx;
-  // 收集某点到附近可见网格节点的短连接（最多 maxN 个）
+  // 收集某点到附近可见网格节点的短连接（最多 maxN 个）；水平腿只依赖列，逐列预计算一次
   function nearGridLinks(px, py, isStart) {
     var xi = findNearestIdx(xs, px), yj = findNearestIdx(ys, py);
+    var xLo = Math.max(0, xi - 5), xHi = Math.min(nx - 1, xi + 5);
+    var yLo = Math.max(0, yj - 5), yHi = Math.min(ys.length - 1, yj + 5);
+    var colH = new Array(xHi - xLo + 1), colPt = new Array(xHi - xLo + 1);
+    for (var xx = xLo; xx <= xHi; xx++) {
+      var cgx = xs[xx];
+      colH[xx - xLo] = hardClear(px, py, cgx, py);
+      colPt[xx - xLo] = !ptInBoxes(cgx, py, g.cardInners) && !ptInBoxes(cgx, py, extraInnersNorm);
+    }
     var cand = [];
-    for (var dx = -5; dx <= 5; dx++) {
-      for (var dy = -5; dy <= 5; dy++) {
-        var xx = xi + dx, yy = yj + dy;
-        if (xx < 0 || xx >= nx || yy < 0 || yy >= ys.length) continue;
-        var gx = xs[xx], gy = ys[yy];
+    for (var xx2 = xLo; xx2 <= xHi; xx2++) {
+      var gx = xs[xx2];
+      var colOk = colH[xx2 - xLo] && colPt[xx2 - xLo];
+      for (var yy = yLo; yy <= yHi; yy++) {
+        var gy = ys[yy];
         var aligned = Math.abs(gx - px) < 1e-6 || Math.abs(gy - py) < 1e-6;
         if (aligned && hardClear(px, py, gx, gy) && !ptInBoxes(gx, gy, g.cardInners)) {
-          cand.push({ cell: yy * nx + xx, x: gx, y: gy, mid: null, d: Math.hypot(gx - px, gy - py) });
-        } else {
+          cand.push({ cell: yy * nx + xx2, x: gx, y: gy, mid: null, d: Math.hypot(gx - px, gy - py) });
+        } else if (colOk && hardClear(gx, py, gx, gy) && !ptInBoxes(gx, gy, g.cardInners)) {
           // 严格正交 L 连接：先水平到 (gx, py) 再竖直到 (gx, gy)
-          var mx = gx, my = py;
-          if (hardClear(px, py, mx, my) && hardClear(mx, my, gx, gy) &&
-              !ptInBoxes(mx, my, g.cardInners) && !ptInBoxes(mx, my, extraInners) && !ptInBoxes(gx, gy, g.cardInners)) {
-            cand.push({ cell: yy * nx + xx, x: gx, y: gy, mid: [mx, my], d: Math.abs(gx - px) + Math.abs(gy - py) });
-          }
+          cand.push({ cell: yy * nx + xx2, x: gx, y: gy, mid: [gx, py], d: Math.abs(gx - px) + Math.abs(gy - py) });
         }
       }
     }
@@ -464,7 +505,7 @@ function searchMetroMulti(g, sCands, tCands, opts) {
   for (var si = 0; si < sCands.length; si++) {
     var s = sCands[si];
     var stS = [s.x + s.nx * stub, s.y + s.ny * stub];
-    if (!hardClear(s.x, s.y, stS[0], stS[1]) || ptInBoxes(stS[0], stS[1], g.cardInners) || ptInBoxes(stS[0], stS[1], extraInners)) continue;
+    if (!hardClear(s.x, s.y, stS[0], stS[1]) || ptInBoxes(stS[0], stS[1], g.cardInners) || ptInBoxes(stS[0], stS[1], extraInnersNorm)) continue;
     var linksS = nearGridLinks(stS[0], stS[1], true);
     var crowdS = crowdAt(s);
     for (var a = 0; a < linksS.length; a++) {
@@ -479,29 +520,54 @@ function searchMetroMulti(g, sCands, tCands, opts) {
   for (var ti = 0; ti < tCands.length; ti++) {
     var t = tCands[ti];
     var stE = [t.x + t.nx * stub, t.y + t.ny * stub];
-    if (!hardClear(t.x, t.y, stE[0], stE[1]) || ptInBoxes(stE[0], stE[1], g.cardInners) || ptInBoxes(stE[0], stE[1], extraInners)) continue;
+    if (!hardClear(t.x, t.y, stE[0], stE[1]) || ptInBoxes(stE[0], stE[1], g.cardInners) || ptInBoxes(stE[0], stE[1], extraInnersNorm)) continue;
     var linksT = nearGridLinks(stE[0], stE[1], false);
     var crowdT = crowdAt(t);
+    if (linksT.length) dstCoords.push(stE);
     for (var b = 0; b < linksT.length; b++) {
       var lt = linksT[b];
       var entry = { t: t, stE: stE, mid: lt.mid, cost: lt.d + crowdT + (lt.d > 2 ? 5 : 0) };
       if (!dstByCell.has(lt.cell)) dstByCell.set(lt.cell, [entry]);
       else dstByCell.get(lt.cell).push(entry);
-      dstCoords.push(stE);
     }
   }
   for (var arr of dstByCell.values()) arr.sort(function (p, q) { return p.cost - q.cost; });
   if (!srcByCell.size || !dstByCell.size || !dstCoords.length) return null;
 
   function haloPen(x1, y1, x2, y2, len) {
-    if (!haloBoxes.length || haloWeight <= 0) return 0;
+    if (!haloNorm.length || haloWeight <= 0) return 0;
     var minX = Math.min(x1, x2), maxX = Math.max(x1, x2), minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
-    for (var i = 0; i < haloBoxes.length; i++) {
-      var b = haloBoxes[i];
+    for (var i = 0; i < haloNorm.length; i++) {
+      var b = haloNorm[i];
       if (maxX < b[0] || minX > b[2] || maxY < b[1] || minY > b[3]) continue;
-      if (segEntersRect(x1, y1, x2, y2, b, 0)) return len * haloWeight;
+      if (segEntersNorm0(x1, y1, x2, y2, b)) return len * haloWeight;
     }
     return 0;
+  }
+  /* drawnSegs 按 80px 网格分桶（带 minSep 安全垫），penFor 只查与当前边包围盒相交的候选段；
+     候选按原索引升序复查，保持原「首个平行贴线段即计罚」的短路顺序，惩罚公式逐项不变 */
+  var SEG_GRID = 80;
+  var segBuckets = null, segStamp = null, segStampVal = 0;
+  if (drawnSegs && drawnSegs.length) {
+    segBuckets = new Map();
+    segStamp = new Int32Array(drawnSegs.length);
+    for (var dsi = 0; dsi < drawnSegs.length; dsi++) {
+      var dsg = drawnSegs[dsi];
+      var dsx0 = (dsg[0] < dsg[2] ? dsg[0] : dsg[2]) - minSep;
+      var dsx1 = (dsg[0] > dsg[2] ? dsg[0] : dsg[2]) + minSep;
+      var dsy0 = (dsg[1] < dsg[3] ? dsg[1] : dsg[3]) - minSep;
+      var dsy1 = (dsg[1] > dsg[3] ? dsg[1] : dsg[3]) + minSep;
+      var dcx0 = Math.floor(dsx0 / SEG_GRID), dcx1 = Math.floor(dsx1 / SEG_GRID);
+      var dcy0 = Math.floor(dsy0 / SEG_GRID), dcy1 = Math.floor(dsy1 / SEG_GRID);
+      for (var dcx = dcx0; dcx <= dcx1; dcx++) {
+        for (var dcy = dcy0; dcy <= dcy1; dcy++) {
+          var dkey = (dcx + 32768) * 65536 + (dcy + 32768);
+          var darr = segBuckets.get(dkey);
+          if (!darr) { darr = []; segBuckets.set(dkey, darr); }
+          darr.push(dsi);
+        }
+      }
+    }
   }
   var penCache = new Map();
   function penFor(ed) {
@@ -510,13 +576,43 @@ function searchMetroMulti(g, sCands, tCands, opts) {
     if (hit !== undefined) return hit;
     if (!g.edgeOk[ed.id]) { penCache.set(key, -1); return -1; }
     var pen = haloPen(ed.x1, ed.y1, ed.x2, ed.y2, ed.len);
-    if (drawnSegs && drawnSegs.length) {
-      pen += segCrossPerpCount(ed.x1, ed.y1, ed.x2, ed.y2, drawnSegs, 0.45) * crossPen;
+    if (segBuckets) {
+      var eMinX = ed.x1 < ed.x2 ? ed.x1 : ed.x2, eMaxX = ed.x1 > ed.x2 ? ed.x1 : ed.x2;
+      var eMinY = ed.y1 < ed.y2 ? ed.y1 : ed.y2, eMaxY = ed.y1 > ed.y2 ? ed.y1 : ed.y2;
+      var qx0 = Math.floor(eMinX / SEG_GRID), qx1 = Math.floor(eMaxX / SEG_GRID);
+      var qy0 = Math.floor(eMinY / SEG_GRID), qy1 = Math.floor(eMaxY / SEG_GRID);
+      var stampNow = ++segStampVal;
+      var cand = [];
+      for (var qx = qx0; qx <= qx1; qx++) {
+        for (var qy = qy0; qy <= qy1; qy++) {
+          var qarr = segBuckets.get((qx + 32768) * 65536 + (qy + 32768));
+          if (!qarr) continue;
+          for (var qi = 0; qi < qarr.length; qi++) {
+            var idx = qarr[qi];
+            if (segStamp[idx] !== stampNow) { segStamp[idx] = stampNow; cand.push(idx); }
+          }
+        }
+      }
+      if (cand.length > 1) cand.sort(function (p, q) { return p - q; });
+      var dx1 = ed.x2 - ed.x1, dy1 = ed.y2 - ed.y1, l1 = Math.hypot(dx1, dy1);
+      if (l1 >= 1e-6) {
+        var crossN = 0;
+        for (var c1 = 0; c1 < cand.length; c1++) {
+          var sg = drawnSegs[cand[c1]];
+          if (Math.max(sg[0], sg[2]) < eMinX || Math.min(sg[0], sg[2]) > eMaxX ||
+              Math.max(sg[1], sg[3]) < eMinY || Math.min(sg[1], sg[3]) > eMaxY) continue;
+          if (!segStrictIntersect(ed.x1, ed.y1, ed.x2, ed.y2, sg[0], sg[1], sg[2], sg[3])) continue;
+          var l2 = Math.hypot(sg[2] - sg[0], sg[3] - sg[1]);
+          if (l2 < 1e-6) continue;
+          if (Math.abs(dx1 * (sg[3] - sg[1]) - dy1 * (sg[2] - sg[0])) / (l1 * l2) >= 0.45) crossN++;
+        }
+        pen += crossN * crossPen;
+      }
       // 平行贴线重叠按长度比例小额罚（保持分槽而不绕大外圈）
-      for (var i = 0; i < drawnSegs.length; i++) {
-        var s2 = drawnSegs[i];
-        if (Math.max(s2[0], s2[2]) < Math.min(ed.x1, ed.x2) - minSep || Math.min(s2[0], s2[2]) > Math.max(ed.x1, ed.x2) + minSep ||
-            Math.max(s2[1], s2[3]) < Math.min(ed.y1, ed.y2) - minSep || Math.min(s2[1], s2[3]) > Math.max(ed.y1, ed.y2) + minSep) continue;
+      for (var c2 = 0; c2 < cand.length; c2++) {
+        var s2 = drawnSegs[cand[c2]];
+        if (Math.max(s2[0], s2[2]) < eMinX - minSep || Math.min(s2[0], s2[2]) > eMaxX + minSep ||
+            Math.max(s2[1], s2[3]) < eMinY - minSep || Math.min(s2[1], s2[3]) > eMaxY + minSep) continue;
         if (segStrictIntersect(ed.x1, ed.y1, ed.x2, ed.y2, s2[0], s2[1], s2[2], s2[3])) continue;
         var d = segSegDist(ed.x1, ed.y1, ed.x2, ed.y2, s2[0], s2[1], s2[2], s2[3]);
         if (d < minSep) { pen += ed.len * 0.6 * (1 - d / minSep); break; }
@@ -702,19 +798,25 @@ function polyClearFast(pts, obsBoxes, innerBoxes, drawnSegs, minSep) {
   for (var i = 0; i < pts.length - 1; i++) {
     var x1 = pts[i][0], y1 = pts[i][1], x2 = pts[i + 1][0], y2 = pts[i + 1][1];
     if (Math.abs(x2 - x1) < 0.5 && Math.abs(y2 - y1) < 0.5) continue;
-    for (var b = 0; b < obsBoxes.length; b++) {
-      if (segEntersNorm(x1, y1, x2, y2, obsBoxes[b])) return false;
+    var lox = x1 < x2 ? x1 : x2, hix = x1 > x2 ? x1 : x2;
+    var loy = y1 < y2 ? y1 : y2, hiy = y1 > y2 ? y1 : y2;
+    var b;
+    for (var bI = 0; bI < obsBoxes.length; bI++) {
+      b = obsBoxes[bI];
+      if (b[0] <= b[2] && b[1] <= b[3] && (hix < b[0] || lox > b[2] || hiy < b[1] || loy > b[3])) continue;
+      if (segEntersNorm(x1, y1, x2, y2, b)) return false;
     }
     for (var k = 0; k < innerBoxes.length; k++) {
-      if (segEntersNorm(x1, y1, x2, y2, innerBoxes[k])) return false;
+      b = innerBoxes[k];
+      if (b[0] <= b[2] && b[1] <= b[3] && (hix < b[0] || lox > b[2] || hiy < b[1] || loy > b[3])) continue;
+      if (segEntersNorm(x1, y1, x2, y2, b)) return false;
     }
     if (drawnSegs && drawnSegs.length) {
-      var lox = x1 < x2 ? x1 : x2, hix = x1 > x2 ? x1 : x2;
-      var loy = y1 < y2 ? y1 : y2, hiy = y1 > y2 ? y1 : y2;
       for (var d = 0; d < drawnSegs.length; d++) {
         var sg = drawnSegs[d];
-        if ((sg[0] > sg[2] ? sg[0] : sg[2]) < lox - minSep || (sg[0] < sg[2] ? sg[0] : sg[2]) > hix + minSep ||
-            (sg[1] > sg[3] ? sg[1] : sg[3]) < loy - minSep || (sg[1] < sg[3] ? sg[1] : sg[3]) > hiy + minSep) continue;
+        var sgMaxX = sg[0] > sg[2] ? sg[0] : sg[2], sgMinX = sg[0] < sg[2] ? sg[0] : sg[2];
+        var sgMaxY = sg[1] > sg[3] ? sg[1] : sg[3], sgMinY = sg[1] < sg[3] ? sg[1] : sg[3];
+        if (sgMaxX < lox - minSep || sgMinX > hix + minSep || sgMaxY < loy - minSep || sgMinY > hiy + minSep) continue;
         if (segSegDist(x1, y1, x2, y2, sg[0], sg[1], sg[2], sg[3]) < minSep) return false;
       }
     }
@@ -763,6 +865,17 @@ function distToRectPerimeter(px, py, R) {
     pointSegDist(px, py, x2, y2, x1, y2), pointSegDist(px, py, x1, y2, x1, y1)
   );
 }
+/* 等价于 distToRectPerimeter(px, py, R) < 2 的快速判定（矩形内看四边最近距离，矩形外看欧氏距离到边界） */
+function withinPerimeter2(px, py, R) {
+  var x1 = R[0], y1 = R[1], x2 = R[2], y2 = R[3];
+  if (px > x1 && px < x2 && py > y1 && py < y2) {
+    return Math.min(px - x1, x2 - px, py - y1, y2 - py) < 2;
+  }
+  var dxo = px < x1 ? x1 - px : (px > x2 ? px - x2 : 0);
+  var dyo = py < y1 ? y1 - py : (py > y2 ? py - y2 : 0);
+  if (dxo === 0 && dyo === 0) return true;
+  return Math.hypot(dxo, dyo) < 2;
+}
 /* 路径沿目标卡边框 2px 内「贴边」走的长度（最后 12px 进港段豁免）：贴边走虽然不穿卡，但会压住卡片边框与内容边缘，评分时加惩罚 */
 function hugLenOf(pts, R) {
   var total = 0;
@@ -773,7 +886,7 @@ function hugLenOf(pts, R) {
     var exempt = (i === pts.length - 2) ? Math.min(12, L) : 0;
     for (var d = 0; d + exempt < L; d += 3) {
       var u = d / L;
-      if (distToRectPerimeter(ax + (bx - ax) * u, ay + (by - ay) * u, R) < 2) total += 3;
+      if (withinPerimeter2(ax + (bx - ax) * u, ay + (by - ay) * u, R)) total += 3;
     }
   }
   return total;
@@ -811,6 +924,27 @@ export function routeMetroBallLinks(itemsScreen, cardBoxesWorld, viewMap, opts) 
   var minSep = Number.isFinite(o.minSep) ? o.minSep : 5.5;
   var bendPen = Number.isFinite(o.bendPenalty) ? o.bendPenalty : 64;
 
+  /* 整轮不变的障碍预计算：每球才用到的内缩/外扩盒不重复创建，同目标卡的多球复用障碍集合 */
+  var rowBallInsets = rows.map(function (r) { return insetBox(normBox(r.ballBox), -1); });
+  var rowBallInnerAvoids = rowBallInsets.map(function (b) { return insetBox(b, 1.5); });
+  /* 可走区域 = 画布可视区 ∪ 左侧侧栏列：区域外（画布上方/下方/右侧/侧栏左侧）全部封墙，
+     防止路由器借「被裁掉的卡片部分不算障碍」跑到画布外面绕行 */
+  var wallBoxes = [];
+  if (cv) {
+    var railLeft = Infinity;
+    for (var rw = 0; rw < rows.length; rw++) railLeft = Math.min(railLeft, normBox(rows[rw].ballBox)[0]);
+    if (!Number.isFinite(railLeft)) railLeft = cv[0];
+    railLeft = Math.min(railLeft, cv[0]) - 2;
+    var BIG = 1e4;
+    wallBoxes = [
+      [cv[0] - BIG, cv[1] - BIG, cv[2] + BIG, cv[1]],
+      [cv[0] - BIG, cv[3], cv[2] + BIG, cv[3] + BIG],
+      [cv[2], cv[1] - BIG, cv[2] + BIG, cv[3] + BIG],
+      [railLeft - BIG, cv[1] - BIG, railLeft, cv[3] + BIG],
+    ];
+  }
+  var cardObstacleCache = Object.create(null);
+
   for (var k = 0; k < rows.length; k++) {
     var it = rows[k];
     var bb = normBox(it.ballBox);
@@ -821,41 +955,36 @@ export function routeMetroBallLinks(itemsScreen, cardBoxesWorld, viewMap, opts) 
     /* 目标卡在全集里的索引（按真实矩形匹配），其余卡片用裁剪后的矩形作障碍 */
     var targetIdx = -1;
     for (var ci = 0; ci < cardFull.length; ci++) if (boxesNear(cardFull[ci], cbFull, 1.5)) { targetIdx = ci; break; }
-    var otherCardClip = [];
-    for (var cj = 0; cj < cardClip.length; cj++) {
-      if (cj === targetIdx) continue;
-      if (targetIdx < 0 && boxesNear(cardFull[cj], cbFull, 1.5)) continue;
-      var cc = cardClip[cj];
-      if (cc[2] - cc[0] > 1 && cc[3] - cc[1] > 1) otherCardClip.push(cc);
+    var obsEntry = cardObstacleCache[targetIdx];
+    if (!obsEntry) {
+      var otherCardClip = [];
+      for (var cj = 0; cj < cardClip.length; cj++) {
+        if (cj === targetIdx) continue;
+        if (targetIdx < 0 && boxesNear(cardFull[cj], cbFull, 1.5)) continue;
+        var cc = cardClip[cj];
+        if (cc[2] - cc[0] > 1 && cc[3] - cc[1] > 1) otherCardClip.push(cc);
+      }
+      /* 净空外扩后再裁回画布：卡片的左净空不得盖住侧栏走廊 */
+      obsEntry = {
+        otherCardClip: otherCardClip,
+        otherCardInner: otherCardClip.map(function (b) { return insetBox(b, 1.5); }),
+        otherObs: otherCardClip.map(function (b) { return clipBoxTo(expandBox(b, obsPad), cv); }),
+      };
+      cardObstacleCache[targetIdx] = obsEntry;
     }
+    var otherCardClip = obsEntry.otherCardClip;
+    var otherObs = obsEntry.otherObs;
     var tcx = (cb[0] + cb[2]) / 2, tcy = (cb[1] + cb[3]) / 2;
     var bcx = (bb[0] + bb[2]) / 2, bcy = (bb[1] + bb[3]) / 2;
-    /* 净空外扩后再裁回画布：卡片的左净空不得盖住侧栏走廊 */
-    var otherObs = otherCardClip.map(function (b) { return clipBoxTo(expandBox(b, obsPad), cv); });
-    var ballObs = [];
-    for (var j = 0; j < rows.length; j++) if (rows[j] !== it) ballObs.push(insetBox(normBox(rows[j].ballBox), -1));
-    var innerAvoid = [];
-    for (var h = 0; h < otherCardClip.length; h++) innerAvoid.push(insetBox(otherCardClip[h], 1.5));
-    for (var h2 = 0; h2 < ballObs.length; h2++) innerAvoid.push(insetBox(ballObs[h2], 1.5));
+    var ballObs = [], innerAvoid = obsEntry.otherCardInner.slice();
+    for (var j = 0; j < rows.length; j++) {
+      if (rows[j] === it) continue;
+      ballObs.push(rowBallInsets[j]);
+      innerAvoid.push(rowBallInnerAvoids[j]);
+    }
     var ownInners = [insetBox(bb, 1.0), insetBox(cb, 1.0)];
     var hardObs = otherObs.concat(ballObs);
-    /* 可走区域 = 画布可视区 ∪ 左侧侧栏列：区域外（画布上方/下方/右侧/侧栏左侧）全部封墙，
-       防止路由器借「被裁掉的卡片部分不算障碍」跑到画布外面绕行 */
-    var wallBoxes = [];
-    if (cv) {
-      var railLeft = Infinity;
-      for (var rw = 0; rw < rows.length; rw++) railLeft = Math.min(railLeft, normBox(rows[rw].ballBox)[0]);
-      if (!Number.isFinite(railLeft)) railLeft = cv[0];
-      railLeft = Math.min(railLeft, cv[0]) - 2;
-      var BIG = 1e4;
-      wallBoxes = [
-        [cv[0] - BIG, cv[1] - BIG, cv[2] + BIG, cv[1]],
-        [cv[0] - BIG, cv[3], cv[2] + BIG, cv[3] + BIG],
-        [cv[2], cv[1] - BIG, cv[2] + BIG, cv[3] + BIG],
-        [railLeft - BIG, cv[1] - BIG, railLeft, cv[3] + BIG],
-      ];
-      hardObs = hardObs.concat(wallBoxes);
-    }
+    if (cv) hardObs = hardObs.concat(wallBoxes);
 
     var insideCv = function (p) {
       return !cv || (p.x >= cv[0] && p.x <= cv[2] && p.y >= cv[1] && p.y <= cv[3]);
@@ -912,6 +1041,10 @@ export function routeMetroBallLinks(itemsScreen, cardBoxesWorld, viewMap, opts) 
       }
       return c;
     }
+    /* 每个候选端口的拥挤度在本球内不变（usedPorts 直到选完才追加），预计算一次复用 */
+    var sCrowds = [], tCrowds = [];
+    for (var scI = 0; scI < sCands.length; scI++) sCrowds.push(crowdOf(sCands[scI]));
+    for (var tcI = 0; tcI < tCands.length; tcI++) tCrowds.push(crowdOf(tCands[tcI]));
 
     var best = null, bestS = null, bestT = null, bestScore = Infinity, bestBendsVal = 0;
     function tryCandidate(pts, b, crowd, avoidDrawn) {
@@ -926,14 +1059,21 @@ export function routeMetroBallLinks(itemsScreen, cardBoxesWorld, viewMap, opts) 
       return true;
     }
 
-    /* 快速通道：直线与 L 形（不跨线） */
+    /* 快速通道：直线与 L 形（不跨线）。正交候选的 pathLength ≥ 曼哈顿距离（浮点误差 1e-6 容差内），
+       cx/crowd 下界已达 bestScore 时直接跳过构造点数组与 pathLength */
     for (var si = 0; si < 4 && si < sCands.length; si++) {
+      var s = sCands[si];
       for (var ti = 0; ti < 4 && ti < tCands.length; ti++) {
-        var s = sCands[si], t = tCands[ti];
-        var crowd = crowdOf(s) + crowdOf(t);
-        tryCandidate([[s.x, s.y], [t.x, t.y]], 0, crowd, true);
-        tryCandidate([[s.x, s.y], [t.x, s.y], [t.x, t.y]], 1, crowd, true);
-        tryCandidate([[s.x, s.y], [s.x, t.y], [t.x, t.y]], 1, crowd, true);
+        var t = tCands[ti];
+        var crowd = sCrowds[si] + tCrowds[ti];
+        if (bendPen >= 0 && crowd >= bestScore) continue;
+        var dxST = t.x - s.x, dyST = t.y - s.y;
+        if (Math.hypot(dxST, dyST) + crowd < bestScore) tryCandidate([[s.x, s.y], [t.x, t.y]], 0, crowd, true);
+        var manST = Math.abs(dxST) + Math.abs(dyST);
+        if (manST + bendPen + crowd < bestScore + 1e-6) {
+          tryCandidate([[s.x, s.y], [t.x, s.y], [t.x, t.y]], 1, crowd, true);
+          tryCandidate([[s.x, s.y], [s.x, t.y], [t.x, t.y]], 1, crowd, true);
+        }
       }
     }
     /* 通道 + 侧栏优先模板：先不跨线，仍无合法解再允许跨线（由拱桥跨越），全程硬避让卡片与编号球 */
@@ -941,22 +1081,31 @@ export function routeMetroBallLinks(itemsScreen, cardBoxesWorld, viewMap, opts) 
       for (var pass = 0; pass < 2; pass++) {
         var avoidD = pass === 0;
         for (var si2 = 0; si2 < 3 && si2 < sCands.length; si2++) {
+          var s2 = sCands[si2];
+          var stSx = s2.x + s2.nx * 10, stSy = s2.y + s2.ny * 10;
           for (var ti2 = 0; ti2 < 6 && ti2 < tCands.length; ti2++) {
-            var s2 = sCands[si2], t2 = tCands[ti2];
-            var cr = crowdOf(s2) + crowdOf(t2);
-            var stSx = s2.x + s2.nx * 10, stSy = s2.y + s2.ny * 10;
+            var t2 = tCands[ti2];
+            var cr = sCrowds[si2] + tCrowds[ti2];
+            var man2 = Math.abs(t2.x - s2.x) + Math.abs(t2.y - s2.y);
+            var bound2 = man2 + 2 * bendPen + cr;
+            var bound3 = man2 + 3 * bendPen + cr;
+            /* 斜尾模板（末段直接连 t2 可能非正交）用欧氏距离下界，正交模板用曼哈顿下界 */
+            var bound3d = Math.hypot(t2.x - s2.x, t2.y - s2.y) + 3 * bendPen + cr;
+            if (bound2 >= bestScore + 1e-6 && bound3 >= bestScore + 1e-6 && bound3d >= bestScore + 1e-6) continue;
             var stEx = t2.x + t2.nx * 10, stEy = t2.y + t2.ny * 10;
-            tryCandidate([[s2.x, s2.y], [stSx, stSy], [stEx, stSy], [stEx, stEy], [t2.x, t2.y]], 2, cr, avoidD);
-            tryCandidate([[s2.x, s2.y], [stSx, stSy], [stSx, stEy], [stEx, stEy], [t2.x, t2.y]], 2, cr, avoidD);
+            if (bound2 < bestScore + 1e-6) {
+              tryCandidate([[s2.x, s2.y], [stSx, stSy], [stEx, stSy], [stEx, stEy], [t2.x, t2.y]], 2, cr, avoidD);
+              tryCandidate([[s2.x, s2.y], [stSx, stSy], [stSx, stEy], [stEx, stEy], [t2.x, t2.y]], 2, cr, avoidD);
+            }
             for (var cxI = 0; cxI < chanXs.length; cxI++) {
               var cx = chanXs[cxI];
-              tryCandidate([[s2.x, s2.y], [cx, s2.y], [cx, t2.y], [t2.x, t2.y]], 2, cr, avoidD);
-              tryCandidate([[s2.x, s2.y], [stSx, stSy], [cx, stSy], [cx, stEy], [t2.x, t2.y]], 3, cr, avoidD);
+              if (bound2 < bestScore + 1e-6) tryCandidate([[s2.x, s2.y], [cx, s2.y], [cx, t2.y], [t2.x, t2.y]], 2, cr, avoidD);
+              if (bound3d < bestScore + 1e-6) tryCandidate([[s2.x, s2.y], [stSx, stSy], [cx, stSy], [cx, stEy], [t2.x, t2.y]], 3, cr, avoidD);
             }
             for (var cyI = 0; cyI < chanYs.length; cyI++) {
               var cy = chanYs[cyI];
-              tryCandidate([[s2.x, s2.y], [s2.x, cy], [t2.x, cy], [t2.x, t2.y]], 2, cr, avoidD);
-              if (ballInRail) {
+              if (bound2 < bestScore + 1e-6) tryCandidate([[s2.x, s2.y], [s2.x, cy], [t2.x, cy], [t2.x, t2.y]], 2, cr, avoidD);
+              if (ballInRail && bound3 < bestScore + 1e-6) {
                 /* 侧栏优先：球 → 侧栏通道(railX) → 沿侧栏到空白高度 cy → 横向进画布 → 卡片真实边缘 */
                 tryCandidate([[s2.x, s2.y], [railX, s2.y], [railX, cy], [t2.x, cy], [t2.x, t2.y]], 3, cr, avoidD);
               }
