@@ -207,7 +207,7 @@ function applyDoc(doc) {
 function uiBusy() {
   const a = document.activeElement;
   if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable)) return true;
-  if (document.querySelector('.pt-ov')) return true;
+  if (document.querySelector('.plb-overlay,.plr-overlay,.gv-ov,.pt-np-ov,.lx-confirm-mask,#archiveConfirm,.mkp-overlay.open')) return true;
   if (document.getElementById('syncBar') && _migrationPending) return true;
   return false;
 }

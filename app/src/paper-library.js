@@ -1155,9 +1155,14 @@ function searchParams() {
   if (tag) parts.push('tag=' + encodeURIComponent(tag));
   return parts.length ? ('?' + parts.join('&')) : '';
 }
-function renderList() {
+function renderList(keepScroll) {
   if (!libraryEl) return;
   var list = libraryEl.querySelector('#plbList');
+  var prevScroll = 0;
+  if (keepScroll) {
+    var st = Number(list.scrollTop);
+    if (Number.isFinite(st) && st > 0) prevScroll = st;
+  }
   if (!listState.items.length) {
     list.innerHTML = '<div class="plb-empty">还没有论文。点「＋ 新增论文」入库。</div>';
     return;
@@ -1190,7 +1195,10 @@ function renderList() {
     html += '<button class="plb-btn plb-more" id="plbMore">加载更多</button>';
   }
   list.innerHTML = html;
+  if (prevScroll > 0) { try { list.scrollTop = prevScroll; } catch (_) {} }
   list.querySelectorAll('.plb-item').forEach(function (b) {
+    if (librarySelectedPaperId && b.dataset && b.dataset.id === librarySelectedPaperId &&
+        b.classList && typeof b.classList.add === 'function') b.classList.add('active');
     b.onclick = function () {
       list.querySelectorAll('.plb-item').forEach(function (x) { x.classList.remove('active'); });
       b.classList.add('active');
@@ -1211,7 +1219,7 @@ function renderList() {
   });
   renderSnippetSlots(list);
 }
-function refreshList() {
+function refreshList(keepScroll) {
   if (!libraryEl) return Promise.resolve();
   var q = libraryEl.querySelector('#plbSearch').value.trim();
   var session = libraryToken;
@@ -1224,7 +1232,7 @@ function refreshList() {
     listState.total = typeof d.total === 'number' ? d.total : listState.items.length;
     listState.nextCursor = q ? null : (d.nextCursor || null);
     listState.loadingMore = false;
-    renderList();
+    renderList(keepScroll === true);
   }).catch(function (e) {
     if (!libraryIsCurrent(session) || !listGate.isCurrent(seq)) return;
     toast('文献库读取失败：' + e.message, 'warn');
@@ -1246,7 +1254,7 @@ function loadMoreList() {
     if (typeof d.total === 'number') listState.total = d.total;
     listState.nextCursor = d.nextCursor || null;
     listState.loadingMore = false;
-    renderList();
+    renderList(true);
   }).catch(function (e) {
     if (!libraryIsCurrent(session) || !listGate.isCurrent(seq)) return;
     listState.loadingMore = false;
@@ -1307,7 +1315,7 @@ function startFetchAdd() {
         toast('这篇已在库里（未重复新建）', 'ok');
       }
       if (input) input.value = '';
-      refreshList();
+      refreshList(true);
     })
     .catch(function (e) {
       if (fetchState.seq !== my) return;
@@ -1436,7 +1444,7 @@ function renderCreateForm() {
       .then(function (d) {
         if (!libraryIsCurrent(session)) return;
         toast('论文已创建', 'ok');
-        refreshList();
+        refreshList(true);
         if (sideGate.isCurrent(seq)) renderPaperSide(d.paper.id);
       })
       .catch(function (e) {
@@ -1524,7 +1532,7 @@ function renderPaperSide(id) {
         p.updatedAt = d2.paper.updatedAt;
         p.status = d2.paper.status;
         toast('状态已更新', 'ok');
-        refreshList();
+        refreshList(true);
       }).catch(function (e) {
         if (!libraryIsCurrent(session) || !sideGate.isCurrent(seq)) return;
         toast('更新失败：' + e.message, 'warn');
@@ -1545,7 +1553,7 @@ function renderPaperSide(id) {
       }).then(function () {
         if (!libraryIsCurrent(session)) return;
         toast('已删除');
-        refreshList();
+        refreshList(true);
         if (librarySelectedPaperId === p.id) librarySelectedPaperId = null;
         if (sideGate.isCurrent(seq)) side.innerHTML = '';
       })
@@ -1562,7 +1570,7 @@ function renderPaperSide(id) {
       }).then(function () {
         if (!libraryIsCurrent(session)) return;
         toast('PDF 已移除');
-        refreshList();
+        refreshList(true);
         if (sideGate.isCurrent(seq)) renderPaperSide(p.id);
       })
         .catch(function (e) {
@@ -1593,7 +1601,7 @@ function renderPaperSide(id) {
       }).then(j).then(function () {
         if (!libraryIsCurrent(session)) return;
         toast('PDF 已上传', 'ok');
-        refreshList();
+        refreshList(true);
         if (sideGate.isCurrent(seq)) renderPaperSide(p.id);
       })
         .catch(function (e) {
@@ -1830,7 +1838,7 @@ export function openReanchorDialog(paperId, plan) {
       }
       closeDialog();
       toast('已替换 PDF：重定位 ' + moved + ' 条，待人工核对 ' + staleCount + ' 条', 'ok', 4200);
-      refreshList();
+      refreshList(true);
       if (librarySelectedPaperId === paperId) renderPaperSide(paperId);
     }).catch(function (e) {
       var msg = reanchorErrorText(e);

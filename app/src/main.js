@@ -174,8 +174,16 @@ try{
         onOk:function(){
           try{
             worldMod.importDoc(doc);
-            try{persist.writeDoc(worldMod.exportDoc())}catch(e){}
+            var wr=null;
+            try{wr=persist.writeDoc(worldMod.exportDoc())}
+            catch(e){wr={ok:false,notice:'存档写入失败：'+((e&&e.message)||e)}}
+            try{refreshCurrentView()}catch(e){console.warn('[import:view]',e&&e.message)}
             try{refreshArchiveButtons()}catch(e){}
+            if(wr&&wr.ok===false){
+              if(wr.notice)notify.banner(wr.notice);
+              toast('备份已导入，但存档写入失败（刷新后可能回退旧数据）','warn',3600);
+              return;
+            }
             toast('备份已导入','ok',2200);
           }catch(e){toast('备份导入失败：'+((e&&e.message)||e),'warn',3600)}
         }
