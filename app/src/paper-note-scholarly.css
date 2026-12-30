@@ -269,7 +269,8 @@
 }
 .plr-overlay .plr-sticky .plr-sticky-body.editing {
   padding: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .plr-overlay .plr-sticky .plr-sticky-body h1,

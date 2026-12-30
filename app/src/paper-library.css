@@ -101,7 +101,7 @@
 .plr-sticky-taglist{display:flex;flex-wrap:wrap;gap:3px;padding:3px 7px 4px;border-top:1px dashed var(--lx-line-1)}
 .plr-sticky-tag{font-size:8.5px;padding:0 5px;border-radius:8px;border:1px solid var(--lx-line-2);color:var(--lx-text-2);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .plr-sticky-body{flex:1;overflow:auto;padding:5px 7px;font-size:10.5px;line-height:1.55;color:var(--lx-text-2)}
-.plr-sticky-body.editing{padding:0;overflow:hidden}
+.plr-sticky-body.editing{padding:0;overflow-y:auto;overflow-x:hidden}
 .plr-sticky-body h1,.plr-sticky-body h2,.plr-sticky-body h3{font-size:12px;margin:5px 0 3px;color:var(--lx-text-1)}
 .plr-sticky-body p{margin:4px 0}
 .plr-sticky-body ul,.plr-sticky-body ol{margin:4px 0;padding-left:14px}
@@ -214,8 +214,8 @@
   .plb-shell{width:96vw;height:92vh}
   .plb-list{width:260px}
   .plr-body{flex-direction:column}
-  .plr-pdf{flex:1;border-right:0;border-bottom:1px solid var(--lx-line-1);min-height:240px}
-  .plr-canvas{flex:1;min-height:280px}
+  .plr-pdf{flex:1;border-right:0;border-bottom:1px solid var(--lx-line-1);min-height:0}
+  .plr-canvas{flex:1;min-height:0}
 }
 
 /* ===== 切片 2：关系连线 / 本地恢复提示 / 损坏横幅 / 性能降级 ===== */
