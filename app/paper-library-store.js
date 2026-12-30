@@ -3332,20 +3332,22 @@ function defaultLinks(paperId) {
     updatedAt: DEFAULT_LINKS_UPDATED_AT,
   };
 }
-/* 端点存在性：笔记文件存在但内容损坏时仍按文件名保留该端点（避免一个坏笔记把合法
-   links.json 连带判成损坏，X-07/X-19 各管各的）；内容可解析时以 front matter 的
-   deletedAt 判定是否已软删（仍留在 notes/ 但带 deletedAt 的笔记不是 active 端点）。
-   _trash/<paperId>/ 下的是已软删笔记。 */
-function noteIdSets(paperId) {
-  const active = new Set();
-  const deleted = new Set();
+/* 端点存在性：只 readdir 列文件名，不读正文（live = notes/ 下的 .md 名，trash = _trash 下软删名）。
+   exists(id) = live ∪ trash（旧 active ∪ deleted 恒等于二者并集）。
+   isActive(id) 懒判定：不在 live（含仅存于 _trash）→ false；命中 opts.knownActiveIds（调用方刚
+   解析过的未删笔记）→ true；其余才按需读 front matter，deletedAt 非空 → false，解析抛错 → true
+   （损坏笔记仍按文件名保留为 active 端点，避免一个坏笔记把合法 links.json 连带判成损坏，
+   X-07/X-19 各管各的）；结果按 id 记忆化。 */
+function noteIdSets(paperId, opts) {
+  const live = new Set();
+  const trash = new Set();
   function scanTrash(dir) {
     let names;
     try { names = fs.readdirSync(dir); } catch (e) { return; }
     for (const name of names) {
       if (!name.endsWith('.md')) continue;
       const id = name.slice(0, -3);
-      if (NOTE_ID_RE.test(id)) deleted.add(id);
+      if (NOTE_ID_RE.test(id)) trash.add(id);
     }
   }
   {
@@ -3355,28 +3357,39 @@ function noteIdSets(paperId) {
     for (const name of names) {
       if (!name.endsWith('.md')) continue;
       const id = name.slice(0, -3);
-      if (!NOTE_ID_RE.test(id)) continue;
+      if (NOTE_ID_RE.test(id)) live.add(id);
+    }
+  }
+  scanTrash(path.join(root(), '_trash', paperId));
+  scanTrash(path.join(root(), '_trash', paperId, 'notes'));
+  const knownActive = opts && opts.knownActiveIds instanceof Set ? opts.knownActiveIds : null;
+  const activeMemo = new Map();
+  function exists(id) { return live.has(id) || trash.has(id); }
+  function isActive(id) {
+    if (!live.has(id)) return false;
+    if (activeMemo.has(id)) return activeMemo.get(id);
+    let active = true;
+    if (!knownActive || !knownActive.has(id)) {
       let isDeleted = false;
       try {
-        const parsed = loadNoteFile(path.join(dir, name));
+        const parsed = loadNoteFile(path.join(notesDir(paperId), id + '.md'));
         const front = parsed && parsed.front;
         if (front && typeof front === 'object' && front.deletedAt != null && front.deletedAt !== '')
           isDeleted = true;
       } catch (e) {
         /* 损坏笔记按文件名保留为 active 端点，不因坏文件把合法 links.json 判成损坏 */
       }
-      if (isDeleted) deleted.add(id);
-      else active.add(id);
+      active = !isDeleted;
     }
+    activeMemo.set(id, active);
+    return active;
   }
-  scanTrash(path.join(root(), '_trash', paperId));
-  scanTrash(path.join(root(), '_trash', paperId, 'notes'));
-  return { active, deleted };
+  return { exists, isActive };
 }
 function unknownLinkEndpoint(doc, sets) {
   for (const l of doc.links) {
-    if (!sets.active.has(l.from) && !sets.deleted.has(l.from)) return l.from;
-    if (!sets.active.has(l.to) && !sets.deleted.has(l.to)) return l.to;
+    if (!sets.exists(l.from)) return l.from;
+    if (!sets.exists(l.to)) return l.to;
   }
   return null;
 }
@@ -3431,7 +3444,7 @@ export function normalizeLinks(raw, paperId) {
   return { schema: 'paper-links/1', paper: paperId, links, updatedAt: raw.updatedAt };
 }
 
-function getLinksOf(p) {
+function getLinksOf(p, knownActiveIds) {
   const missing = function () {
     return { links: [], updatedAt: DEFAULT_LINKS_UPDATED_AT, dangling: [], corrupt: true };
   };
@@ -3441,10 +3454,10 @@ function getLinksOf(p) {
       return { links: [], updatedAt: DEFAULT_LINKS_UPDATED_AT, dangling: [], corrupt: false };
     const rawText = fs.readFileSync(file, 'utf8');
     const doc = normalizeLinks(JSON.parse(rawText), p.id);
-    const sets = noteIdSets(p.id);
+    const sets = noteIdSets(p.id, knownActiveIds ? { knownActiveIds } : undefined);
     if (unknownLinkEndpoint(doc, sets)) return missing();
     const dangling = doc.links
-      .filter(function (l) { return !sets.active.has(l.from) || !sets.active.has(l.to); })
+      .filter(function (l) { return !sets.isActive(l.from) || !sets.isActive(l.to); })
       .map(function (l) { return l.id; });
     return { links: doc.links, updatedAt: doc.updatedAt, dangling, corrupt: false };
   } catch (e) {
@@ -3460,7 +3473,8 @@ export function getPaperBundle(paperId) {
   const p = loadPaper(paperId);
   const notes = listNotesOf(p);
   const layoutState = readLayoutOf(p);
-  const linksState = getLinksOf(p);
+  /* listNotesOf 返回的笔记都已解析且未软删：作为 knownActiveIds 免去 getLinksOf 对端点笔记的二次读盘 */
+  const linksState = getLinksOf(p, new Set(notes.map(function (n) { return n.id; })));
   return {
     paper: publicPaper(p),
     notes,
@@ -3594,7 +3608,7 @@ export function createLink(paperId, input, opts) {
     if (input.from === input.to)
       throw err(422, '关系不能指向自己', { code: 'link_self_loop' });
     if (!sets) sets = noteIdSets(p.id);
-    if (!sets.active.has(input.from) || !sets.active.has(input.to))
+    if (!sets.isActive(input.from) || !sets.isActive(input.to))
       throw err(422, '关系端点不存在、已软删或不属于本论文', { code: 'link_endpoint_missing' });
     const existing = current ? current.links : [];
     if (existing.some(function (l) {
@@ -3864,7 +3878,7 @@ export function integrityCheck(opts) {
         for (const l of doc.links) {
           const missing = [];
           for (const id of [l.from, l.to]) {
-            if (!sets.active.has(id) && !missing.includes(id)) missing.push(id);
+            if (!sets.isActive(id) && !missing.includes(id)) missing.push(id);
           }
           if (missing.length)
             report.danglingLinks.push({ paper: p.id, link: l.id, missing });

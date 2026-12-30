@@ -36,14 +36,19 @@ function isValidNoteId(v) {
 }
 
 /* 远程访问时与 sync.js 的 getToken() 同键（localStorage['lxp_token']）带上 Bearer；
-   未配置令牌时不加假头（本机回环免令牌）。 */
-function readerHeaders(lsOverride) {
-  var h = {};
+   未配置令牌时不加假头（本机回环免令牌）。EventSource 无法带 Authorization 头，另用同键令牌拼 ?token=。 */
+function readerToken(lsOverride) {
   try {
     var ls = lsOverride || (typeof globalThis !== 'undefined' ? globalThis.localStorage : null);
     var token = ls && typeof ls.getItem === 'function' ? ls.getItem('lxp_token') : null;
-    if (token) h.Authorization = 'Bearer ' + token;
-  } catch (_) {}
+    return token ? token : '';
+  } catch (_) { return ''; }
+}
+
+function readerHeaders(lsOverride) {
+  var h = {};
+  var token = readerToken(lsOverride);
+  if (token) h.Authorization = 'Bearer ' + token;
   return h;
 }
 
@@ -2315,9 +2320,10 @@ export function createReaderPageController(opts) {
     var ESImpl = cfg.EventSourceImpl ||
       (cfg.win && typeof cfg.win.EventSource === 'function' ? cfg.win.EventSource : null);
     if (ESImpl || cfg.enableEventsPolling) {
+      var sseToken = readerToken(o.localStorage);
       state.eventsClient = createPaperEventsClient({
         paperId: state.paperId,
-        url: '/api/paper-library/events',
+        url: '/api/paper-library/events' + (sseToken ? '?token=' + encodeURIComponent(sseToken) : ''),
         EventSourceImpl: ESImpl || undefined,
         mergeMs: 150,
         pollMs: 15000,

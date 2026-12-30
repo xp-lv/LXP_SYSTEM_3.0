@@ -14,7 +14,7 @@ import {
   noteAnchors, regionCount,
   addRegionToDraft, promoteExtraToMain, removeRegionFromDraft,
 } from './paper-note-anchors.js';
-import {authHeaders} from './sync.js';
+import {authHeaders, getToken} from './sync.js';
 import {toast} from './toast.js';
 import {createPdfReader, computeSelectionToolbarPos, extractRangeClientRects, pageRectsToClientRects} from './pdf-reader.js';
 import {createLayoutSaver, LAYOUT_MAX_RETRIES, LAYOUT_PUT_TIMEOUT_MS, isLayoutRetryableError} from './paper-layout-save.js';
@@ -47,6 +47,11 @@ export {LAYOUT_MAX_RETRIES, LAYOUT_PUT_TIMEOUT_MS, isLayoutRetryableError};
    避免整个阅读器因令牌读取失败被当成未枚举异常进入 safe（E-13 / T-82）。 */
 function safeAuthHeaders(extra) {
   try { return authHeaders(extra); } catch (_) { return Object.assign({}, extra || {}); }
+}
+/* EventSource 不能带 Authorization 头：远程/隧道下把令牌放 ?token=（仅 SSE events 路由接受），
+   与 safeAuthHeaders 同源同键；浏览器存储不可用或未配令牌时保持裸 URL。 */
+function safeGetToken() {
+  try { return getToken() || ''; } catch (_) { return ''; }
 }
 
 /* 网格单元 CELL=24（1 格 = 24px）与画布数学常量/纯函数来自 paper-canvas-math.js */
@@ -5316,9 +5321,10 @@ function startCanvasEvents(paperId, token) {
     : ((typeof window !== 'undefined' && window && typeof window.EventSource === 'function')
       ? window.EventSource : null);
   if (!ES && !deps.enableEventsPolling) return;
+  var sseToken = safeGetToken();
   canvasEventsClient = createPaperEventsClient({
     paperId: paperId,
-    url: '/api/paper-library/events',
+    url: '/api/paper-library/events' + (sseToken ? '?token=' + encodeURIComponent(sseToken) : ''),
     EventSourceImpl: ES || undefined,
     mergeMs: deps.mergeMs != null ? deps.mergeMs : 150,
     pollMs: deps.pollMs != null ? deps.pollMs : 15000,

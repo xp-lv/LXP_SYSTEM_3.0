@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import http from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   makeTestPdf,
@@ -3961,5 +3962,234 @@ export async function run(T) {
         await drain(4);
       }
     }, { requestAnimationFrame: raf.requestAnimationFrame, cancelAnimationFrame: raf.cancelAnimationFrame });
+  });
+
+  /* ===== 非 T 回归（2026-12-30 架构修复）：远程/隧道 SSE 订阅 ?token= 回退与前端带令牌建连 ===== */
+  await ta('SSE 订阅令牌回退回归：仅 GET events 路由接受 ?token=（远程 Host），其它路由与方法仍 401；画布与阅读器建连带令牌、无令牌保持裸路径（非 T 回归）', async () => {
+    function rawHttp(base, pathname, headers) {
+      return new Promise((resolve, reject) => {
+        const u = new URL(base);
+        const reqHttp = http.request({
+          host: u.hostname, port: u.port, path: pathname, method: 'GET', headers: headers || {},
+        }, res => {
+          let b = '';
+          res.setEncoding('utf8');
+          res.on('data', c => { b += c; });
+          res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: b }));
+          res.on('error', reject);
+        });
+        reqHttp.on('error', reject);
+        reqHttp.end();
+      });
+    }
+    function rawSseProbe(base, pathname, headers) {
+      return new Promise((resolve, reject) => {
+        const u = new URL(base);
+        let settled = false;
+        const done = v => { if (!settled) { settled = true; resolve(v); } };
+        const reqHttp = http.request({
+          host: u.hostname, port: u.port, path: pathname, method: 'GET',
+          headers: Object.assign({ Accept: 'text/event-stream' }, headers || {}),
+        }, res => {
+          const out = { status: res.statusCode, headers: res.headers, body: '' };
+          if (res.statusCode === 200) {
+            res.on('data', () => {});
+            res.on('error', () => {});
+            res.destroy();
+            try { reqHttp.destroy(); } catch (_) {}
+            done(out);
+            return;
+          }
+          res.setEncoding('utf8');
+          res.on('data', c => { out.body += c; });
+          res.on('end', () => done(out));
+          res.on('error', () => done(out));
+        });
+        reqHttp.on('error', e => { if (!settled) { settled = true; reject(e); } });
+        reqHttp.end();
+      });
+    }
+    const remote = { Host: 'lxpsystem.example' };
+    const srv = await startIsolatedServer(T, { token: 't', readToken: 'r' });
+    try {
+      let r = await rawSseProbe(srv.base, '/api/paper-library/events?token=t', remote);
+      eq(r.status, 200, '远程 Host GET events?token=t 应 200（读到响应头即断开）');
+      must(String(r.headers['content-type'] || '').includes('text/event-stream'),
+        'events?token=t 应 text/event-stream，实得 ' + r.headers['content-type']);
+      r = await rawSseProbe(srv.base, '/api/agent/paper-library/events?token=t', remote);
+      eq(r.status, 200, 'agent events?token=t 应 200');
+      r = await rawSseProbe(srv.base, '/api/paper-library/events?token=r', remote);
+      eq(r.status, 200, 'READ_TOKEN query 订阅 GET events 应 200');
+      r = await rawHttp(srv.base, '/api/paper-library/events', remote);
+      eq(r.status, 401, '远程无凭据 events 应 401');
+      r = await rawSseProbe(srv.base, '/api/paper-library/events', Object.assign({}, remote, { Authorization: 'Bearer t' }));
+      eq(r.status, 200, '远程 Authorization Bearer t events 应 200');
+      r = await rawHttp(srv.base, '/api/paper-library/events?token=bad', remote);
+      eq(r.status, 401, '远程 events?token=bad 应 401');
+      r = await rawHttp(srv.base, '/api/paper-library/events?token=t', Object.assign({}, remote, { Authorization: 'Bearer wrong' }));
+      eq(r.status, 401, '带无效 Authorization 头时绝不回退 query token');
+      r = await rawHttp(srv.base, '/api/paper-library/papers?token=t', remote);
+      eq(r.status, 401, '普通路由 /papers?token=t 远程仍 401');
+      r = await rawHttp(srv.base, '/api/data?token=t', remote);
+      eq(r.status, 401, '/api/data?token=t 远程仍 401');
+      r = await rawHttp(srv.base, '/api/agent/paper-library/papers?token=t', remote);
+      eq(r.status, 401, 'agent 普通路由 ?token=t 远程仍 401');
+      r = await rawSseProbe(srv.base, '/api/paper-library/events', {});
+      eq(r.status, 200, '本地回环无 token events 仍 200');
+      r = await rawHttp(srv.base, '/api/paper-library/papers', {});
+      eq(r.status, 200, '本地回环无 token 普通路由仍 200');
+    } finally {
+      await srv.close();
+    }
+
+    async function openCanvasWithToken(paperId) {
+      const paper = makePaper(paperId, 'Canvas SSE Token Paper');
+      paper.pdfStatus = 'none'; paper.pdf = null;
+      const note = {
+        schema: 'paper-note/1', id: 'pn_1', paper: paperId, pdfId: null, type: 'paper-summary',
+        anchor: null, tags: [], contextTaskId: null,
+        createdAt: '2026-01-05T00:00:00.000Z', updatedAt: '2026-01-05T00:00:00.000Z', deletedAt: null,
+        body: 'token body', contentHash: 'sha256:test-pn_1',
+      };
+      const layout = {
+        schema: 'paper-layout/1', paper: paperId, canvas: { x: 0, y: 0, zoom: 1 },
+        notes: { pn_1: { x: 1, y: 1, w: 6, h: 5, z: 1, open: true } }, updatedAt: 'T0',
+      };
+      globalThis.fetch = function (url, init) {
+        url = String(url); init = init || {};
+        const method = String(init.method || 'GET').toUpperCase();
+        if (url === '/api/paper-library/papers/' + paperId && method === 'GET') {
+          return Promise.resolve(mkRes({
+            paper: paper, notes: [note], layout: layout, links: [], linksUpdatedAt: 'T0',
+            danglingLinkIds: [], layoutCorrupt: false, linksCorrupt: false,
+          }));
+        }
+        if (url === '/api/paper-library/papers/' + paperId + '/layout' && method === 'GET')
+          return Promise.resolve(mkRes({ layout: layout, corrupt: false }));
+        if (url === '/api/paper-library/papers/' + paperId + '/links' && method === 'GET')
+          return Promise.resolve(mkRes({ links: [], updatedAt: 'T0', dangling: [] }));
+        if (/\/notes$/.test(url) && method === 'GET') return Promise.resolve(mkRes({ notes: [note] }));
+        if (/\/layout$/.test(url) && method === 'PUT') return Promise.resolve(mkRes({ layout: layout }));
+        return Promise.resolve(mkRes({ error: 'not found' }, 404));
+      };
+      const instances = [];
+      function FakeES(url) {
+        this.url = url; this.listeners = Object.create(null); this.closed = false;
+        this.onopen = null; this.onerror = null; instances.push(this);
+      }
+      FakeES.prototype.addEventListener = function () {};
+      FakeES.prototype.close = function () { this.closed = true; };
+      const mod = await import('../src/paper-library.js?slice12-sse-url=' + (++canvasImportSeq));
+      mod.openReader(paperId, null, { EventSourceImpl: FakeES, now: () => 1000 });
+      for (let i = 0; i < 300 && instances.length === 0; i++) await tick();
+      must(instances.length === 1, '画布应建立 SSE 订阅（paperId=' + paperId + '）');
+      const url = instances[0].url;
+      await drain(8);
+      try { await mod.closeReader(); } catch (_) {}
+      await drain(4);
+      return url;
+    }
+    const specialToken = 'ui-sse-token/+&';
+    await withFakeBrowser(async b => {
+      b.storage.setItem('lxp_token', specialToken);
+      const url = await openCanvasWithToken('p_sse-canvas-tok');
+      eq(url, '/api/paper-library/events?token=' + encodeURIComponent(specialToken),
+        '画布 SSE URL 应带 ?token= 编码后的令牌');
+    });
+    await withFakeBrowser(async b => {
+      const url = await openCanvasWithToken('p_sse-canvas-notok');
+      eq(url, '/api/paper-library/events', '无令牌时画布 SSE 保持裸路径');
+    });
+
+    async function readerSseUrl(paperId, token) {
+      return await withFakeBrowser(async b => {
+        if (token) b.storage.setItem('lxp_token', token);
+        const clock = makeControlledClock(1000);
+        const root = b.doc.createElement('div');
+        b.body.appendChild(root);
+        const paper = makeReadyPaper(paperId, 'SSE Reader Paper');
+        const esInstances = [];
+        function FakeES(url) {
+          this.url = url; this.listeners = Object.create(null); this.closed = false;
+          this.onopen = null; this.onerror = null; esInstances.push(this);
+        }
+        FakeES.prototype.addEventListener = function () {};
+        FakeES.prototype.close = function () { this.closed = true; };
+        const fetchImpl = function (url) {
+          const u = String(url);
+          if (u === '/api/paper-library/papers/' + paperId) return Promise.resolve(mkRes({ paper: paper }));
+          if (u === '/api/paper-library/papers/' + paperId + '/notes') return Promise.resolve(mkRes({ notes: [] }));
+          return Promise.resolve(mkRes({ error: 'not found' }, 404));
+        };
+        const ctl = readerPage.createReaderPageController({
+          root: root, search: '?paper=' + paperId, win: b.win, doc: b.doc,
+          fetchImpl: fetchImpl, channel: makeFakeChannel(), pdfFactory: makeFakePdfFactory(),
+          EventSourceImpl: FakeES, toastFn: function () {},
+          now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+        });
+        try {
+          await ctl.start();
+          await drain(10);
+          eq(ctl.getState().pageState, 'reading', '阅读器应进入 reading');
+          must(esInstances.length === 1, '阅读器应建立 1 个 SSE 订阅');
+          return esInstances[0].url;
+        } finally {
+          ctl.destroy();
+          await drain(4);
+        }
+      });
+    }
+    eq(await readerSseUrl('p_sse-reader-tok', specialToken),
+      '/api/paper-library/events?token=' + encodeURIComponent(specialToken),
+      '阅读器 SSE URL 应带 ?token= 编码后的令牌');
+    eq(await readerSseUrl('p_sse-reader-notok', null),
+      '/api/paper-library/events', '无令牌时阅读器 SSE 保持裸路径');
+  });
+
+  /* ===== 非 T 回归（2026-12-30 架构修复）：ctxWrap 错误信封补 code 兼容键（error=code），apiWrap 形状不变 ===== */
+  await ta('ctx 错误信封补发 code 兼容键回归：/context/* 与 /pages-text 422 同时含 error=code 与 message，apiWrap 错误保持 {error,code} 无 message（非 T 回归）', async () => {
+    const srv = await startIsolatedServer(T);
+    try {
+      const paper = await createPaperRaw(srv.base, { title: 'Ctx Envelope Paper' });
+      const withPdf = await uploadPdfRaw(srv.base, paper.id,
+        makeTestPdf(['ctx envelope page one'], { marker: 'ctxenv' }));
+      /* 1) ctxWrap：POST /context/selection 坏快照 422 invalid_snapshot，error===code 且带中文 message */
+      let r = await req(srv.base, '/api/paper-library/context/selection', {
+        method: 'POST',
+        json: { paperId: withPdf.id, pdfId: withPdf.pdf.id, anchor: null, quote: 'bad ctx quote' },
+      });
+      eq(r.status, 422, '坏快照应 422');
+      must(r.body && r.body.error === 'invalid_snapshot', 'ctx error 应为 invalid_snapshot，实得 ' + r.text);
+      eq(r.body.code, 'invalid_snapshot', 'ctx 错误应补发 code=invalid_snapshot');
+      must(typeof r.body.message === 'string' && r.body.message.length > 0 && r.body.message !== r.body.error,
+        'ctx 错误 message 应为非空中文原因：' + r.text);
+      /* 2) ctxWrap：/pages-text 非法 pages 422 invalid_pages（user 与 agent 前缀同构） */
+      const badPagesPath = '/papers/' + encodeURIComponent(withPdf.id) + '/pages-text?pages=abc';
+      for (const prefix of ['/api/paper-library', '/api/agent/paper-library']) {
+        r = await req(srv.base, prefix + badPagesPath);
+        eq(r.status, 422, prefix + ' pages=abc 应 422');
+        must(r.body && r.body.error === 'invalid_pages', prefix + ' error 应为 invalid_pages：' + r.text);
+        eq(r.body.code, 'invalid_pages', prefix + ' 应补发 code=invalid_pages');
+        must(typeof r.body.message === 'string' && r.body.message.length > 0,
+          prefix + ' 应保留非空 message：' + r.text);
+      }
+      /* 3) apiWrap：PATCH 笔记缺 base 的真实 400 保持 {error, code} 且无 message 键 */
+      const noteRes = await req(srv.base, '/api/paper-library/papers/' + encodeURIComponent(withPdf.id) + '/notes', {
+        method: 'POST', json: { type: 'concept', body: 'ctx envelope note body' },
+      });
+      must(noteRes.status === 201 && noteRes.body && noteRes.body.note,
+        '建概念笔记应 201：' + noteRes.status + ' ' + noteRes.text);
+      r = await req(srv.base, '/api/paper-library/notes/' + encodeURIComponent(noteRes.body.note.id), {
+        method: 'PATCH', json: {},
+      });
+      eq(r.status, 400, 'PATCH 缺 base 应 400');
+      must(r.body && typeof r.body.error === 'string' && r.body.error.length > 0,
+        'apiWrap error 应为非空消息：' + r.text);
+      eq(r.body.code, 'missing_base_updated_at', 'apiWrap code 应为 missing_base_updated_at');
+      must(!Object.prototype.hasOwnProperty.call(r.body, 'message'),
+        'apiWrap 错误保持无 message 键：' + r.text);
+    } finally {
+      await srv.close();
+    }
   });
 }

@@ -547,6 +547,7 @@ export function createApp(opts) {
           const status = isValidHttpStatus(e.status) ? e.status : 422;
           const body = { error: e.code || e.message || 'error' };
           if (e.message) body.message = e.message;
+          if (e.code) body.code = e.code;
           if (e.serverVersion) body.serverVersion = e.serverVersion;
           res.status(status).json(body);
           return;
@@ -625,7 +626,15 @@ export function createApp(opts) {
     const loopback = ra === '127.0.0.1' || ra === '::1' || ra === '::ffff:127.0.0.1';
     const host = (req.headers.host || '').toLowerCase();
     const localHost = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host);
-    const token = req.headers.authorization?.replace('Bearer ', '');
+    let token = req.headers.authorization?.replace('Bearer ', '');
+    /* 远程/隧道部署下浏览器 EventSource 无法自定义请求头：只有无 Authorization 头的
+       GET 且路径精确为两套 SSE events 路由时才回退读取 ?token=；带无效 Authorization
+       头时绝不回退 query，其它路由与方法（带 ?token= 仍 401）鉴权行为完全不变。 */
+    if (token === undefined && req.method === 'GET' &&
+        req.query && typeof req.query.token === 'string' && req.query.token !== '' &&
+        (req.path === '/api/paper-library/events' || req.path === '/api/agent/paper-library/events')) {
+      token = req.query.token;
+    }
     /* 本机显式带了只读令牌时也按只读令牌处理（loopback 免令牌只针对未带/带完整令牌的本机请求） */
     const readOnlyPresented = !!(READ_TOKEN && tokenEquals(token, READ_TOKEN) &&
       !(TOKEN && tokenEquals(token, TOKEN)));
